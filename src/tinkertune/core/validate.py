@@ -111,19 +111,42 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     # `config-problem` loop below reads that list, means any such problem is
     # reported too, not swallowed.
     live_wanted_identities: set[str] = set()
+    enabled_tag_values: set[str] = set()
     for pair in ctx.config.enabled_pairs():
         for w in wanted_containers(ctx.config, pair, ctx.records.get("source_container", [])):
             live_wanted_identities.add(f"{w.ref.provider.name}:{w.ref.container_id}")
-    enabled_tag_values = {m.tag_value for m in ctx.config.tag_mappings if m.enabled}
+            enabled_tag_values.update(w.tag_values)
+    # Fix round 1 (follow-up): `wanted_containers` cannot attribute a tag value to a
+    # pair at all when its mapping's `~container` note hasn't been created/synced
+    # yet — it has no source_container Record to hang the tag on, so it reports the
+    # broken reference as its own `config-problem` (below) and moves on. That is a
+    # DIFFERENT condition from a disabled pair or mapping — a not-yet-created
+    # container is not evidence the mapping stopped applying — so it must not also
+    # make every song already carrying that tag value look stale. Recover exactly
+    # those tag values here: enabled, naming a container `wanted_containers` could
+    # not resolve against `ctx.records["source_container"]`, but still targeting a
+    # currently-enabled pair by the identical pair-targeting rule `wanted_containers`
+    # itself applies (necessarily duplicated here, narrowly — `wanted_containers`
+    # drops this exact fact on the floor rather than returning it, and recovering it
+    # needs no NEW rule, only the one it already has).
+    enabled_pair_ids = {p.note_id for p in ctx.config.enabled_pairs()}
+    known_container_note_ids = {r.note_id for r in ctx.records.get("source_container", [])}
+    for m in ctx.config.tag_mappings:
+        if not m.enabled or m.tag_value in enabled_tag_values or m.container_note_id in known_container_note_ids:
+            continue
+        target_pair = m.pair_note_id or (next(iter(enabled_pair_ids)) if len(enabled_pair_ids) == 1 else None)
+        if target_pair in enabled_pair_ids:
+            enabled_tag_values.add(m.tag_value)
     for r in ctx.records.get("song", []):
         ref = f"song {r.identity}"
         for tag in (r.attributes.get("tag") or []):
             if tag != INVALID_TAG and tag not in enabled_tag_values:
                 add(ref, "stale-mapped-tag",
-                    f"tag {tag!r} is not produced by any currently-enabled tag mapping; likely left over from a "
-                    "mapping that was since disabled or removed. `tinkertune sync` does not revisit a song whose "
-                    "only route to being wanted was that mapping (an accepted limitation, not a bug) — this will "
-                    "not self-heal. Review by hand: either re-enable the mapping, or clear the stale tag.")
+                    f"tag {tag!r} is not produced by any currently-enabled pair's tag mapping; likely left over "
+                    "from a mapping (or its pair) that was since disabled or removed. `tinkertune sync` does not "
+                    "revisit a song whose only route to being wanted was that mapping (an accepted limitation, not "
+                    "a bug) — this will not self-heal. Review by hand: either re-enable the mapping/pair, or clear "
+                    "the stale tag.")
         for w in r.memberships.wanted_in:
             if w.identity not in live_wanted_identities:
                 add(ref, "stale-wanted-membership",

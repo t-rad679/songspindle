@@ -155,6 +155,37 @@ def test_stale_tag_from_disabled_tag_mapping_is_reported(synced):
     assert "stale-wanted-membership" not in checks, "the song is still wanted via the pair's own source container"
 
 
+def test_stale_mapped_tag_when_pair_disabled_but_mapping_still_enabled(synced):
+    """Fix round 1 (Ruling 119 follow-up): a prior version of this check derived
+    `live_wanted_identities` from `wanted_containers(...)` (correctly pair-gated) but
+    `enabled_tag_values` from a flat `{m.tag_value for m in config.tag_mappings if
+    m.enabled}` with no pair dimension at all — so disabling the PAIR while leaving
+    its tag mapping's own `enabled` label untouched left the mapping's tag value
+    looking perpetually live, and `stale-mapped-tag` silently never fired for exactly
+    the case Ruling 119 accepted the build_plan gap on condition `validate` would
+    catch. This reproduces that divergence directly."""
+    b = _b(synced)
+    pair = next(p for p in b.list("pair") if p.attributes["pairId"] == "world-bass")
+    src_container = next(c for c in b.list("source_container") if c.attributes["providerRole"] == "source")
+    b.create_config("tag_mapping", "loved2", {"tagValue": "loved2", "enabled": True},
+                    {"container": src_container.note_id, "pair": pair.note_id})
+    song = b.list("song")[0]
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "tag"] + [("tag", "loved2", False)]
+    b._save()
+
+    # Pair enabled, mapping enabled: not stale.
+    code, checks, _ = _checks(synced)
+    assert "stale-mapped-tag" not in checks
+
+    # Disable the PAIR itself — the mapping's own `enabled` label is untouched.
+    b.notes[pair.note_id].labels = [l for l in b.notes[pair.note_id].labels if l[0] != "enabled"] + [("enabled", "false", False)]
+    b._save()
+    code, checks, _ = _checks(synced)
+    assert code == 4 and "stale-mapped-tag" in checks, \
+        "disabling the pair must stale the mapping's tag too, not just the membership"
+
+
 def test_stale_wanted_membership_to_a_container_no_pair_wants(synced):
     b = _b(synced)
     song = b.list("song")[1]
