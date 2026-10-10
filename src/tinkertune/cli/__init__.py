@@ -41,11 +41,18 @@ def _root(
 
 
 def _run(argv: list[str] | None) -> int:
+    # standalone_mode=True (the default) lets typer/click handle its own parsing
+    # errors (unknown option, missing argument, bare invocation with
+    # no_args_is_help): it prints the usage/help text itself and raises
+    # SystemExit with the right §10 usage code (2), which we map below. typer
+    # 0.27 vendors click privately as `typer._click` — there is no public
+    # `click` distribution in this environment, so we do not try to catch its
+    # exception classes by name here; standalone mode handles them for us.
+    # A TinkerTuneError raised inside a command still propagates out of this
+    # call untouched, for main() to map to its own exit_code.
     try:
-        app(args=argv, standalone_mode=False)
-    except typer.Exit as e:
-        return int(e.exit_code)
-    except SystemExit as e:  # click usage errors
+        app(args=argv, standalone_mode=True)
+    except SystemExit as e:
         return int(e.code or 0)
     return 0
 
