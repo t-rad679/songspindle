@@ -523,7 +523,12 @@ class TriliumBackend(StorageBackend):
             elif isinstance(op, (AppendLink, RejectLink)):
                 r = self._link(op, known, created_in_dry, dry)
             elif isinstance(op, SetView):
-                r = OpResult(op, "unchanged", None, "views are refreshed by setup --refresh-views")
+                # Fix round 1: a silently-ignored write op is the worst shape for this
+                # interface — `SetView` is vestigial (no plan-building code emits one;
+                # grepped `src/` to confirm), but if something ever does, it must fail
+                # loudly, not disappear as a permanent no-op. Views are refreshed by
+                # `setup --refresh-views`, never planned.
+                r = OpResult(op, "refused", None, "views are refreshed by setup --refresh-views, never planned")
             else:  # pragma: no cover
                 raise TypeError(op)
             report.append(r)

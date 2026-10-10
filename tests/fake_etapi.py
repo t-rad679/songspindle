@@ -40,7 +40,17 @@ class FakeEtapi:
         out = list(self._owned(nid))
         for a in self._owned(nid):
             if a["type"] == "relation" and a["name"] == "template" and a["value"] in self.notes:
-                out.extend(self._owned(a["value"]))
+                # Task 11 fix round 1: a template's OWN `template` label (the one that
+                # marks it as a template at all) is excluded from what copies down to an
+                # instance — every other owned attribute still copies unfiltered. Without
+                # this, every instance would itself carry a `template` label and look
+                # like a template too. This models one empirical observation against one
+                # real Trilium 0.106.0 build (manual `~template` relation creation AND
+                # the real `child:template` auto-apply path, both fastSearch true/false
+                # — see `docs/TRILIUM.md`'s live checklist and task-11-report.md's
+                # fix-round-1 entry), not documented Trilium semantics; a differently
+                # built or versioned Trilium could behave differently.
+                out.extend(a for a in self._owned(a["value"]) if not (a["type"] == "label" and a["name"] == "template"))
         for p in self._parents(nid):
             out.extend(a for a in self._all_attrs(p, seen) if a["isInheritable"])
         return out

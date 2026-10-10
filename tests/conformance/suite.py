@@ -115,17 +115,19 @@ def check_describe_never_writes_any_op_type(b: StorageBackend):
     assert len(rep) == len(plan)
     # Not just the count: a describe returning the right number of garbage actions
     # would pass `len(rep) == len(plan)` alone.
-    assert [r.action for r in rep] == ["created", "updated", "updated", "updated", "updated", "updated", "refused", "unchanged"]
+    assert [r.action for r in rep] == ["created", "updated", "updated", "updated", "updated", "updated", "refused", "refused"]
     assert b.find("source_container", other.identity) is None, "describe must not create"
     after = b.find("song", SONG.identity)
     assert after.attributes == before.attributes, "describe must not write attributes"
     assert after.memberships == before.memberships, "describe must not write memberships"
     assert b.read_system_note(SONG, SYNC_DETAILS) == before_sync_note, "describe must not write a system note"
     assert b.read_links(after) == before_links, "describe must not write links"
-    # The `SetView` op's zone has no backend-neutral way to inspect directly (the Fake
-    # has no views at all); but if describe had actually written a view definition,
-    # `refresh_views()` would find something to repair, so its being a no-op is
-    # indirect evidence describe did not write there either.
+    # Task 11 fix round 1: `SetView` now refuses loudly on every backend (it is
+    # vestigial — no plan-building code emits one — so a write op nobody should ever
+    # construct must fail visibly if something does, not vanish as a permanent
+    # no-op); the "refused" action above is the direct signal. `refresh_views()`
+    # being a no-op afterwards is still worth checking as a second, independent
+    # confirmation that describe genuinely wrote nothing to the views zone either.
     assert b.refresh_views() == [], "describe must not have left anything for refresh_views() to repair"
 
 

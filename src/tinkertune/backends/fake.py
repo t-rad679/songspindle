@@ -328,7 +328,11 @@ class FakeBackend(StorageBackend):
             elif isinstance(op, RejectLink):
                 r = self._reject_link(op, known)
             elif isinstance(op, SetView):
-                r = OpResult(op, "unchanged", None, "fake has no views")
+                # Fix round 1 (Task 11): `SetView` is vestigial — no plan-building code
+                # emits one — but a backend that silently ignored it if something did
+                # would be the worst shape for a write op: a loud refusal instead, same
+                # as the real Trilium backend now gives.
+                r = OpResult(op, "refused", None, "views are refreshed by setup --refresh-views, never planned")
             else:  # pragma: no cover
                 raise TypeError(op)
             report.append(r)
