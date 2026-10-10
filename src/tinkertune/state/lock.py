@@ -1,4 +1,4 @@
-"""state/.lock — O_EXCL process lock, PID + timestamp, stale after one hour (§8, §13.6)."""
+"""state/.lock — O_EXCL process lock, PID + timestamp, stale after one hour (spec §5.4, §8)."""
 from __future__ import annotations
 
 import json

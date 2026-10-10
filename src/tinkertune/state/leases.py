@@ -25,7 +25,15 @@ class Leases:
         path = Path(path)
         if not path.exists():
             return cls(path, [])
-        return cls(path, list(json.loads(path.read_text(encoding="utf-8")).get("leases") or []))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            leases = list(data.get("leases") or [])
+        except (ValueError, AttributeError, TypeError):
+            # Leases are ephemeral (one-hour research batches): losing a
+            # corrupt file costs a re-lease and nothing else, so degrade to
+            # empty rather than crash — same reasoning as a stale lock.
+            return cls(path, [])
+        return cls(path, leases)
 
     def save(self) -> None:
         atomic_write_text(self.path, json.dumps({"schema": 1, "leases": self.leases}, indent=1, ensure_ascii=False) + "\n")

@@ -1,6 +1,7 @@
-"""state/index.json (§8): record key → note id, hash of the system attributes and memberships last
-written, the mapped tag set last written, and the ids of the system children. Updated after every
-individual create and after every applied plan. Disposable: `tinkertune index rebuild` reconstructs it."""
+"""state/index.json (spec §8): record key → note id, hash of the system attributes and memberships
+last written, the mapped tag set last written, and the ids of the system children. Updated after
+every individual create and after every applied plan. Disposable: `tinkertune index rebuild`
+reconstructs it."""
 from __future__ import annotations
 
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from tinkertune.core.records import Ref
+from tinkertune.errors import TinkerTuneError
 from tinkertune.state.atomic import atomic_write_text
 
 SCHEMA = 1
@@ -23,8 +25,21 @@ class Index:
         path = Path(path)
         if not path.exists():
             return cls(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return cls(path, dict(data.get("entries") or {}))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            entries = dict(data.get("entries") or {})
+        except (ValueError, AttributeError, TypeError) as exc:
+            # Unlike leases (ephemeral, safe to drop), the index's per-note
+            # hashes are the entire hand-edit-detection mechanism (spec
+            # §4.2). Silently discarding them on a corrupt read would let
+            # the next sync overwrite an owner's hand edit without ever
+            # reporting it, so fail loudly instead of degrading to empty.
+            raise TinkerTuneError(
+                f"{path} is corrupt or unreadable ({exc}); refusing to treat it as empty "
+                "because that would silently discard hand-edit-detection hashes. "
+                "Run `tinkertune index rebuild` to reconstruct it from the backend."
+            ) from exc
+        return cls(path, entries)
 
     def save(self) -> None:
         atomic_write_text(self.path, json.dumps({"schema": SCHEMA, "entries": self.entries}, indent=1, sort_keys=True, ensure_ascii=False) + "\n")

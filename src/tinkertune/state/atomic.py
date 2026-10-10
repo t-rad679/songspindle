@@ -1,4 +1,4 @@
-"""Atomic file writes (DESIGN.md §13.6): tmp in the same dir, fsync, os.replace."""
+"""Atomic file writes (spec §8): tmp in the same dir, fsync, os.replace."""
 from __future__ import annotations
 
 import os

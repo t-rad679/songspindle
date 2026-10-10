@@ -1,8 +1,10 @@
 import json
+import os
+import subprocess
 from datetime import datetime, timedelta, timezone
 import pytest
 from tinkertune.core.records import Ref
-from tinkertune.errors import LockedError
+from tinkertune.errors import LockedError, TinkerTuneError
 from tinkertune.state.index import Index
 from tinkertune.state.leases import Leases
 from tinkertune.state.lock import ProcessLock
@@ -22,6 +24,24 @@ def test_index_round_trip(tmp_path):
     assert idx2.entries_of("song") == {"isrc:X": data["entries"]["song:isrc:X"]}
 
 
+def test_index_load_corrupt_raises(tmp_path):
+    p = tmp_path / "state" / "index.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("{not valid json")
+    with pytest.raises(TinkerTuneError) as exc_info:
+        Index.load(p)
+    msg = str(exc_info.value)
+    assert "index rebuild" in msg
+    assert str(p) in msg
+
+
+def test_leases_load_corrupt_degrades_to_empty(tmp_path):
+    p = tmp_path / "leases.json"
+    p.write_text("{not valid json")
+    l = Leases.load(p)
+    assert l.leases == []
+
+
 def test_leases(tmp_path):
     p = tmp_path / "leases.json"
     now = datetime(2026, 10, 9, 12, 0, tzinfo=timezone.utc)
@@ -38,6 +58,16 @@ def test_leases(tmp_path):
     assert l.active(now) == []
 
 
+def test_leases_active_filters_per_entry_by_expiry(tmp_path):
+    p = tmp_path / "leases.json"
+    now = datetime(2026, 10, 9, 12, 0, tzinfo=timezone.utc)
+    l = Leases.load(p)
+    l.lease(["isrc:SHORT"], "laptop:1", now, timedelta(minutes=10))
+    l.lease(["isrc:LONG"], "desktop:2", now, timedelta(hours=2))
+    later = now + timedelta(minutes=30)
+    assert [x["identity"] for x in l.active(later)] == ["isrc:LONG"]
+
+
 def test_process_lock(tmp_path):
     p = tmp_path / ".lock"
     with ProcessLock(p):
@@ -48,6 +78,43 @@ def test_process_lock(tmp_path):
         pass
     p.write_text(json.dumps({"pid": 999999, "acquired_at": "2000-01-01T00:00:00Z"}))
     with ProcessLock(p):      # stale: taken over
+        pass
+
+
+def test_process_lock_dead_pid_reclaimed_within_the_hour(tmp_path):
+    # A fresh acquired_at means the age branch of _is_stale() cannot fire —
+    # only the dead-pid check can make this reclaimable. Use a pid we just
+    # spawned and reaped (not a hardcoded large number, which is flaky on a
+    # machine with a high pid_max).
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    dead_pid = proc.pid
+
+    p = tmp_path / ".lock"
+    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    p.write_text(json.dumps({"pid": dead_pid, "acquired_at": fresh}))
+    with ProcessLock(p):  # dead pid, well inside the hour: still reclaimable
+        pass
+
+
+def test_process_lock_live_pid_fresh_timestamp_not_stale(tmp_path):
+    # The guard that stops the dead-pid fix from over-reclaiming: a live pid
+    # with a fresh timestamp must NOT be treated as stale.
+    p = tmp_path / ".lock"
+    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    p.write_text(json.dumps({"pid": os.getpid(), "acquired_at": fresh}))
+    with pytest.raises(LockedError):
+        with ProcessLock(p):
+            pass
+
+
+def test_process_lock_releases_on_exception_in_body(tmp_path):
+    p = tmp_path / ".lock"
+    with pytest.raises(ValueError):
+        with ProcessLock(p):
+            raise ValueError("boom")
+    # The lock must have been released despite the exception, not leaked.
+    with ProcessLock(p):
         pass
 
 
