@@ -16,6 +16,13 @@ def fetch(ctx: typer.Context,
     """Pull snapshots from the providers: every wanted container (pair sources and tag-mapping containers) and the pair's library container."""
     if role not in (None, "source", "library"):
         raise UsageError("--role must be source or library")
+    # Fix round 1, Fix 3: `--force-signals` only means anything inside the
+    # signals branch below (`if signals or all_`) — without `--signals` or
+    # `--all` it used to be a silent no-op. Say so instead of quietly doing
+    # nothing; this is a notice, not a usage error, so it doesn't change the
+    # exit code.
+    if force_signals and not (signals or all_):
+        typer.echo("note: --force-signals has no effect without --signals or --all; nothing to force")
     # `fetch` is one of the commands WRITING_COMMANDS names as requiring a
     # TINKERTUNE.md marker; derive `writing` from that registry rather than
     # re-listing "fetch" as a literal here, so the registry stays the single

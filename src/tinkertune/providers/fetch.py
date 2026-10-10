@@ -26,6 +26,22 @@ CACHED_SIGNALS = ("saved",)
 # the whole fetch for that container.
 _RESERVED_META_KEYS = frozenset({"schema", "source", "fetched_at", "record_count", "content_hash"})
 
+# Fix round 1, Fix 1: the per-container report used to print from a fixed
+# allowlist of meta keys. An allowlist silently drops every key an adapter
+# adds *after* the allowlist was written — which is exactly what happened:
+# MixxxAdapter's `library_root_unavailable` warning (added so an unmounted
+# library root could be told apart from a genuinely empty one, naming
+# Task 15/20 as the decider) and Spotify's `unavailable_skipped` both
+# post-date the original allowlist and were silently dropped from the
+# terminal output even though they were written to the snapshot file. An
+# owner-facing report must default to *visible*; only keys that are
+# genuinely noisy for a per-container line are excluded by name here:
+# `requests` duplicates the aggregate "requests: ..." line printed once per
+# run, and `missing_paths` is a raw, potentially large list of individual
+# file paths whose count (`paths_missing`) and the `warnings` entry it
+# feeds already say what the owner needs to know.
+_NOISY_META_KEYS = frozenset({"requests", "missing_paths"})
+
 
 class AdapterPool:
     def __init__(self, config: LibraryConfig):
@@ -66,9 +82,17 @@ def fetch_container(paths: StatePaths, adapter: Adapter, ref: ContainerRef, role
     meta = write_snapshot(path, f"{ref.provider.name}:{ref.noun}:{ref.container_id}", [r.to_dict() for r in snap.records], extra_meta=extra)
     status = "unchanged" if before == meta["content_hash"] else ("new" if before is None else "CHANGED")
     out(f"{ref.provider.name}:{ref.noun} {snap.name!r} → {len(snap.records)} records, {status} ({path.relative_to(paths.root)})")
-    for k in ("paths_verified", "paths_missing", "episodes_skipped", "local_files_skipped", "mixxx_running"):
-        if k in snap.meta:
-            out(f"    {k}: {snap.meta[k]}")
+    for k, v in sorted(snap.meta.items()):
+        if k == "warnings" or k in _NOISY_META_KEYS:
+            continue
+        out(f"    {k}: {v}")
+    # Warnings exist for the owner, not the snapshot file — print every one
+    # unconditionally and prominently rather than folding it into the
+    # generic key dump above, where a long adapter-specific value could
+    # bury it. `fetch` warns; `sync` (Task 20) is where a snapshot carrying
+    # one of these is refused.
+    for w in snap.meta.get("warnings") or []:
+        out(f"    ! warning: {w.get('message', w) if isinstance(w, dict) else w}")
     return meta
 
 

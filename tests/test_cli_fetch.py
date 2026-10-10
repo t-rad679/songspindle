@@ -19,6 +19,12 @@ def test_fetch_writes_both_snapshots_and_reports_hashes(tmp_path):
     assert code == 0, err
     assert "spotify:playlist 'World Bass Extended' → 10 records, new" in out and "mixxx:crate 'World Bass' → 16 records, new" in out
     assert "requests: spotify 1" in out
+    # Fix round 1, Fix 1: the per-container report must surface every meta key
+    # an adapter produces by default, not just a fixed allowlist written before
+    # `library_root_unavailable` existed — FakeLibrary's stub always reports
+    # every track path missing, so this warning fires on every run here.
+    assert "! warning: every one of 16 track path(s) in crate '1' was missing" in out
+    assert "library root may be unmounted" in out
     meta, recs = read_snapshot(root / "state/providers/spotify/snapshots/playlist-3QxQjPKOLDbjtJRUEe7VLi.json")
     assert meta["role"] == "source" and meta["container_name"] == "World Bass Extended" and meta["container_noun"] == "playlist"
     code, out, _ = run(["fetch"], root)
@@ -52,6 +58,25 @@ def test_signals_and_cache(tmp_path):
     assert "spotify:signal saved" in out
 
 
+def test_all_fetches_both_roles_and_signals(tmp_path):
+    # Fix round 1, Fix 2: `--all` traced correct by hand but had no test.
+    root = fake_project(tmp_path)
+    code, out, err = run(["fetch", "--all"], root)
+    assert code == 0, err
+    assert "spotify:playlist 'World Bass Extended' → 10 records, new" in out
+    assert "mixxx:crate 'World Bass' → 16 records, new" in out
+    assert "spotify:signal saved" in out
+
+
+def test_force_signals_without_signals_or_all_is_a_no_op_but_says_so(tmp_path):
+    # Fix round 1, Fix 3: this used to silently do nothing.
+    root = fake_project(tmp_path)
+    code, out, err = run(["fetch", "--force-signals"], root)
+    assert code == 0, err
+    assert "--force-signals has no effect without --signals or --all" in out
+    assert not (root / "state/providers/spotify/signals").exists()
+
+
 def test_signals_refused_for_a_signal_less_adapter(tmp_path, monkeypatch):
     root = fake_project(tmp_path)
     import tinkertune.providers.fetch as f
@@ -60,7 +85,10 @@ def test_signals_refused_for_a_signal_less_adapter(tmp_path, monkeypatch):
     assert code == 2 and "declares no signals" in err
 
 
-def test_container_name_mismatch_aborts(tmp_path):
+def test_fetch_refuses_an_unresolvable_container_id(tmp_path):
+    # Fix round 1, Fix 3: this was misnamed "...name_mismatch_aborts" — the
+    # mechanism exercised is an unresolvable container *id* (`describe_container`
+    # finds nothing with it), not a name mismatch.
     root = fake_project(tmp_path)
     from tinkertune.backends.fake import FakeBackend
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
