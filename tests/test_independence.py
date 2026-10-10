@@ -93,9 +93,28 @@ CORE = PKG / "core"
 # so a longer identifier like `mixxxlibPath`/`rekordboxxl` still needs its own exemption
 # rather than silently matching a prefix of some unrelated word) — this is what actually
 # caught `core/validate.py:72` (see module docstring, "Fix round 2" section below).
-PROVIDER_WORDS = re.compile(r"\b(spotify|mixxx|rekordbox)", re.IGNORECASE)
-BACKEND_PRODUCT_WORDS = re.compile(r"\b(trilium|obsidian|etapi)", re.IGNORECASE)
-BACKEND_REPR_WORDS = re.compile(r"\b(branch|clone)", re.IGNORECASE)      # core/-only; see module docstring
+PROVIDER_WORDS = re.compile(r"(spotify|mixxx|rekordbox)", re.IGNORECASE)
+BACKEND_PRODUCT_WORDS = re.compile(r"(trilium|obsidian|etapi)", re.IGNORECASE)
+BACKEND_REPR_WORDS = re.compile(r"(branch|clone)", re.IGNORECASE)
+# Controller fix, Ruling 137: the LEADING `\b` was the same hole as the trailing one, and
+# dropping only the trailing half (Ruling 135) left it wide open. `\b` does not match between
+# `_` and a word char in EITHER direction, so `\bclone` catches `clone_parents` but NOT
+# `_clone_parents` — and a leading underscore is this codebase's own convention for a private
+# name. `MIN_TRILIUM_VERSION`, `_TRILIUM_MIN_VERSION`, `noteClone` and `isMixxxRow` were all
+# invisible too. My Ruling 135 probe tested `clone_parents`, the name this file's own comment
+# happened to cite, rather than the shape the surrounding code actually favours — the same
+# mistake as fixing the reproduction you were shown instead of the mechanism underneath.
+# Both boundaries are now gone: these are plain case-insensitive substring searches. The
+# argument is the same one Ruling 135 used for the suffix and it holds for the prefix: inside
+# the non-exempt files, any identifier CONTAINING a provider or backend product name is a
+# violation whatever surrounds it. The structural strips (mixxxlibPath, SOURCE_TYPES,
+# config/records.py's mixxxlib, validate.py's finding codes and messages, tree.clones) are what
+# keep the sanctioned uses passing, which is exactly why they were made structural.
+# Also fixed here: `tokenize.TokenizeError` does not exist on this interpreter (it is
+# `TokenError`), so the documented "unparseable file -> strip nothing" fallback could never run
+# — evaluating the except clause raised AttributeError instead. The safety net had never been
+# exercised.
+      # core/-only; see module docstring
 # Controller fix, Ruling 135: the TRAILING `\b` is dropped here for the same reason it was
 # dropped from the two regexes above — it is exactly the hole that hid
 # `session.marker.trilium_version` from this gate for the whole plan. `\bclone\b` cannot
@@ -199,7 +218,7 @@ _AFTER_BARE_STRING = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 def _docstring_and_comment_spans(text: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     try:
         tokens = list(tokenize.generate_tokens(StringIO(text).readline))
-    except (tokenize.TokenizeError, IndentationError, SyntaxError):
+    except (tokenize.TokenError, IndentationError, SyntaxError):
         return []   # unparseable text (e.g. a deliberately malformed fixture) — strip nothing
     spans = [(t.start, t.end) for t in tokens if t.type == tokenize.COMMENT]
     significant = [t for t in tokens if t.type not in (tokenize.COMMENT, tokenize.NL, tokenize.ENCODING)]
