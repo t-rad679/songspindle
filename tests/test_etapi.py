@@ -85,6 +85,37 @@ def test_read_token(tmp_path):
 
 # ── wire-format coverage for the remaining methods (fix round 1) ──
 
+def test_get_note_returns_attributes_unfiltered():
+    # note.getAttributes() includes inherited and template attributes (plan decision 1,
+    # verified ETAPI fact #2) — filtering to owned-only by attribute.noteId == note.noteId is
+    # deliberately the CALLER's job (Task 10's TriliumBackend), not this client's. This test
+    # pins that division of labour: the client must pass the attributes list through untouched,
+    # including ones whose noteId differs from the note's own.
+    note_body = {
+        "noteId": "n",
+        "title": "A Song",
+        "type": "text",
+        "mime": "text/html",
+        "attributes": [
+            {"attributeId": "a1", "noteId": "n", "type": "label", "name": "tinkertuneType", "value": "song"},
+            {"attributeId": "a2", "noteId": "template-note", "type": "label", "name": "inheritedLabel", "value": "x"},
+            {"attributeId": "a3", "noteId": "ancestor-note", "type": "relation", "name": "template", "value": "template-note"},
+        ],
+        "parentNoteIds": ["p"],
+        "childNoteIds": ["c1", "c2"],
+        "parentBranchIds": ["b1"],
+    }
+    s = Session([Resp(200, note_body)])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    r = c.get_note("n")
+    assert r == note_body
+    assert len(r["attributes"]) == 3
+    assert {a["noteId"] for a in r["attributes"]} == {"n", "template-note", "ancestor-note"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("GET", "http://x/etapi/notes/n")
+    assert kw["headers"]["Authorization"] == "tok"
+
+
 def test_get_content():
     s = Session([Resp(200, text="hello content")])
     c = EtapiClient("http://x/etapi", "tok", session=s)
