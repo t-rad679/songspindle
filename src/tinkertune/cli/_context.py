@@ -52,7 +52,7 @@ class Session:
 
 
 def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...] = (), need_config: bool = True,
-                 allow_none: bool = False) -> Session:
+                 allow_none: bool = False, load_index: bool = True) -> Session | None:
     g = ctx.obj
     # NOTE: call through the `registry` module object, not a name imported by
     # value, so a test's `monkeypatch.setattr(registry, "probe_default", ...)`
@@ -67,11 +67,34 @@ def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...]
     sel = select(Flags(trilium=g.trilium, obsidian=g.obsidian), g.cwd, os.environ, registry.probe_default,
                 writing=writing, allow_none=allow_none)
     if sel.backend is None:
+        # Task 24 fix: `allow_none=True` is `setup`'s own seam — it needs to inspect
+        # "the selection ended at step 4" and then drive step 4 itself (offer to
+        # create a library), which an unconditional `typer.Exit(0)` here made
+        # impossible: `typer.Exit` propagates through Click's `standalone_mode` and
+        # terminates the command before any caller-side branching could run. Every
+        # other caller still passes `allow_none=False` (the default) and keeps the
+        # original behaviour exactly — only the `allow_none=True` path now returns
+        # `None` instead of raising, so the comment below is finally true, for this
+        # and any future caller that needs the same thing.
+        if allow_none:
+            return None
         raise typer.Exit(0)  # only setup asks for allow_none and handles step 4 itself
     backend = registry.make_backend(sel)
     library = backend.open()
     F.check(features, library.capabilities)
     config = load_config(backend) if need_config else LibraryConfig()
     paths = StatePaths(sel.root) if sel.root else None
-    index = Index.load(paths.index_path) if paths else None
+    if paths is None:
+        index = None
+    elif load_index:
+        index = Index.load(paths.index_path)
+    else:
+        # Task 24 fix: `index rebuild` is the documented remedy for a corrupt
+        # `state/index.json` (`Index.load`'s own error message points here), so it
+        # must not itself go through `Index.load` and re-raise the very error it
+        # exists to fix. `load_index=False` gives the caller a fresh, empty `Index`
+        # bound to the same path instead — safe only for a caller about to
+        # reconstruct and overwrite every entry from the backend, never for one that
+        # needs the previous content (sync, validate).
+        index = Index(paths.index_path)
     return Session(sel, sel.marker, backend, library, config, paths, index, default_holder())
