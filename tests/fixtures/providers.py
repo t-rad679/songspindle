@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
 from tinkertune.providers.snapshot import read_snapshot
 
@@ -65,3 +67,54 @@ class FakeLibrary(Adapter):
 
 class _NoSignals(FakeSource):
     CAPS = AdapterCapabilities(frozenset({"source"}), frozenset({"playlist"}), frozenset(), False)
+
+
+class FakeLibraryMounted(FakeLibrary):
+    """`FakeLibrary` with every track path presumed to exist (library root "mounted").
+
+    Plain `FakeLibrary._fetch_container` hardcodes `_exists = lambda p: False`, which is
+    deliberate for `tests/test_cli_fetch.py`'s own test that the `library_root_unavailable`
+    warning prints prominently — but it means EVERY fetch through plain `FakeLibrary`
+    carries that warning. Task 20's `sync` refuses to compute or apply a diff from a
+    snapshot carrying it (an unmounted library root is indistinguishable from the owner
+    having deleted their whole library), so the happy-path CLI tests that fetch and then
+    sync — here, and already in `tests/test_cli_status.py` — need a library stub whose
+    paths are NOT all missing, or every one of those tests would trip the refusal. A
+    dedicated test exercises the refusal itself directly, by injecting the warning onto a
+    committed snapshot file rather than by swapping adapter stubs."""
+
+    def _fetch_container(self, noun, cid):
+        from tinkertune.providers.mixxx import MixxxAdapter
+        import os
+        a = MixxxAdapter.__new__(MixxxAdapter)
+        a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, (lambda p: True), {"data": {}}
+        a._run = lambda argv, **kw: __import__("subprocess").run(
+            [str(FIX.parent / "bin" / "mixxxlib"), *argv[1:]], capture_output=True, text=True,
+            env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX / "mixxxlib")},
+        )
+        return a._fetch_container(noun, cid)
+
+
+@pytest.fixture(autouse=True)
+def _stub_adapters(monkeypatch):
+    """Task 15's autouse adapter stub (originally local to `tests/test_cli_fetch.py`),
+    moved here per Task 20's brief so any module can get it automatically by listing this
+    module in its own `pytest_plugins`, instead of duplicating the fixture.
+
+    Patches `load_adapter` as a MODULE ATTRIBUTE on every module that actually calls it —
+    `tinkertune.providers.fetch` (the fetch pipeline) and `tinkertune.core.sync` (sync's own
+    `describe()`-only adapter construction, for scoring capabilities) — never by trying to
+    intercept the `from ... import load_adapter` statement itself: both modules bound their
+    own local name at import time, so only patching the attribute on the *importing* module
+    is actually observed by their calls (see the Testing section of Task 20's brief).
+
+    Uses `FakeLibraryMounted`, not plain `FakeLibrary` — see its docstring above.
+    """
+    import tinkertune.core.sync as cs
+    import tinkertune.providers.fetch as pf
+
+    def _load(p, role):
+        return FakeSource(p, role) if p.adapter == "spotify" else FakeLibraryMounted(p, role)
+
+    monkeypatch.setattr(pf, "load_adapter", _load)
+    monkeypatch.setattr(cs, "load_adapter", _load)

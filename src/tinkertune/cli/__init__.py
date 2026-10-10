@@ -75,3 +75,5 @@ from tinkertune.cli.fetch import fetch as _fetch_cmd   # noqa: E402
 app.command("fetch")(_fetch_cmd)
 from tinkertune.cli.status import status as _status_cmd   # noqa: E402
 app.command("status")(_status_cmd)
+from tinkertune.cli.sync import sync as _sync_cmd   # noqa: E402
+app.command("sync")(_sync_cmd)

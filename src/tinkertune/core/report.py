@@ -41,8 +41,14 @@ class SyncReport:
             self.add("Score deltas", f"{ref.identity}: {old} → {new}")
         for d in diffs:
             s = d["summary"]
+            # Task 20 fix: `diff.py`'s summary shape changed after this module was written —
+            # the single `excluded` count was split into `excluded_source` and
+            # `excluded_library` (see `core/diff.py`'s own comment on the same split) — so
+            # this line raised `KeyError` on every call. Not in Task 20's file list, but left
+            # broken it crashes `run_sync` on every single invocation; see the Task 20 report.
+            excluded = s["excluded_source"] + s["excluded_library"]
             self.add("Diff", f"pair {d['_meta']['pair']}: {s['source_only']} source-only · {s['both']} both · {s['library_only']} library-only · "
-                             f"{s['excluded']} excluded · {s['near_misses']} near-misses")
+                             f"{excluded} excluded · {s['near_misses']} near-misses")
             for cid, c in s["per_container"].items():
                 self.add("Diff", f"  {cid}: wanted {c['wanted']} · playable {c['playable']} · gap {c['gap']}")
             for nm in d["near_misses"]:
