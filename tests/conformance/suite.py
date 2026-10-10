@@ -316,6 +316,34 @@ def check_config_create_and_list(b: StorageBackend):
     assert pid2 == pid and len(b.list("provider")) == 2
 
 
+def check_unreadable_attribute_is_reported_not_raised(b: StorageBackend):
+    """Ruling 49: a broken *backend* raises; broken *note content* is reported. An
+    owner can hand-type a word into a number label in the Trilium UI (§4.2/§6.2:
+    config notes are owner-edited free text) — `list()`/`find()` must survive that,
+    omit the malformed attribute from `.attributes`, name it in `.unreadable`, and
+    leave every OTHER note of that type completely unaffected. That last part is the
+    one that matters: a backend that eagerly parses every attribute of every note and
+    aborts the whole call on the first failure makes one bad note take down every
+    other note of that type too — this check is falsifiable exactly that way."""
+    b.open()
+    pid = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+                                                  "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
+    lid = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+                                               "nouns": ["crate", "playlist", "library"]}, {})
+    bad_ref = Ref("provider", "Spotify")       # config identity falls back to title
+    b.corrupt_attribute(bad_ref, "rateLimitPerMinute", "thirty")      # test hook: simulate the owner's hand-edit
+    providers = b.list("provider")
+    assert len(providers) == 2, "a malformed attribute on one note must not make every other note of that type unreadable"
+    bad = next(p for p in providers if p.note_id == pid)
+    good = next(p for p in providers if p.note_id == lid)
+    assert "rateLimitPerMinute" not in bad.attributes, "an unparseable attribute must be omitted, not left half-parsed"
+    assert bad.unreadable == ("rateLimitPerMinute",)
+    assert bad.attributes.get("providerName") == "spotify", "every OTHER attribute on the bad note must still read fine"
+    assert good.unreadable == () and good.attributes.get("providerName") == "mixxx", "the good note must be completely unaffected"
+    found = b.find("provider", "Spotify")
+    assert found is not None and found.unreadable == ("rateLimitPerMinute",) and "rateLimitPerMinute" not in found.attributes
+
+
 def check_list_is_sorted_by_identity(b: StorageBackend):
     """`list()` is deterministic (§2.3): sorted by identity, not creation order."""
     b.open()
@@ -447,5 +475,5 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone, check_lock,
-              check_views_and_refresh, check_config_create_and_list, check_list_is_sorted_by_identity,
-              check_unknown_attribute_is_refused_not_crashed]
+              check_views_and_refresh, check_config_create_and_list, check_unreadable_attribute_is_reported_not_raised,
+              check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed]

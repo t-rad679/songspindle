@@ -119,28 +119,66 @@ def _pair(r: Record, by_note: dict[str, ProviderConfig]) -> PairConfig:
                       library=ref("library"), note=a.get("note") or "")
 
 
+def _list_or_problem(backend: StorageBackend, type_: str, problems: list[str]) -> list[Record]:
+    """`backend.list(type_)`, converting a genuine backend failure (e.g.
+    `BackendUnreachable`, or anything else unexpected) into a problem instead of
+    propagating. `list()`/`find()` are no longer allowed to raise for malformed
+    *note content* (Ruling 49) — that case never reaches here — but a backend may
+    still raise for a real transport/auth failure, and `load_config` owns the
+    never-raises promise for its caller, so this is belt-and-braces: one type's
+    backend trouble must not stop every other type from loading."""
+    try:
+        return backend.list(type_)
+    except Exception as exc:
+        problems.append(f"could not read {type_} notes: {exc}")
+        return []
+
+
+def _report_unreadable(problems: list[str], type_: str, r: Record) -> None:
+    """Ruling 49: a `Record.unreadable` attribute is an owner's hand-edit the backend
+    could not parse — report it by note and name, or it vanishes unnoticed."""
+    for name in r.unreadable:
+        problems.append(f"{type_} note {r.note_id} ({r.title}): attribute {name!r} could not be read")
+
+
 def load_config(backend: StorageBackend) -> LibraryConfig:
+    """Read the five configuration note types (§6.2) through the Storage Backend
+    Interface into typed config. Never raises: a malformed note, a duplicate name or
+    id, an unreadable attribute, or a genuine backend failure is recorded in
+    `LibraryConfig.problems` instead of propagating — the caller always gets a
+    `LibraryConfig` back and inspects `.problems` itself."""
     cfg = LibraryConfig()
-    for r in backend.list("provider"):
+    provider_notes: dict[str, tuple[str, str]] = {}      # providerName -> (note_id, title), for duplicate reporting
+    for r in _list_or_problem(backend, "provider", cfg.problems):
+        _report_unreadable(cfg.problems, "provider", r)
         try:
             p = _provider(r)
         except ValueError as exc:
             cfg.problems.append(f"provider note {r.note_id} ({r.title}): {exc}")
             continue
         if p.name in cfg.providers:
-            cfg.problems.append(f"provider name {p.name!r} is used by two notes")
+            first_id, first_title = provider_notes[p.name]
+            cfg.problems.append(f"provider name {p.name!r} is used by two notes: "
+                                 f"{first_id} ({first_title}) and {r.note_id} ({r.title})")
         cfg.providers[p.name] = p
         cfg.providers_by_note[r.note_id] = p
-    for r in backend.list("pair"):
+        provider_notes[p.name] = (r.note_id, r.title)
+    pair_notes: dict[str, tuple[str, str]] = {}          # pairId -> (note_id, title), for duplicate reporting
+    for r in _list_or_problem(backend, "pair", cfg.problems):
+        _report_unreadable(cfg.problems, "pair", r)
         try:
             p = _pair(r, cfg.providers_by_note)
         except ValueError as exc:
             cfg.problems.append(f"pair note {r.note_id} ({r.title}): {exc}")
             continue
         if p.pair_id in cfg.pairs:
-            cfg.problems.append(f"pair id {p.pair_id!r} is used by two notes")
+            first_id, first_title = pair_notes[p.pair_id]
+            cfg.problems.append(f"pair id {p.pair_id!r} is used by two notes: "
+                                 f"{first_id} ({first_title}) and {r.note_id} ({r.title})")
         cfg.pairs[p.pair_id] = p
-    for r in backend.list("tag_mapping"):
+        pair_notes[p.pair_id] = (r.note_id, r.title)
+    for r in _list_or_problem(backend, "tag_mapping", cfg.problems):
+        _report_unreadable(cfg.problems, "tag_mapping", r)
         a = r.attributes
         container = r.relations.get("container", ())
         if not container or not a.get("tagValue"):
@@ -149,8 +187,11 @@ def load_config(backend: StorageBackend) -> LibraryConfig:
         pair = r.relations.get("pair", ())
         cfg.tag_mappings.append(TagMappingConfig(r.note_id, container[0], str(a["tagValue"]), bool(a.get("enabled", False)),
                                                  pair[0] if pair else None))
-    cfg.crate_rules = backend.list("crate_rule")
-    for r in backend.list("binding"):
+    cfg.crate_rules = _list_or_problem(backend, "crate_rule", cfg.problems)
+    for r in cfg.crate_rules:
+        _report_unreadable(cfg.problems, "crate_rule", r)
+    for r in _list_or_problem(backend, "binding", cfg.problems):
+        _report_unreadable(cfg.problems, "binding", r)
         a = r.attributes
         if a.get("kind") not in ("match", "notMatch") or not a.get("sourceItemId"):
             cfg.problems.append(f"binding note {r.note_id} ({r.title}): kind must be match|notMatch and sourceItemId is required")

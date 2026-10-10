@@ -144,12 +144,22 @@ class FakeBackend(StorageBackend):
 
     def _record(self, n: FakeNote, type_: str) -> Record:
         attrs: dict[str, Any] = {}
+        unreadable: list[str] = []
         for name in dict.fromkeys(l[0] for l in n.labels):
             d = V.attr_def(type_, name)
             if d is None:
                 continue
             vals = n.label_values(name)
-            attrs[name] = V.parse(d, vals if d.multi else vals[0])
+            try:
+                attrs[name] = V.parse(d, vals if d.multi else vals[0])
+            except (ValueError, TypeError):
+                # Ruling 49: a broken backend raises, broken note content is
+                # reported. An owner can hand-edit a label into something that no
+                # longer matches its declared type (e.g. a number label holding
+                # "thirty") — that must not abort this note's record, and must not
+                # touch any OTHER note's record either (each `_record()` call is
+                # independent; `list()`/`find()` build one per note).
+                unreadable.append(name)
         rel_names = V.RELATIONS[type_]
         rels = {name: n.relation_targets(name) for name in rel_names}
         mem = Memberships()
@@ -178,7 +188,7 @@ class FakeBackend(StorageBackend):
         return Record(type=type_, identity=attrs.get(V.IDENTITY_LABEL, n.title), note_id=n.note_id, title=n.title, attributes=attrs,
                       memberships=mem, relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
                       system_children=children, inheritable_labels=tuple(l[0] for l in n.labels if l[2]),
-                      has_template=bool(n.relation_targets("template")))
+                      has_template=bool(n.relation_targets("template")), unreadable=tuple(unreadable))
 
     def list(self, type_: str) -> list[Record]:
         # Deliberately NOT derived from `_identity_index`: that index is keyed
@@ -234,6 +244,11 @@ class FakeBackend(StorageBackend):
 
     def hide_from_find(self, note_id: str) -> None:
         self._hidden_from_find.add(note_id)
+
+    def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
+        owner = self._resolve(ref, {})
+        self._set_label(self.notes[owner], name, raw_value)
+        self._save()
 
     # ── interface: write plan ──
     def _resolve(self, ref: Ref, known: dict[Ref, str]) -> str | None:

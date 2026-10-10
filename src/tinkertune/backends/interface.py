@@ -84,11 +84,24 @@ class StorageBackend(ABC):
     def list(self, type_: str) -> list[Record]:
         """Every record of `type_`, in a deterministic order: sorted by identity (§2.3).
         Downstream tasks may rely on this ordering; it is not "whatever the backend
-        happens to return"."""
+        happens to return".
+
+        Must not raise because of malformed *note content* (Ruling 49) — e.g. an
+        owner hand-typed a word into a number label (§4.2/§6.2: config notes are
+        owner-edited free text). An attribute that cannot be parsed to its `SCHEMA`
+        type is omitted from that record's `.attributes` and named in
+        `.unreadable` instead; it must never abort the whole call, and it must never
+        affect any *other* note's record. A broken backend may still raise
+        `BackendUnreachable` for a genuine transport/auth failure — the contract is
+        about content, not connectivity."""
         ...
 
     @abstractmethod
-    def find(self, type_: str, identity: str) -> Record | None: ...
+    def find(self, type_: str, identity: str) -> Record | None:
+        """Same no-raise-for-content contract as `list()` (Ruling 49): a malformed
+        attribute on the found note comes back named in `.unreadable`, not as a raised
+        exception."""
+        ...
 
     @abstractmethod
     def read_links(self, record: Record) -> LinksDoc: ...
@@ -161,4 +174,14 @@ class StorageBackend(ABC):
         a just-created note yet (§4.2: ETAPI search is not instantaneous after a
         create). Exercises the resume path: a ref named in `known` must be treated as
         already-created without ever calling `find()`."""
+        ...
+
+    @abstractmethod
+    def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
+        """Test-only: force `ref`'s owner note to carry `raw_value` for label `name`,
+        bypassing the write path's own validation — simulating an owner hand-editing a
+        label in the Trilium UI into something that no longer parses to its `SCHEMA`
+        type (Ruling 49). The write path must go on refusing garbage; this hook exists
+        because the suite cannot otherwise get a malformed attribute onto a note at
+        all, by design."""
         ...

@@ -99,6 +99,12 @@ class Record:
     system_children: dict[str, str] = field(default_factory=dict)         # "Sync details" / "Links" → note id
     inheritable_labels: tuple[str, ...] = ()                                # for validate (§5.2)
     has_template: bool = True                                               # for validate (§9.5)
+    # Names of attributes present on the note but not parseable to their SCHEMA type
+    # (e.g. an owner hand-typed "thirty" into a number label, §4.2/§6.2) — omitted
+    # from `attributes` rather than silently dropped, so `validate` (Task 21) and the
+    # owner can be told which attribute on which note. A broken *backend* raises; a
+    # broken *note content* is reported here (Ruling 49).
+    unreadable: tuple[str, ...] = ()
 
     @property
     def ref(self) -> Ref:
