@@ -1,13 +1,13 @@
 """Bindings are notes (§8): the owner's statement that a source item and a library item are the same
 recording (`match`) or deliberately not (`notMatch`). They win every run (§9.2).
-
-This is the minimal shape Task 16's matching port needs. Task 18 completes this module
-(adding `BindingSet.from_config`); do not add it here.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from tinkertune.config.records import BindingConfig
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,10 @@ class BindingRule:
 class BindingSet:
     def __init__(self, rules: Iterable[BindingRule]):
         self.rules = list(rules)
+
+    @classmethod
+    def from_config(cls, bindings: "list[BindingConfig]") -> "BindingSet":
+        return cls(BindingRule(b.kind, b.source_item_id, tuple(b.library_item_ids)) for b in bindings)
 
     def _keys(self, isrc: str | None, provider_item_ids: Iterable[str]) -> set[str]:
         keys = set(provider_item_ids)

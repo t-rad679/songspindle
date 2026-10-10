@@ -1,0 +1,135 @@
+{
+  "_meta": {
+    "container_id": "white",
+    "container_name": "White",
+    "container_noun": "playlist",
+    "content_hash": "sha256:7eaf477069f5b727aafd726ca532b31eea2d938bfc6f4316d2ad271b1dad9570",
+    "fetched_at": "2026-10-01T00:00:00Z",
+    "provider": "spotify",
+    "record_count": 3,
+    "role": "source",
+    "schema": 1,
+    "source": "spotify:playlist:white"
+  },
+  "records": [
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Apashe",
+            "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+          },
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b27311895cf9694f4b00d4dc8ed3",
+        "name": "Majesty (CloZee Remix)",
+        "provider_album_id": "3t5eXGLNG3FuB3kwf8PEOf",
+        "release_date": "2018-11-29",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Apashe",
+          "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+        },
+        {
+          "name": "Wasiu",
+          "provider_artist_id": "5U1eJDpMKZiQustw16e0g2"
+        },
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 264031,
+      "filetype": null,
+      "isrc": "CA5KR1841691",
+      "key": null,
+      "local_path": null,
+      "position": 1,
+      "provider": "spotify",
+      "provider_item_id": "5smzwOCtNpDrH9Fn4DaqiZ",
+      "title": "Majesty - CloZee Remix"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          },
+          {
+            "name": "LSDREAM",
+            "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b2737b0827f29adb76eea0e6556f",
+        "name": "LSZEE",
+        "provider_album_id": "3hzUq786dmch2KTVixU9Tb",
+        "release_date": "2024-09-27",
+        "total_tracks": 13
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        },
+        {
+          "name": "LSDREAM",
+          "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 99310,
+      "filetype": null,
+      "isrc": "QZWV32471141",
+      "key": null,
+      "local_path": null,
+      "position": 2,
+      "provider": "spotify",
+      "provider_item_id": "6sTEkhekaS742jCTjCLTd4",
+      "title": "EMPYRE, Pt. 1"
+    },
+    {
+      "added_at": "2026-09-30T10:00:00Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Nobody Else",
+            "provider_artist_id": "artnobody"
+          }
+        ],
+        "cover_url": null,
+        "name": "Only White",
+        "provider_album_id": "albwhite",
+        "release_date": "2026-01-01",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Nobody Else",
+          "provider_artist_id": "artnobody"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 180000,
+      "filetype": null,
+      "isrc": "ZZWHITE00001",
+      "key": null,
+      "local_path": null,
+      "position": 3,
+      "provider": "spotify",
+      "provider_item_id": "whiteonly1",
+      "title": "Only In White"
+    }
+  ]
+}

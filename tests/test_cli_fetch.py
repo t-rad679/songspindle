@@ -1,45 +1,10 @@
-import json
 from pathlib import Path
 import pytest
-from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
 from tinkertune.providers.snapshot import read_snapshot
+from tests.fixtures.providers import FakeLibrary, FakeSource, _NoSignals
 from tests.helpers import fake_project, run
 
 FIX = Path(__file__).resolve().parent / "fixtures"
-
-
-class FakeSource(Adapter):
-    CAPS = AdapterCapabilities(frozenset({"source"}), frozenset({"playlist"}), frozenset({"top_tracks", "saved", "recently_played", "container_recency"}), False)
-    def describe(self): return self.CAPS
-    def _list_containers(self, noun): return [ContainerInfo("3QxQjPKOLDbjtJRUEe7VLi", "World Bass Extended", 18), ContainerInfo("white", "White", 2)]
-    def _fetch_container(self, noun, cid):
-        _, recs = read_snapshot(FIX / "spotify" / "playlist.json")
-        recs = [CanonicalRecord.from_dict(r) for r in recs]
-        if cid == "white":
-            recs = recs[:2]
-        self.request_count += 1
-        return Snapshot("spotify", noun, cid, self.describe_container(noun, cid).name, recs, {"episodes_skipped": 0})
-    def fetch_signals(self, skip=frozenset()):
-        out = {}
-        for name in ("top-long", "top-medium", "top-short", "saved", "recent"):
-            if name in skip: continue
-            _, recs = read_snapshot(FIX / "spotify" / "signals" / f"{name}.json")
-            out[name] = [CanonicalRecord.from_dict(r) for r in recs]
-        return out
-
-
-class FakeLibrary(Adapter):
-    CAPS = AdapterCapabilities(frozenset({"library"}), frozenset({"crate", "library"}), frozenset({"artist_affinity"}), False)
-    def describe(self): return self.CAPS
-    def _list_containers(self, noun): return [ContainerInfo("1", "World Bass", 16)] if noun == "crate" else [ContainerInfo("*", "Mixxx library")]
-    def _fetch_container(self, noun, cid):
-        from tinkertune.providers.mixxx import MixxxAdapter
-        import os
-        a = MixxxAdapter.__new__(MixxxAdapter); a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, (lambda p: False), {"data": {}}
-        a._run = lambda argv, **kw: __import__("subprocess").run([str(FIX.parent / "bin" / "mixxxlib"), *argv[1:]], capture_output=True, text=True,
-                                                                  env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX / "mixxxlib")})
-        return a._fetch_container(noun, cid)
-    def fetch_signals(self, skip=frozenset()): return {}
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +36,9 @@ def test_fetch_includes_tag_mapping_containers(tmp_path):
                                              "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
     b.create_config("tag_mapping", "white", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})
     code, out, err = run(["fetch", "--role", "source"], root)
-    assert code == 0 and "spotify:playlist 'White' → 2 records, new" in out
+    # white.json (Task 18) replaces the old 2-record slice of playlist.json with a
+    # committed 3-record fixture, so the "White" container now reports 3 records.
+    assert code == 0 and "spotify:playlist 'White' → 3 records, new" in out
     assert not (root / "state/providers/mixxx").exists()
 
 
@@ -91,10 +58,6 @@ def test_signals_refused_for_a_signal_less_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeLibrary(p, role) if p.adapter == "mixxx" else _NoSignals(p, role))
     code, out, err = run(["fetch", "--signals"], root)
     assert code == 2 and "declares no signals" in err
-
-
-class _NoSignals(FakeSource):
-    CAPS = AdapterCapabilities(frozenset({"source"}), frozenset({"playlist"}), frozenset(), False)
 
 
 def test_container_name_mismatch_aborts(tmp_path):

@@ -1,0 +1,116 @@
+import json
+from pathlib import Path
+import pytest
+from tinkertune.core.bindings import BindingSet
+from tinkertune.core import diff as D
+from tinkertune.providers.interface import AdapterCapabilities
+from tinkertune.providers.snapshot import read_snapshot
+from tinkertune.state.paths import StatePaths
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+
+SRC_CAPS = AdapterCapabilities(frozenset({"source"}), frozenset({"playlist"}), frozenset({"top_tracks", "saved", "recently_played", "container_recency"}), False)
+LIB_CAPS = AdapterCapabilities(frozenset({"library"}), frozenset({"crate", "library"}), frozenset({"artist_affinity"}), False)
+
+
+def _snap(path, identity, role, is_pair_source=True, tags=()):
+    meta, recs = read_snapshot(path)
+    return D.ContainerSnap(identity=identity, role=role, provider=identity.split(":")[0], noun=meta.get("container_noun", "playlist"),
+                           container_id=identity.split(":", 1)[1], name=meta.get("container_name", identity), meta=meta, records=recs,
+                           content_hash=meta["content_hash"], fetched_at=meta["fetched_at"], tag_values=tuple(tags), is_pair_source=is_pair_source)
+
+
+@pytest.fixture
+def mixxx_snapshot(tmp_path):
+    """The 16-track crate through the real Mixxx adapter over the fake executable."""
+    from tinkertune.config.records import ProviderConfig
+    from tinkertune.providers.mixxx import create
+    import os
+    os.environ["MIXXLIB_FAKE_DIR"] = str(FIX / "mixxxlib")
+    os.environ["MIXXXLIB_FAKE_DIR"] = str(FIX / "mixxxlib")
+    a = create(ProviderConfig("n", "mixxx", "mixxx", ("library",), ("crate", "library"), mixxxlib_path=str(FIX.parent / "bin" / "mixxxlib")), "library")
+    snap = a.fetch_container("crate", "1")
+    return D.ContainerSnap("mixxx:1", "library", "mixxx", "crate", "1", snap.name, snap.meta, [r.to_dict() for r in snap.records],
+                           "sha256:x", "2026-10-01T00:00:00Z", (), True)
+
+
+def _signals():
+    out, hashes = {}, {}
+    for name in ("top-long", "top-medium", "top-short", "saved", "recent"):
+        meta, recs = read_snapshot(FIX / "spotify" / "signals" / f"{name}.json")
+        out[name], hashes[name] = recs, meta["content_hash"]
+    return out, hashes
+
+
+def test_pair_diff_shape_and_counts(mixxx_snapshot):
+    src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    sig, hashes = _signals()
+    doc = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    s = doc["summary"]
+    assert doc["_meta"]["schema"] == 2 and doc["_meta"]["library"] == "mixxx:1"
+    # playlist.json has 10 raw records (meta.record_count), not the 18 the brief's
+    # test literally asserted; see the Task 18 report for this discrepancy.
+    assert s["source_records"] == 10 and s["library_rows"] == 16 and s["source_only"] + s["both"] == s["source_tracks"]
+    assert s["per_container"]["spotify:3QxQjPKOLDbjtJRUEe7VLi"]["gap"] == s["source_only"]
+    songs = {e["identity"]: e for e in doc["songs"]}
+    both = [e for e in songs.values() if e["direction"] == "both"]
+    assert both and all(e["playable_in"] == ["mixxx:1"] and e["library_item_ids"] for e in both)
+    lib_only = [e for e in songs.values() if e["direction"] == "library_only"]
+    assert lib_only and all(e["identity"].startswith("mixxx:") and e["score"] is None and e["wanted_in"] == [] for e in lib_only)
+    ordered = [e for e in doc["songs"] if e["score"]]
+    assert ordered == sorted(ordered, key=lambda e: (["A", "B", "C", "D"].index(e["score"]["tier"]), -e["score"]["score"], e["isrc"] or "~" + e["identity"]))
+    assert all(e["bpm"] == 140.0 for e in both if e["library_records"][0]["bpm"]) and doc["_meta"]["score_basis"]["signals_available"]
+
+
+def test_mapping_container_songs_are_wanted_and_tagged(mixxx_snapshot):
+    src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    white = _snap(FIX / "spotify" / "white.json", "spotify:white", "source", is_pair_source=False, tags=("color/white",))
+    sig, hashes = _signals()
+    doc = D.compute_pair_diff("world-bass", [src, white], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    songs = {e["identity"]: e for e in doc["songs"]}
+    only = songs["isrc:ZZWHITE00001"]
+    assert only["wanted_in"] == ["spotify:white"] and only["tags"] == ["color/white"] and only["direction"] == "source_only" and only["score"]
+    shared = [e for e in songs.values() if set(e["wanted_in"]) == {"spotify:3QxQjPKOLDbjtJRUEe7VLi", "spotify:white"}]
+    assert len(shared) == 2 and all(e["tags"] == ["color/white"] for e in shared)
+    assert doc["summary"]["per_container"]["spotify:white"]["wanted"] == 3
+
+
+def test_earliest_added_at_across_wanted_containers(mixxx_snapshot):
+    src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    white = _snap(FIX / "spotify" / "white.json", "spotify:white", "source", is_pair_source=False, tags=("color/white",))
+    for r in white.records[:2]:
+        r["added_at"] = "2020-01-01T00:00:00Z"
+    sig, hashes = _signals()
+    doc = D.compute_pair_diff("world-bass", [src, white], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    shared = [e for e in doc["songs"] if "spotify:white" in e["wanted_in"] and len(e["wanted_in"]) == 2]
+    assert all(e["added_at"] == "2020-01-01T00:00:00Z" for e in shared)
+
+
+def test_exclusions_and_freeze(mixxx_snapshot):
+    src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    sig, hashes = _signals()
+    first = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    victim = next(e for e in first["songs"] if e["direction"] == "source_only")
+    owner = {victim["identity"]: {"exclude": True, "status": "missing"}}
+    second = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, {}, {}, SRC_CAPS, LIB_CAPS, BindingSet([]), owner, first, today=None)
+    e = next(e for e in second["songs"] if e["identity"] == victim["identity"])
+    assert e["excluded"] is True and second["summary"]["excluded"] == 1
+    assert e["score"] == victim["score"] and second["_meta"]["frozen_scores"] is True
+
+
+def test_load_container_and_write_read(tmp_path):
+    paths = StatePaths(tmp_path)
+    from tinkertune.config.records import ContainerRef, ProviderConfig
+    ref = ContainerRef(ProviderConfig("n", "spotify", "spotify", ("source",), ("playlist",)), "playlist", "3QxQjPKOLDbjtJRUEe7VLi")
+    from tinkertune.errors import UsageError
+    with pytest.raises(UsageError, match="tinkertune fetch"):
+        D.load_container(paths, ref, "source")
+    import shutil
+    dst = paths.snapshot_path("spotify", "playlist", ref.container_id)
+    dst.parent.mkdir(parents=True)
+    shutil.copy(FIX / "spotify" / "playlist.json", dst)
+    snap = D.load_container(paths, ref, "source")
+    # See the note above: playlist.json actually has 10 records, not 18.
+    assert snap.identity == "spotify:3QxQjPKOLDbjtJRUEe7VLi" and len(snap.records) == 10
+    D.write_diff(paths, "p", {"_meta": {"schema": 2}, "songs": []})
+    assert D.read_diff(paths, "p")["_meta"]["schema"] == 2
