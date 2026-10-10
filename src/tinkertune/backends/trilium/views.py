@@ -16,13 +16,20 @@ def _ensure_relation(b, note: dict, name: str, target: str) -> bool:
     return b._set_relation(note, name, [target])
 
 
+def _rendered_labels(b, labels: dict[str, str]) -> dict[str, str]:
+    """Substitute `{library_id}` (the only placeholder any `COLLECTION_ROLES` value
+    uses — see `schema.PIPELINE_SEARCH`) with `b.library_id`. A no-op `.format()` call
+    for every other value, none of which contains a `{...}` placeholder."""
+    return {name: value.format(library_id=b.library_id) for name, value in labels.items()}
+
+
 def _ensure_note(b, roles: dict[str, str], role: str, title: str, parent_id: str, type_: str, labels: dict[str, str],
                  content: str = "", collapsed: bool = False, mime: str | None = None) -> str:
     if role in roles:
         return roles[role]
     note, _ = b.c.create_note(parent_id, title, type_, content, mime=mime, is_expanded=not collapsed)
     b.c.create_attribute(note["noteId"], "label", S.ROLE_LABEL, role)
-    for name, value in labels.items():
+    for name, value in _rendered_labels(b, labels).items():
         b.c.create_attribute(note["noteId"], "label", name, value)
     roles[role] = note["noteId"]
     return note["noteId"]
@@ -37,6 +44,13 @@ def _ensure_template(b, roles: dict[str, str], type_: str, adapters: tuple[str, 
         b.c.create_attribute(note["noteId"], kind, name, value)
     roles[role] = note["noteId"]
     return note["noteId"]
+
+
+def quick_links_html(roles: dict[str, str]) -> str:
+    items = [("songs", "Songs"), ("pipeline", "Pipeline"), ("albums", "Albums"), ("artists", "Artists"),
+             ("sourceContainers", "Source Containers"), ("libraryContainers", "Library Containers"), ("config", "TINKERTUNE configuration")]
+    lis = "".join(f'<li><a href="#root/{roles[r]}">{t}</a></li>' for r, t in items if r in roles)
+    return f"<ul>{lis}</ul>"
 
 
 def setup_library(b, spec: LibrarySpec) -> str:
@@ -67,19 +81,46 @@ def setup_library(b, spec: LibrarySpec) -> str:
         _ensure_relation(b, b.c.get_note(rid), "renderNote", cid)
     for role, title in S.TEXT_WIDGETS.items():
         _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content="<p>Run <code>tinkertune sync</code>.</p>")
+    b.c.put_content(roles["widget:quickLinks"], quick_links_html(roles))
     b.roles = roles
     return b.library_id
+
+
+def _refresh_provider_id_labels(b, roles: dict[str, str]) -> list[str]:
+    """The provider-id promoted label definitions (`spotifyTrackId` and friends) are
+    nobody's at `setup()` time (Ruling 29): `setup_library` passes `adapters=()`
+    because no provider notes exist yet when `setup()` first creates the Providers
+    collection, and the caller cannot know the eventual adapter list. The information
+    exists once providers are configured — `list("provider")`'s `adapter` attribute —
+    so derive it here, every refresh, and (re)apply the promoted-attribute-definition
+    labels onto the song/album/artist templates (the three `_PROVIDER_ID_TYPES` in
+    `core/values.py`). Idempotent and additive: an adapter a provider no longer uses
+    is never un-promoted here, same as every other `_ensure_label` in this module
+    (`refresh` only ever repairs what COLLECTION_ROLES/RENDER_WIDGETS currently
+    declare; it does not prune what an owner-driven config change made obsolete)."""
+    touched: list[str] = []
+    adapters = tuple(sorted({r.attributes["adapter"] for r in b.list("provider") if r.attributes.get("adapter")}))
+    for type_ in ("song", "album", "artist"):
+        role = f"template:{type_}"
+        if role not in roles:
+            continue
+        note = b.c.get_note(roles[role])
+        for kind, name, value in S.template_attributes(type_, adapters):
+            if _ensure_label(b, note, name, value):
+                touched.append(role)
+    return touched
 
 
 def refresh(b) -> list[str]:
     """Recreate tool-owned labels (never notes the owner arranged); return the roles touched."""
     touched: list[str] = []
     roles = b._load_roles(b.c.get_note(b.library_id))
+    b.roles = roles
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():
         if role not in roles:
             continue
         note = b.c.get_note(roles[role])
-        for name, value in labels.items():
+        for name, value in _rendered_labels(b, labels).items():
             if _ensure_label(b, note, name, value):
                 touched.append(role)
     for role, (title, jsx) in S.RENDER_WIDGETS.items():
@@ -90,4 +131,10 @@ def refresh(b) -> list[str]:
                 touched.append(role)
             if _ensure_relation(b, b.c.get_note(roles[role]), "renderNote", roles[role + ":jsx"]):
                 touched.append(role)
+    touched.extend(_refresh_provider_id_labels(b, roles))
+    if "widget:quickLinks" in roles:
+        html = quick_links_html(roles)
+        if b.c.get_content(roles["widget:quickLinks"]) != html:
+            b.c.put_content(roles["widget:quickLinks"], html)
+            touched.append("widget:quickLinks")
     return sorted(set(touched))

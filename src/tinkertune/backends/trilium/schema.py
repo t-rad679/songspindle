@@ -14,6 +14,25 @@ TEMPLATE_TITLES = {"song": "Song", "album": "Album", "artist": "Artist", "source
                    "library_container": "Library Container", "provider": "Provider", "pair": "Pair",
                    "tag_mapping": "Tag Mapping", "crate_rule": "Crate Rule", "binding": "Binding"}
 
+# Task 11 fix: the Pipeline board's searchString used to filter templates out with
+# `#!template` — a search TERM meaning "lacks an owned-or-inherited `template`
+# label" — on the theory that Trilium's `~template` relation copies every one of
+# the template's owned labels (including the literal `template` label itself) onto
+# each instance, which would make `#!template` exclude every real instance too.
+# `_owns_template_label` in backend.py already works around exactly this for `list()`
+# by checking label *ownership* in Python; `searchString` is Trilium-native content
+# this module owns instead, so the same ownership distinction has to be expressed in
+# Trilium's own query language, which has no ownership operator. The fix: match on
+# `#identity` instead, a label only `_create()` ever writes (`V.IDENTITY_LABEL`,
+# never part of `template_attributes()`), so no template-definition note can ever
+# carry it, owned or inherited — a positive-presence test rather than a negative
+# existence test that depends on inheritance semantics at all.
+# It also gained an ancestor constraint (`note.ancestors.noteId = '{library_id}'`,
+# substituted by `views._render_labels` from `b.library_id`): the old string had
+# none, so the Pipeline board showed every song-type note in the whole Trilium
+# instance, not just this library's.
+PIPELINE_SEARCH = f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}'"
+
 # role → (title, parent role or None for the library, note type, labels)
 COLLECTION_ROLES: dict[str, tuple[str, str | None, str, dict[str, str]]] = {
     "config": ("TINKERTUNE", None, "text", {}),
@@ -24,7 +43,7 @@ COLLECTION_ROLES: dict[str, tuple[str, str | None, str, dict[str, str]]] = {
     "crateRules": ("Crate Rules", "config", "book", {"viewType": "table"}),
     "bindings": ("Bindings", "config", "book", {"viewType": "table"}),
     "songs": ("Songs", None, "book", {"viewType": "table"}),
-    "pipeline": ("Pipeline", None, "search", {"searchString": f"#{TYPE_LABEL}=song #!template", "viewType": "board", "board:groupBy": "status",
+    "pipeline": ("Pipeline", None, "search", {"searchString": PIPELINE_SEARCH, "viewType": "board", "board:groupBy": "status",
                                              "hidePromotedAttributes": ""}),
     "albums": ("Albums", None, "book", {"viewType": "table"}),
     "artists": ("Artists", None, "book", {"viewType": "table"}),
