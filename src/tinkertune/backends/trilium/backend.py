@@ -41,7 +41,8 @@ class TriliumBackend(StorageBackend):
         self.version: str | None = None
         self.roles: dict[str, str] = {}
         self._identity: dict[str, tuple[str, str]] = {}     # note id → (type, identity)
-        self._children: dict[str, dict[str, str]] | None = None   # parent id → {title: child id}
+        self._children: dict[str, dict[str, str]] | None = None   # parent id → {title: child id}; None until a real bulk search has run
+        self._pending_children: dict[str, dict[str, str]] = {}    # parent id → {title: child id}; this process's own creates, search-lag-proof
 
     # ── open ──
     def open(self) -> Library:
@@ -66,7 +67,7 @@ class TriliumBackend(StorageBackend):
             raise NoLibraryError(f"library note {self.library_id} not found: {exc}") from exc
         if not any(a["name"] == S.LIBRARY_LABEL for a in self._owned(lib)):
             raise NoLibraryError(f"note {self.library_id} ({lib['title']}) is not labelled #{S.LIBRARY_LABEL}")
-        self.roles = self._load_roles()
+        self.roles = self._load_roles(lib)
         return self._build_library(lib)
 
     def _build_library(self, lib: dict) -> Library:
@@ -75,7 +76,23 @@ class TriliumBackend(StorageBackend):
             raise NoLibraryError(f"library {lib['title']} is missing tool-owned notes {missing}; run `tinkertune setup --refresh-views`")
         return Library("trilium", self.library_id, lib["title"], self.CAPABILITIES, self.version, dict(self.roles))
 
-    def _load_roles(self) -> dict[str, str]:
+    # Roles whose children are themselves structural (worth recursing into) rather
+    # than content/config instances (never recursed into — `providers`, `pairs`,
+    # `songs`, `albums`, … can hold arbitrarily many real notes, and walking into
+    # them would defeat the whole point of a bounded tree walk).
+    _RECURSE_ROLES = frozenset({"config", "templates"})
+
+    def _load_roles(self, lib: dict) -> dict[str, str]:
+        """Fix round 2, finding 2: a structural walk of the library's own tree via
+        `childNoteIds`, not a search. Role discovery must not depend on search at
+        all — `_open_at_current_version`/`setup()` call this on every single command
+        (Task 8's `cli/_context.py`), and `ancestorNoteId` scoped to a note the same
+        process just created does not reliably see a child created right after it
+        (confirmed live for `create_config`/`setup()` in round 1). The tree, unlike
+        the search index, is authoritative immediately. Bounded and small: library →
+        {config → {templates → 10 template notes, providers, pairs, …}, songs,
+        albums, …, widget:burnDown → its one jsx note, …} — never descends into an
+        actual content/config collection's own children."""
         roles: dict[str, str] = {}
         claims: dict[str, set[str]] = {}   # role -> every note id that claims it, for duplicate detection
 
@@ -83,30 +100,49 @@ class TriliumBackend(StorageBackend):
             claims.setdefault(role, set()).add(note_id)
             roles[role] = note_id
 
-        for n in self.c.search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
-            for a in self._owned(n):
+        recurse_roles = self._RECURSE_ROLES | frozenset(S.RENDER_WIDGETS)
+
+        def _visit(note: dict) -> None:
+            role = type_owned = None
+            for a in self._owned(note):
                 if a["name"] == S.ROLE_LABEL:
-                    _claim(a["value"], n["noteId"])
-        # Cannot search `#template #{TYPE_LABEL}` and trust the result to BE the
-        # template note: Trilium's template-relation attribute inheritance copies a
-        # template's *owned* labels — not only its inheritable ones — onto every
-        # instance that points a `~template` relation at it (`tests/fake_etapi.py`'s
-        # `_all_attrs` models this deliberately; it is real ETAPI behaviour, not a test
-        # fixture quirk). So every song/album/etc. instance ALSO matches `#template
-        # #tinkertuneType` via inheritance, not just the one real template-definition
-        # note — a positive `#template` search term cannot distinguish "is a template"
-        # from "uses a template". Only ownership can: search broadly, then keep only
-        # the note that OWNS the `template` label itself.
-        for n in self.c.search(f"#{S.TYPE_LABEL}", ancestor=self.library_id, fast=True):
-            if not self._owns_template_label(n):
-                continue
-            for a in self._owned(n):
-                if a["name"] == S.TYPE_LABEL:
-                    _claim(f"template:{a['value']}", n["noteId"])
+                    role = a["value"]
+                elif a["name"] == S.TYPE_LABEL:
+                    type_owned = a["value"]
+            if role is not None:
+                _claim(role, note["noteId"])
+            # A template note carries no ROLE_LABEL at all (see `_ensure_template` in
+            # views.py) — only `#template` (owned) + `#tinkertuneType`; identified by
+            # ownership exactly as `_owns_template_label` already does for `list()`.
+            if type_owned is not None and self._owns_template_label(note):
+                _claim(f"template:{type_owned}", note["noteId"])
+            if role in recurse_roles:
+                for cid in note.get("childNoteIds", []):
+                    _visit(self.c.get_note(cid))
+
+        for cid in lib.get("childNoteIds", []):
+            _visit(self.c.get_note(cid))
+
+        # Fall back to search only for whatever the walk did not find — an
+        # unexpected tree shape, not the normal case. Never re-claim a role the walk
+        # already found: the walk is authoritative where it found something.
+        missing = [r for r in REQUIRED_ROLES if r not in roles]
+        if missing:
+            for n in self.c.search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
+                for a in self._owned(n):
+                    if a["name"] == S.ROLE_LABEL and a["value"] not in roles:
+                        _claim(a["value"], n["noteId"])
+            for n in self.c.search(f"#{S.TYPE_LABEL}", ancestor=self.library_id, fast=True):
+                if not self._owns_template_label(n):
+                    continue
+                for a in self._owned(n):
+                    if a["name"] == S.TYPE_LABEL and f"template:{a['value']}" not in roles:
+                        _claim(f"template:{a['value']}", n["noteId"])
+
         # Fix round 1, finding 4 (duplicate-role detection): without this, two notes
         # claiming the same role (e.g. after a `setup()` re-run that duplicated the
         # whole tree) leave the library silently ambiguous — the last writer in
-        # whatever order `search()` happens to return wins, with no report at all.
+        # whatever order the walk/search happens to visit wins, with no report at all.
         dupes = {role: sorted(ids) for role, ids in claims.items() if len(ids) > 1}
         if dupes:
             raise NoLibraryError(f"library has more than one note claiming the same role: {dupes}; needs manual repair")
@@ -175,13 +211,26 @@ class TriliumBackend(StorageBackend):
 
     # ── reads ──
     def _system_children(self) -> dict[str, dict[str, str]]:
+        """Fix round 2, finding 3: `self._children` stays `None` — "no real bulk
+        search has run yet" — until an actual search runs; it must never be marked
+        warm by anything less, or every OTHER owner's children resolve to `{}` on
+        every lookup until the next cold start. New children this process itself
+        just created live in `self._pending_children` instead (written by `_create`/
+        `_set_system_note`), merged on top here so a just-created child is visible
+        immediately without the bulk search having to catch up (§4.2) — but that
+        merge never substitutes for running the real search even once."""
         if self._children is None:
             out: dict[str, dict[str, str]] = {}
             for n in self.c.search(f"#{S.SYSTEM_LABEL}", ancestor=self.library_id, fast=True):
                 for p in n.get("parentNoteIds", []):
                     out.setdefault(p, {})[n["title"]] = n["noteId"]
             self._children = out
-        return self._children
+        if not self._pending_children:
+            return self._children
+        merged = {owner: dict(kids) for owner, kids in self._children.items()}
+        for owner, kids in self._pending_children.items():
+            merged.setdefault(owner, {}).update(kids)
+        return merged
 
     def _get_note_or_none(self, note_id: str) -> dict | None:
         """`known` is trusted only as far as the note id it names actually exists
@@ -338,7 +387,15 @@ class TriliumBackend(StorageBackend):
             self.c.create_attribute(nid, "label", name, raw_value)
 
     def remove_branch(self, note_id: str, parent_id: str) -> None:
-        for bid in self.c.get_note(note_id)["parentBranchIds"]:
+        branches = self.c.get_note(note_id)["parentBranchIds"]
+        if len(branches) <= 1:
+            # Fix round 2, finding 4.2: on a real Trilium, deleting a note's last
+            # branch deletes the note itself, and its whole subtree with it. This
+            # hook exists to simulate the owner moving/unlinking a note, never to
+            # destroy it outright — the suite only ever uses it while other parents
+            # remain.
+            raise ValueError(f"refusing to remove the last branch of {note_id}; that would delete the note itself")
+        for bid in branches:
             if self.c.get_branch(bid)["parentNoteId"] == parent_id:
                 self.c.delete_branch(bid)
                 return
@@ -362,10 +419,22 @@ class TriliumBackend(StorageBackend):
         return r.note_id if r else None
 
     def _system_child_id(self, owner: str | None, title: str) -> str | None:
+        """Fix round 2, finding 4 (adjacent Minor): a library-level title outside the
+        three known `WIDGET_TITLE_TO_ROLE` entries used to resolve to `None` on every
+        single call, since that was the ONLY lookup path for `owner == library_id` —
+        never idempotent, creating another duplicate child note each run and never
+        registering it anywhere. The role lookup stays as a fast, search-independent
+        path for the three widgets registered at `setup()` time; anything else (and
+        anything the fast path misses) falls through to the general
+        `_system_children()` lookup, exactly as every non-library owner already
+        uses — matching `FakeBackend`'s `_child_by_title`, which is idempotent for
+        any title because it has no special case at all."""
         if owner is None:
             return None
         if owner == self.library_id:
-            return self.roles.get(S.WIDGET_TITLE_TO_ROLE.get(title, ""))
+            role = S.WIDGET_TITLE_TO_ROLE.get(title)
+            if role and role in self.roles:
+                return self.roles[role]
         return self._system_children().get(owner, {}).get(title)
 
     def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
@@ -468,17 +537,14 @@ class TriliumBackend(StorageBackend):
             self.c.create_attribute(cn["noteId"], "label", S.SYSTEM_LABEL, "")
             self.c.create_attribute(cn["noteId"], "label", "archived", "")
             children[child.title] = cn["noteId"]
-        # Fix round 1, finding 3: record unconditionally, initialising the cache if it
-        # is cold — not only when already warm. On the first sync of a new library
-        # `list("song")` is empty, so `_record` (the only other place that warms the
-        # cache) never runs, and the cache stays cold through every `_create` in the
-        # seed plan. A later op in the SAME plan (e.g. `AppendLink`/`SetSystemNote`)
-        # resolving this note's children would otherwise fall through to a fresh
-        # bulk search of notes created moments earlier — exactly the ETAPI-search-lag
-        # condition §4.2 warns about — and create a duplicate system child.
-        if self._children is None:
-            self._children = {}
-        self._children[nid] = dict(children)
+        # Fix round 2, finding 3 (round 1's own finding 3 fix was itself unsound: it
+        # marked `self._children` "warm" while holding only THIS note's children,
+        # so `_system_children()` skipped its bulk search forever and every OTHER
+        # song's children resolved to `{}` — reproduced live as a second, permanent
+        # "Sync details" note under a pre-existing song). Record into the separate
+        # `_pending_children` overlay instead, which `_system_children()` merges in
+        # without ever marking the real cache warm.
+        self._pending_children[nid] = dict(children)
         # Membership targets were already validated (unresolvable → refused, above);
         # and a brand-new note's only parent is `home`, which is never a removal
         # candidate, so the last-tool-owned-branch refusal cannot trigger here either.
@@ -532,16 +598,28 @@ class TriliumBackend(StorageBackend):
         """True for a parent branch this backend itself would ever place a song
         under as a clone — the `songs` home collection, or an album/artist/
         source_container/library_container instance (identified by its own
-        `~template` relation) — never for a parent the owner placed the note under
-        themselves (a set list, a project folder). Fix round 1, finding 7: §5.1
-        scopes "the backend owns that clone set" to tool-owned parents; a clone
-        under an owner's own note is the owner's arrangement, and §9.5 already makes
-        a clone without a matching relation a `validate` finding — not something
-        `sync` may silently remove."""
+        `~template` relation to one of those four content templates) — never for a
+        parent the owner placed the note under themselves (a set list, a project
+        folder). Fix round 1, finding 7: §5.1 scopes "the backend owns that clone
+        set" to tool-owned parents; a clone under an owner's own note is the owner's
+        arrangement, and §9.5 already makes a clone without a matching relation a
+        `validate` finding — not something `sync` may silently remove.
+
+        Fix round 2, finding 4.3: identified by the `~template` relation alone, NOT
+        via `_identity_of` (which also requires an owned `identity` label). The two
+        backends disagreed here — `FakeBackend._is_tool_owned_parent` only ever
+        checked the relation — so a tool-made parent whose `identity` label the
+        owner happened to delete kept its stale clone on Trilium while the Fake
+        correctly removed it. Aligned to the Fake's criterion, which does not
+        depend on a label an owner edit can remove independently of the relation
+        that actually determines what this note *is*."""
         if note_id == self.roles.get("songs"):
             return True
-        ti = self._identity_of(note_id)
-        return bool(ti and ti[0] in ("album", "artist", "source_container", "library_container"))
+        note = self._get_note_or_none(note_id)
+        if note is None:
+            return False
+        targets = {a["value"] for a in self._relations(note, "template")}
+        return any(self.roles.get(f"template:{t}") in targets for t in ("album", "artist", "source_container", "library_container"))
 
     def _render_memberships(self, note: dict, type_: str, m: Memberships, known: dict[Ref, str],
                             created_in_dry: frozenset[Ref], dry: bool) -> tuple[list[str], str | None]:
@@ -549,21 +627,26 @@ class TriliumBackend(StorageBackend):
         and, for a song, additionally as clone branches (§5.1: only when MULTI_PARENT).
         Returns `([], reason)` and mutates nothing if `reason` is not None — either an
         unresolvable target, or (fix round 1, finding 2) every tool-owned branch
-        would have to be removed."""
+        would have to be removed.
+
+        Fix round 2, finding 1: resolve everything and decide whether to refuse
+        BEFORE writing anything — including relations. The previous version wrote
+        relations first and only then ran the branch pre-flight, so a refused
+        `SetMemberships` left branches correctly untouched but had already wiped the
+        relations: exactly the "clone with no matching relation" state §9.5 makes a
+        `validate` finding, manufactured by the refusal path itself."""
         bad = self._unresolvable_membership_target(type_, m, known, created_in_dry)
         if bad is not None:
             return [], f"no {bad.type} with identity {bad.identity}"
-        changed: list[str] = []
         by_rel = {"albumArtist": m.artists} if type_ == "album" else m.by_relation()
         resolved: dict[str, list[str]] = {}
         for rel, refs in by_rel.items():
             if rel not in V.RELATIONS[type_]:
                 continue
             resolved[rel] = [self._resolve(r, known, created_in_dry) for r in refs]   # every ref validated above; none is None
-            if [a["value"] for a in self._relations(note, rel)] != resolved[rel]:
-                changed.append(rel)
-                if not dry:
-                    self._set_relation(note, rel, resolved[rel])
+
+        additions: list[str] = []
+        removable: list[str] = []
         if type_ == "song":                                    # clones: a deliberate second copy of membership (§5.1)
             home = self.roles["songs"]
             targets = [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in resolved.get(rel, ())]
@@ -579,17 +662,27 @@ class TriliumBackend(StorageBackend):
             # candidate at all, regardless of whether it is still a membership target.
             removable = [p for p in current if p not in want_parents and p != home and self._is_tool_owned_parent(p)]
             # Fix round 1, finding 2A: a pre-flight invariant, computed BEFORE any
-            # `delete_branch` commits — not a `len(current) == 1` check discovered
-            # mid-removal, after earlier deletions in this same call already went
-            # through. If removing every `removable` branch would leave none at all
-            # (only possible if the owner removed/moved the canonical `home` branch by
-            # hand — the plan API itself never removes it), refuse the whole op,
-            # having touched nothing, rather than raise (fix round 1, finding 2C:
-            # `RuntimeError` is exit 1 "internal error"; §10 gives a refusal exit 8).
+            # write at all (relations included, as of this round) — not a
+            # `len(current) == 1` check discovered mid-removal, after earlier
+            # deletions in this same call already went through. If removing every
+            # `removable` branch would leave none at all (only possible if the owner
+            # removed/moved the canonical `home` branch by hand — the plan API itself
+            # never removes it), refuse the whole op, having touched nothing, rather
+            # than raise (fix round 1, finding 2C: `RuntimeError` is exit 1 "internal
+            # error"; §10 gives a refusal exit 8).
             survivors = (set(current) | set(additions)) - set(removable)
             if not survivors:
                 return [], (f"refusing to remove the last tool-owned branch of {note['noteId']}; "
                            "the owner's own placement is kept, not restored")
+
+        changed: list[str] = []
+        for rel, targets_ in resolved.items():
+            if [a["value"] for a in self._relations(note, rel)] != targets_:
+                changed.append(rel)
+                if not dry:
+                    self._set_relation(note, rel, targets_)
+        if type_ == "song":
+            current = list(note["parentNoteIds"])
             for p in additions:
                 changed.append("branch+")
                 if not dry:
@@ -628,8 +721,9 @@ class TriliumBackend(StorageBackend):
                 self.c.create_attribute(n["noteId"], "label", S.SYSTEM_LABEL, "")
                 if op.ref != LIBRARY_REF:
                     self.c.create_attribute(n["noteId"], "label", "archived", "")
-                if self._children is not None:
-                    self._children.setdefault(owner, {})[op.title] = n["noteId"]
+                # Same overlay as `_create` (fix round 2, finding 3) — never mark
+                # `self._children` warm from here either.
+                self._pending_children.setdefault(owner, {})[op.title] = n["noteId"]
                 cid = n["noteId"]
             return OpResult(op, "created", cid, "")
         if self.c.get_content(cid) == op.content:
@@ -791,6 +885,7 @@ class TriliumBackend(StorageBackend):
         # re-run then duplicated the entire library tree.
         self.library_id = setup_library(self, spec)   # also sets self.roles
         self._children = None
+        self._pending_children = {}
         lib = self.c.get_note(self.library_id)
         return self._build_library(lib)
 

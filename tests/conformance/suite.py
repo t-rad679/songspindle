@@ -305,6 +305,7 @@ def check_last_tool_owned_branch_refuses_cleanly(b: StorageBackend):
     song = b.find("song", SONG.identity)
     home = lib.roles["songs"]
     b.remove_branch(song.note_id, home)                 # test hook: simulate an owner who moved it out of Songs by hand
+    before = b.find("song", SONG.identity)
     before_parents = b.parents_of(song.note_id)
     assert home not in before_parents, "the hook itself must work, or this check proves nothing"
     rep = b.apply([SetMemberships(SONG, Memberships())], {}, None)
@@ -312,7 +313,12 @@ def check_last_tool_owned_branch_refuses_cleanly(b: StorageBackend):
     after = b.find("song", SONG.identity)
     after_parents = b.parents_of(after.note_id)
     assert home not in after_parents, "a refusal must never silently restore the branch the owner removed"
-    assert after_parents == before_parents, "a refused op must mutate nothing"
+    assert after_parents == before_parents, "a refused op must mutate nothing (parents)"
+    # Fix round 2, finding 1: a refusal must mutate NOTHING, not just leave branches
+    # alone — the previous version of this check only looked at parents, which is
+    # exactly how a backend that wrote relations before the branch pre-flight (and
+    # so wiped `album`/`artists` on the way to refusing) passed it anyway.
+    assert after.memberships == before.memberships, "a refused op must mutate nothing (memberships)"
 
 
 def check_lock(b: StorageBackend):
@@ -508,6 +514,15 @@ def check_create_resumes_via_known_without_find(b: StorageBackend):
     assert rep2[0].action == "existing" and rep2[0].note_id == note_id, \
         "a Create for a ref known already exists must never fall through to find()"
     assert len(b.list("song")) == baseline, "a resumed create must never duplicate the note"
+
+    # Fix round 2, finding 4.1 (pinning fix round 1, finding 5): `known` naming a
+    # note id for THIS ref that no longer exists at all (the owner deleted the song;
+    # a stale index entry) must never be reported "existing" — or the song is never
+    # recreated on any later run.
+    ghost = Ref("song", "isrc:GHOST2")
+    rep3 = b.apply([Create(ghost, "G", "<p/>", {"identity": ghost.identity, "isrc": "GHOST2", "title": "G", "artistNames": ["X"]},
+                           Memberships())], {ghost: "totally-made-up-note-id"}, None)
+    assert rep3[0].action == "created" and rep3[0].note_id not in (None, "totally-made-up-note-id")
 
 
 def check_unknown_attribute_is_refused_not_crashed(b: StorageBackend):

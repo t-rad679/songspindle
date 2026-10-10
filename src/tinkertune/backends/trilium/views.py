@@ -48,7 +48,7 @@ def setup_library(b, spec: LibrarySpec) -> str:
     lib = b.c.get_note(b.library_id)
     _ensure_label(b, lib, S.LIBRARY_LABEL, "")
     _ensure_label(b, lib, "viewType", "dashboard")
-    roles = b._load_roles()
+    roles = b._load_roles(lib)
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():
         parent = b.library_id if parent_role is None else roles[parent_role]
         _ensure_note(b, roles, role, title, parent, type_, labels, collapsed=role in S.COLLAPSED_ROLES)
@@ -74,7 +74,7 @@ def setup_library(b, spec: LibrarySpec) -> str:
 def refresh(b) -> list[str]:
     """Recreate tool-owned labels (never notes the owner arranged); return the roles touched."""
     touched: list[str] = []
-    roles = b._load_roles()
+    roles = b._load_roles(b.c.get_note(b.library_id))
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():
         if role not in roles:
             continue

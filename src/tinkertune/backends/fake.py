@@ -172,7 +172,17 @@ class FakeBackend(StorageBackend):
                         continue
                     for tt in ((t,) if isinstance(t, str) else t):
                         if self.roles.get(f"template:{tt}") in tn.relation_targets("template"):
-                            out.append(Ref(tt, tn.label_values(V.IDENTITY_LABEL)[0]))
+                            # Fix round 2, finding 4.4: a membership target whose
+                            # `identity` label is gone (an owner hand-edit, or the
+                            # same kind of corruption `corrupt_attribute`/Ruling 49
+                            # exists to let the suite simulate) must be skipped, not
+                            # raise `IndexError` out of `label_values(...)[0]` and
+                            # take this note's ENTIRE record down with it —
+                            # `TriliumBackend._identity_of` already does exactly this
+                            # via its own `if t and ident` guard.
+                            ident = tn.label_values(V.IDENTITY_LABEL)
+                            if ident:
+                                out.append(Ref(tt, ident[0]))
                 return tuple(out)
             album = refs("album", "album")
             mem = Memberships(album=album[0] if album else None, artists=refs("artist", "artist"),
@@ -253,6 +263,13 @@ class FakeBackend(StorageBackend):
     def remove_branch(self, note_id: str, parent_id: str) -> None:
         n = self.notes[note_id]
         if parent_id in n.parents:
+            if len(n.parents) <= 1:
+                # Fix round 2, finding 4.2: on a real Trilium, deleting a note's last
+                # branch deletes the note itself (and its subtree). This hook exists
+                # to simulate the owner moving/unlinking a note, never to destroy it
+                # outright — keep both backends' hooks to the same contract even
+                # though FakeNote's own `_remove_parent` wouldn't actually delete it.
+                raise ValueError(f"refusing to remove the last branch of {note_id}; that would delete the note itself")
             self._remove_parent(n, parent_id)
             self._save()
 
@@ -433,7 +450,14 @@ class FakeBackend(StorageBackend):
         `([], reason)` and mutates nothing if `reason` is not None — either an
         unresolvable target, or (fix round 1, finding 2) every tool-owned branch would
         have to be removed; callers must check the second element before trusting the
-        note was touched at all."""
+        note was touched at all.
+
+        Fix round 2, finding 1: resolve everything and decide whether to refuse
+        BEFORE writing anything — including relations. The previous version wrote
+        relations first and only then ran the branch pre-flight, so a refused
+        `SetMemberships` left branches correctly untouched but had already wiped the
+        relations: exactly the "clone with no matching relation" state §9.5 makes a
+        `validate` finding, manufactured by the refusal path itself."""
         bad = self._unresolvable_membership_target(type_, m, known)
         if bad is not None:
             return [], f"no {bad.type} with identity {bad.identity}"
@@ -446,12 +470,9 @@ class FakeBackend(StorageBackend):
             if rel not in V.RELATIONS[type_]:
                 continue
             resolved[rel] = tuple(self._resolve(r, known) for r in refs)
-        changed: list[str] = []
-        for rel, want in resolved.items():
-            if n.relation_targets(rel) != want:
-                changed.append(rel)
-                n.relations = [x for x in n.relations if x[0] != rel] + [(rel, t) for t in want]
-                self.op_count += 1
+
+        additions: list[str] = []
+        removable: list[str] = []
         if Capability.MULTI_PARENT in self.caps and type_ == "song":
             # `home` is never a *target* — force-adding it here (the original design,
             # reverted in fix round 1 finding 2) would silently drag a note the owner
@@ -463,12 +484,21 @@ class FakeBackend(StorageBackend):
             # Fix round 1, finding 7: only a tool-owned parent is ours to remove.
             removable = [p for p in n.parents if p not in want_parents and p != home and self._is_tool_owned_parent(p)]
             # Fix round 1, finding 2A: a pre-flight invariant computed BEFORE any
-            # removal commits. Only reachable if the owner removed/moved the canonical
-            # `home` branch by hand — the plan API itself never removes it.
+            # write at all (relations included, as of this round). Only reachable if
+            # the owner removed/moved the canonical `home` branch by hand — the plan
+            # API itself never removes it.
             survivors = (set(n.parents) | set(additions)) - set(removable)
             if not survivors:
                 return [], (f"refusing to remove the last tool-owned branch of {n.note_id}; "
                            "the owner's own placement is kept, not restored")
+
+        changed: list[str] = []
+        for rel, want in resolved.items():
+            if n.relation_targets(rel) != want:
+                changed.append(rel)
+                n.relations = [x for x in n.relations if x[0] != rel] + [(rel, t) for t in want]
+                self.op_count += 1
+        if Capability.MULTI_PARENT in self.caps and type_ == "song":
             for p in additions:                          # additions first
                 self._add_parent(n, p)
                 changed.append("branch+")
