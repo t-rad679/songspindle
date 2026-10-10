@@ -27,7 +27,11 @@ def backend():
 def test_providers_and_pairs(backend):
     cfg = load_config(backend)
     assert set(cfg.providers) == {"spotify", "mixxx"}
-    assert cfg.providers["spotify"].rate_limit_per_minute == 30, "default from §7.3"
+    # The default of 30 is the adapter's enforcement value (spec §7, line 224),
+    # not config data — config/records.py leaves it unset. Task 12's
+    # providers/spotify.py applies the 30. Do not "fix" this back to == 30;
+    # see Task 6 fix round 1.
+    assert cfg.providers["spotify"].rate_limit_per_minute is None
     assert cfg.providers["mixxx"].mixxxlib_path == "mixxxlib" and cfg.providers["mixxx"].library_root == "/music"
     p = cfg.pairs["world-bass"]
     assert p.enabled and p.source.provider.name == "spotify" and p.source.noun == "playlist" and p.source.container_id == "pl1"

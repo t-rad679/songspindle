@@ -7,7 +7,6 @@ from tinkertune.backends.interface import StorageBackend
 from tinkertune.core.records import Record
 from tinkertune.errors import UsageError
 
-DEFAULT_RATE_LIMIT = 30
 DEFAULT_MIXXXLIB_PATH = "mixxxlib"
 ROLES = ("source", "library")
 
@@ -92,8 +91,9 @@ def _provider(r: Record) -> ProviderConfig:
     if not adapter:
         raise ValueError(f"provider {name!r} has no adapter")
     rate = a.get("rateLimitPerMinute")
-    if rate is None and adapter == "spotify":
-        rate = DEFAULT_RATE_LIMIT
+    # No default here: rateLimitPerMinute's default of 30 is an adapter-side
+    # enforcement value (spec §7, line 224), not config data. `None` means
+    # "the adapter decides" — see Task 6 fix round 1.
     return ProviderConfig(
         note_id=r.note_id, name=name, adapter=adapter, roles=tuple(a.get("roles") or ()), nouns=tuple(a.get("nouns") or ()),
         credential_file=a.get("credentialFile"), rate_limit_per_minute=int(rate) if rate is not None else None,
