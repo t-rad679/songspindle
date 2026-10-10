@@ -22,6 +22,21 @@ def _q(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# Fix round 3, finding 1 (§4.1: "read in bulk, paged search with attributes"):
+# ETAPI's `/notes` search takes a flat `limit` with no offset/cursor and its
+# response carries no total-count metadata — `{"results": [...]}` and nothing
+# else, confirmed live. There is no way to ask for "the next page" at all, so the
+# only available defence against a silent partial read is to ask for far more
+# results than could plausibly exist and treat landing exactly on that number as
+# evidence of truncation, never as "that happens to be the whole library".
+# Measured live against a real Trilium 0.106.0 before picking this: a plain
+# `#label` search with no `limit` at all returned all 5,000 of 5,000 matching
+# notes with no truncation observed (created and deleted as a throwaway probe;
+# see task-10-report.md round 3) — so 20,000 is a wide margin above any cap this
+# version of Trilium appears to enforce, not a number chosen blind.
+_SEARCH_LIMIT = 20000
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -40,7 +55,7 @@ class TriliumBackend(StorageBackend):
         self.library_id = library_id
         self.version: str | None = None
         self.roles: dict[str, str] = {}
-        self._identity: dict[str, tuple[str, str]] = {}     # note id → (type, identity)
+        self._identity: dict[str, tuple[str, str] | None] = {}     # note id → (type, identity), or None if confirmed unresolvable
         self._children: dict[str, dict[str, str]] | None = None   # parent id → {title: child id}; None until a real bulk search has run
         self._pending_children: dict[str, dict[str, str]] = {}    # parent id → {title: child id}; this process's own creates, search-lag-proof
 
@@ -128,11 +143,11 @@ class TriliumBackend(StorageBackend):
         # already found: the walk is authoritative where it found something.
         missing = [r for r in REQUIRED_ROLES if r not in roles]
         if missing:
-            for n in self.c.search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
+            for n in self._search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
                 for a in self._owned(n):
                     if a["name"] == S.ROLE_LABEL and a["value"] not in roles:
                         _claim(a["value"], n["noteId"])
-            for n in self.c.search(f"#{S.TYPE_LABEL}", ancestor=self.library_id, fast=True):
+            for n in self._search(f"#{S.TYPE_LABEL}", ancestor=self.library_id, fast=True):
                 if not self._owns_template_label(n):
                     continue
                 for a in self._owned(n):
@@ -154,6 +169,23 @@ class TriliumBackend(StorageBackend):
         `template` label itself), never for an instance that merely inherits it
         through a `~template` relation — see `_load_roles`."""
         return any(a["name"] == "template" and a["type"] == "label" for a in TriliumBackend._owned(note))
+
+    def _search(self, query: str, ancestor: str | None = None, fast: bool = True, include_archived: bool = True) -> list[dict]:
+        """Every search this backend runs (other than `_load_roles`'s pure tree
+        walk, Ruling 64) goes through here. See `_SEARCH_LIMIT`'s comment for why a
+        high `limit` plus "did we land exactly on it" is the only truncation
+        defence ETAPI's search leaves available, and why landing on it must raise
+        rather than return a short list — §4.1 promises bulk, paged reads; a
+        silently truncated `list()` is how the next sync re-creates every note it
+        could not see."""
+        results = self.c.search(query, ancestor=ancestor, include_archived=include_archived, fast=fast, limit=_SEARCH_LIMIT)
+        if len(results) >= _SEARCH_LIMIT:
+            raise BackendUnreachable(
+                f"search {query!r} returned {len(results)} results, at or beyond the {_SEARCH_LIMIT} cap this "
+                "backend uses to detect a truncated read; the result set may be larger than this search can see "
+                "whole. ETAPI's search has no pagination cursor to read the rest with, so this is a real limit, "
+                "not a bug to retry past.")
+        return results
 
     # ── attribute helpers ──
     @staticmethod
@@ -221,7 +253,7 @@ class TriliumBackend(StorageBackend):
         merge never substitutes for running the real search even once."""
         if self._children is None:
             out: dict[str, dict[str, str]] = {}
-            for n in self.c.search(f"#{S.SYSTEM_LABEL}", ancestor=self.library_id, fast=True):
+            for n in self._search(f"#{S.SYSTEM_LABEL}", ancestor=self.library_id, fast=True):
                 for p in n.get("parentNoteIds", []):
                     out.setdefault(p, {})[n["title"]] = n["noteId"]
             self._children = out
@@ -242,18 +274,49 @@ class TriliumBackend(StorageBackend):
         except EtapiError:
             return None
 
+    @staticmethod
+    def _is_dry_placeholder(note_id: str | None) -> bool:
+        return isinstance(note_id, str) and note_id.startswith("<dry:")
+
+    def _note_or_placeholder(self, note_id: str, dry: bool, type_: str | None = None) -> dict | None:
+        """Fix round 3, finding 2: completes `created_in_dry` threading for an op's
+        own `ref` (not just membership targets, which `_render_memberships` already
+        handled). `_resolve` can now return a not-yet-real placeholder for a ref
+        `describe()` predicts an earlier `Create` in the same plan will produce; a
+        real `get_note` on that id would 404. Synthesise an empty "doesn't exist
+        yet" note instead, so the ordinary updated/unchanged/created comparisons in
+        every handler naturally treat every value the op gives as new — without a
+        single extra ETAPI call for an id that was never real.
+
+        One exception, not a general one: a song's canonical `songs` home branch is
+        established the instant `_create` runs (`create_note(home, …)`), before any
+        membership is rendered — unlike every other piece of a note's state, which
+        really does start from nothing. Omitting it here would make
+        `_render_memberships`'s branch pre-flight see zero current parents for an
+        empty `SetMemberships`, which looks identical to "the owner moved it out of
+        Songs" and would wrongly refuse. Seeding it is the one correction that
+        predicting a not-yet-real note's branch state needs to not be actively
+        wrong, not an attempt to predict everything `Create` would do."""
+        if dry and self._is_dry_placeholder(note_id):
+            parents = [self.roles["songs"]] if type_ == "song" and "songs" in self.roles else []
+            return {"noteId": note_id, "title": "", "type": "text", "mime": "text/html", "attributes": [],
+                    "parentNoteIds": parents, "childNoteIds": [], "parentBranchIds": []}
+        return self._get_note_or_none(note_id)
+
     def _identity_of(self, note_id: str) -> tuple[str, str] | None:
+        """Fix round 3 (fold-in): caches a negative result too — an owner-placed
+        parent (no `tinkertuneType`/`identity` at all) used to cost one `get_note`
+        on every single `_render_memberships` call that walked past it, forever,
+        since only the positive branch below was ever memoised."""
         if note_id not in self._identity:
             try:
                 n = self.c.get_note(note_id)
             except EtapiError:
+                self._identity[note_id] = None
                 return None
             t = self._type_of(n)
             ident = self._labels(n, V.IDENTITY_LABEL)
-            if t and ident:
-                self._identity[note_id] = (t, ident[0]["value"])
-            else:
-                return None
+            self._identity[note_id] = (t, ident[0]["value"]) if (t and ident) else None
         return self._identity[note_id]
 
     def _record(self, note: dict, type_: str) -> Record:
@@ -304,7 +367,7 @@ class TriliumBackend(StorageBackend):
         # No `#!template` term (see `_load_roles`): it would also exclude every real
         # instance, since each one inherits the template's own `#template` label.
         # Exclude the one actual template-definition note by ownership instead.
-        notes = self.c.search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True)
+        notes = self._search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True)
         notes = [n for n in notes if not self._owns_template_label(n)]
         if type_ in V.CONTENT_TYPES:
             # A content note missing its `identity` label is either mid-create-lag that
@@ -331,7 +394,7 @@ class TriliumBackend(StorageBackend):
         # No `#!template` term — see `list()`/`_load_roles`. A template-definition note
         # never owns an `identity` label at all, so the owned-identity re-check below
         # already excludes it without needing a separate ownership check here.
-        notes = self.c.search(f"#{S.TYPE_LABEL}={type_} #{V.IDENTITY_LABEL}={_q(identity)}", ancestor=self.library_id, fast=True)
+        notes = self._search(f"#{S.TYPE_LABEL}={type_} #{V.IDENTITY_LABEL}={_q(identity)}", ancestor=self.library_id, fast=True)
         notes = [n for n in notes if [a["value"] for a in self._labels(n, V.IDENTITY_LABEL)] == [identity]]
         if not notes:
             return None
@@ -450,15 +513,15 @@ class TriliumBackend(StorageBackend):
             if isinstance(op, Create):
                 r = self._do_create(op, known, created_in_dry, observer, dry)
             elif isinstance(op, SetSystemAttributes):
-                r = self._set_attributes(op, known, dry, zone=V.Zone.SYSTEM)
+                r = self._set_attributes(op, known, created_in_dry, dry, zone=V.Zone.SYSTEM)
             elif isinstance(op, SetMemberships):
                 r = self._set_memberships(op, known, created_in_dry, dry)
             elif isinstance(op, SetSystemNote):
-                r = self._set_system_note(op, known, dry)
+                r = self._set_system_note(op, known, created_in_dry, dry)
             elif isinstance(op, SetStatus):
-                r = self._set_status(op, known, dry)
+                r = self._set_status(op, known, created_in_dry, dry)
             elif isinstance(op, (AppendLink, RejectLink)):
-                r = self._link(op, known, dry)
+                r = self._link(op, known, created_in_dry, dry)
             elif isinstance(op, SetView):
                 r = OpResult(op, "unchanged", None, "views are refreshed by setup --refresh-views")
             else:  # pragma: no cover
@@ -549,18 +612,28 @@ class TriliumBackend(StorageBackend):
         # and a brand-new note's only parent is `home`, which is never a removal
         # candidate, so the last-tool-owned-branch refusal cannot trigger here either.
         fresh = self.c.get_note(nid)
-        changed, reason = self._render_memberships(fresh, op.ref.type, op.memberships, known, frozenset(), dry=False)
-        assert reason is None, f"create validated memberships but render found {reason!r}"  # pragma: no cover
+        _, reason = self._render_memberships(fresh, op.ref.type, op.memberships, known, frozenset(), dry=False)
+        if reason is not None:
+            # Fix round 3 (fold-in): a bare `assert` vanishes under `-O`, and its
+            # violation here means something worse than a bad prediction — the note,
+            # its attributes and its children were already written above, so a
+            # refusal from `_render_memberships` at this point means a genuinely
+            # broken, partially-created note, not a normal operational outcome. An
+            # internal error (exit 1) is the honest exit code for exactly that,
+            # unlike the operational "last branch" refusal this same reason string
+            # can also carry from `_set_memberships`.
+            raise AssertionError(f"create validated memberships but render found {reason!r} after {nid} was already written")
         return nid, children
 
-    def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], dry: bool, zone: V.Zone) -> OpResult:
-        nid = self._resolve(op.ref, known)
+    def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool,
+                        zone: V.Zone) -> OpResult:
+        nid = self._resolve(op.ref, known, frozenset(created_in_dry))
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         bad_attr = self._unknown_attribute(op.ref.type, op.attributes)
         if bad_attr is not None:
             return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
-        note = self._get_note_or_none(nid)
+        note = self._note_or_placeholder(nid, dry, op.ref.type)
         if note is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k).zone is zone})
@@ -698,10 +771,10 @@ class TriliumBackend(StorageBackend):
         return changed, None
 
     def _set_memberships(self, op: SetMemberships, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
-        nid = self._resolve(op.ref, known)
+        nid = self._resolve(op.ref, known, frozenset(created_in_dry))
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        note = self._get_note_or_none(nid)
+        note = self._note_or_placeholder(nid, dry, op.ref.type)
         if note is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         changed, reason = self._render_memberships(note, op.ref.type, op.memberships, known, frozenset(created_in_dry), dry)
@@ -709,8 +782,14 @@ class TriliumBackend(StorageBackend):
             return OpResult(op, "refused", nid, reason)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
 
-    def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str], dry: bool) -> OpResult:
-        owner = self._resolve(op.ref, known)
+    def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+        # `owner` being a dry placeholder needs no `_note_or_placeholder` treatment:
+        # `_system_child_id` already returns `None` for an id it has never heard of
+        # (not `self.library_id`, not a key in `_system_children()`'s map), which is
+        # the correct, honest answer here — a just-dry-created note has no system
+        # child at all unless `Create.children` gave it one, and this op has no way
+        # to see that from here.
+        owner = self._resolve(op.ref, known, frozenset(created_in_dry))
         if owner is None:
             return OpResult(op, "refused", None, f"no owner note for {op.ref}")
         cid = self._system_child_id(owner, op.title)
@@ -732,7 +811,7 @@ class TriliumBackend(StorageBackend):
             self.c.put_content(cid, op.content)
         return OpResult(op, "updated", cid, "")
 
-    def _set_status(self, op: SetStatus, known: dict[Ref, str], dry: bool) -> OpResult:
+    def _set_status(self, op: SetStatus, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
         """Zone `transition` (§4.2/§9.4): the only owner-attribute write after creation.
 
         Fix round 1, finding 1 — the OWNER zone and the SYSTEM zone are filtered
@@ -748,14 +827,14 @@ class TriliumBackend(StorageBackend):
           `transition` call — exactly the owner-attribute-write-after-creation §4.2
           forbids, and `ownerTag` (§6.1: "never written by the tool") not excepted.
         """
-        nid = self._resolve(op.ref, known)
+        nid = self._resolve(op.ref, known, frozenset(created_in_dry))
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         attrs = {"status": op.status, **op.extra}
         bad_attr = self._unknown_attribute(op.ref.type, attrs)
         if bad_attr is not None:
             return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
-        note = self._get_note_or_none(nid)
+        note = self._note_or_placeholder(nid, dry, op.ref.type)
         if note is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         owner_attrs = {k: v for k, v in attrs.items() if V.attr_def(op.ref.type, k).zone is V.Zone.OWNER}
@@ -770,8 +849,12 @@ class TriliumBackend(StorageBackend):
                     self._set_label(note, name, want_list)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
 
-    def _link(self, op: AppendLink | RejectLink, known: dict[Ref, str], dry: bool) -> OpResult:
-        owner = self._resolve(op.ref, known)
+    def _link(self, op: AppendLink | RejectLink, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+        # Same reasoning as `_set_system_note`: a dry-placeholder `owner` correctly
+        # has no Links note yet as far as this op can see, whether or not the
+        # earlier `Create` gave it one via `op.children` — `_system_child_id`
+        # already returns `None` for it, no special-casing needed here.
+        owner = self._resolve(op.ref, known, frozenset(created_in_dry))
         cid = self._system_child_id(owner, "Links")
         if cid is None:
             return OpResult(op, "refused", None, f"no Links note for {op.ref.type} {op.ref.identity}")
@@ -844,7 +927,7 @@ class TriliumBackend(StorageBackend):
         # earlier still — finds it immediately. `FakeEtapi` has no such lag, so this
         # only surfaced on the live conformance run.
         home = self.roles[S.TYPE_COLLECTION[type_]]
-        for n in self.c.search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True):
+        for n in self._search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True):
             if n["title"] == title and home in n.get("parentNoteIds", []):
                 return n["noteId"]
         return None

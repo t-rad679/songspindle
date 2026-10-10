@@ -2,7 +2,7 @@ import json
 import pytest
 from tinkertune.backends.trilium.backend import TriliumBackend
 from tinkertune.backends.interface import LibrarySpec
-from tinkertune.core.plan import Create, SetMemberships, SetSystemAttributes
+from tinkertune.core.plan import AppendLink, Create, SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote
 from tinkertune.core.records import Memberships, Ref
 from tinkertune.errors import BackendUnreachable, NoLibraryError
 from tests.conformance import suite
@@ -97,3 +97,61 @@ def test_multi_label_order_is_kept():
     b.apply(suite._seed_plan(), {}, None)
     b.apply([SetSystemAttributes(suite.SONG, {"identity": suite.SONG.identity, "artistNames": ["Zed", "Alpha"]})], {}, None)
     assert b.find("song", suite.SONG.identity).attributes["artistNames"] == ["Zed", "Alpha"]
+
+
+def test_describe_predicts_an_op_on_a_not_yet_real_note_in_the_same_plan():
+    """Fix round 3, finding 2: `created_in_dry` is threaded all the way to every
+    op's own `ref` resolution, not only membership targets — a `describe()` of a
+    plan that creates a note and then operates on that same ref must predict what
+    `apply()` would actually do (updated/created), never fall through to a
+    "refused: no song with identity ..." just because the note does not exist yet
+    at prediction time. §2.8 makes `--dry-run` a standing promise to print the
+    exact write plan; this is the one place that promise was still half-kept."""
+    b, etapi = _backend()
+    b.open()
+    new_song = Ref("song", "isrc:NEWDRY001")
+    plan = [
+        Create(new_song, "New", "<p/>", {"identity": new_song.identity, "isrc": "NEWDRY001", "title": "New", "artistNames": ["X"]},
+               Memberships()),
+        SetSystemAttributes(new_song, {"identity": new_song.identity, "isrc": "NEWDRY001", "title": "New",
+                                       "artistNames": ["X"], "score": 90}),
+        SetStatus(new_song, "sourced", "agent", {}, "test"),
+        SetSystemNote(new_song, "Sync details", "<p>x</p>"),
+        SetMemberships(new_song, Memberships()),
+    ]
+    rep = b.describe(plan, {})
+    assert [r.action for r in rep] == ["created", "updated", "updated", "created", "unchanged"]
+    assert b.find("song", new_song.identity) is None, "describe must still not create anything for real"
+
+
+class _AutoTemplateEtapi(FakeEtapi):
+    """Mirrors the one real-Trilium-only behaviour `FakeEtapi` otherwise has no
+    model of at all (fix round 3, finding 3): a note created under a parent
+    carrying a `child:template` relation gets a `~template` relation to that
+    target auto-applied immediately — confirmed live in round 1, where it caused
+    a real duplicate-relation bug. Plain `FakeEtapi` never does this, so
+    `_ensure_template_relation`'s "already present, do not create a second one"
+    branch was only ever exercised by a live run; this pins it offline."""
+    def create_note(self, parent_id, title, type_, content="", mime=None, position=None, is_expanded=None):
+        note, branch = super().create_note(parent_id, title, type_, content, mime, position, is_expanded)
+        for a in self._owned(parent_id):
+            if a["type"] == "relation" and a["name"] == "child:template":
+                self.create_attribute(note["noteId"], "relation", "template", a["value"])
+                break
+        return note, branch
+
+
+def test_ensure_template_relation_skips_an_already_auto_applied_one():
+    etapi = _AutoTemplateEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
+    b.setup(LibrarySpec("L", parent["noteId"]))
+    b.open()
+    other = Ref("source_container", "spotify:autoTemplate1")
+    rep = b.apply([Create(other, "AutoTpl", "<p/>", {"identity": other.identity, "provider": "spotify", "providerRole": "source",
+                                                      "containerNoun": "playlist", "containerId": "pl9", "containerName": "AutoTpl"},
+                          Memberships())], {}, None)
+    assert rep[0].action == "created"
+    note = etapi.get_note(rep[0].note_id)
+    templates = [a for a in note["attributes"] if a["name"] == "template" and a["noteId"] == rep[0].note_id]
+    assert len(templates) == 1, "the auto-applied relation must not be duplicated by _ensure_template_relation"
