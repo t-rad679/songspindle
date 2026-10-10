@@ -1,0 +1,751 @@
+{
+  "_meta": {
+    "content_hash": "sha256:76a2ad8f28eeb7582affdd0847a1273480b8e10b3868f53251b9efb1d1e26562",
+    "fetched_at": "2026-01-01T00:00:00Z",
+    "record_count": 20,
+    "schema": 1,
+    "source": "spotify:signal:top-short"
+  },
+  "records": [
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 072",
+            "provider_artist_id": "artist_072"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 070",
+        "provider_album_id": "album_070",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 072",
+          "provider_artist_id": "artist_072"
+        },
+        {
+          "name": "Artist 177",
+          "provider_artist_id": "artist_177"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 190333,
+      "filetype": null,
+      "isrc": "TT0000000070",
+      "key": null,
+      "local_path": null,
+      "position": 1,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0070",
+      "title": "Track 0070"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 043",
+            "provider_artist_id": "artist_043"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 071",
+        "provider_album_id": "album_071",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 043",
+          "provider_artist_id": "artist_043"
+        },
+        {
+          "name": "Artist 157",
+          "provider_artist_id": "artist_157"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 282284,
+      "filetype": null,
+      "isrc": "TT0000000071",
+      "key": null,
+      "local_path": null,
+      "position": 2,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0071",
+      "title": "Track 0071"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 132",
+            "provider_artist_id": "artist_132"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 072",
+        "provider_album_id": "album_072",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 132",
+          "provider_artist_id": "artist_132"
+        },
+        {
+          "name": "Artist 170",
+          "provider_artist_id": "artist_170"
+        },
+        {
+          "name": "Artist 107",
+          "provider_artist_id": "artist_107"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 219671,
+      "filetype": null,
+      "isrc": "TT0000000072",
+      "key": null,
+      "local_path": null,
+      "position": 3,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0072",
+      "title": "Track 0072"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 141",
+            "provider_artist_id": "artist_141"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 073",
+        "provider_album_id": "album_073",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 141",
+          "provider_artist_id": "artist_141"
+        },
+        {
+          "name": "Artist 198",
+          "provider_artist_id": "artist_198"
+        },
+        {
+          "name": "Artist 163",
+          "provider_artist_id": "artist_163"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 215481,
+      "filetype": null,
+      "isrc": "TT0000000073",
+      "key": null,
+      "local_path": null,
+      "position": 4,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0073",
+      "title": "Track 0073"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 050",
+            "provider_artist_id": "artist_050"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 074",
+        "provider_album_id": "album_074",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 050",
+          "provider_artist_id": "artist_050"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 200974,
+      "filetype": null,
+      "isrc": "TT0000000074",
+      "key": null,
+      "local_path": null,
+      "position": 5,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0074",
+      "title": "Track 0074"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 112",
+            "provider_artist_id": "artist_112"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 075",
+        "provider_album_id": "album_075",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 112",
+          "provider_artist_id": "artist_112"
+        },
+        {
+          "name": "Artist 159",
+          "provider_artist_id": "artist_159"
+        },
+        {
+          "name": "Artist 166",
+          "provider_artist_id": "artist_166"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 203690,
+      "filetype": null,
+      "isrc": "TT0000000075",
+      "key": null,
+      "local_path": null,
+      "position": 6,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0075",
+      "title": "Track 0075"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 194",
+            "provider_artist_id": "artist_194"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 076",
+        "provider_album_id": "album_076",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 194",
+          "provider_artist_id": "artist_194"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 269909,
+      "filetype": null,
+      "isrc": "TT0000000076",
+      "key": null,
+      "local_path": null,
+      "position": 7,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0076",
+      "title": "Track 0076"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 161",
+            "provider_artist_id": "artist_161"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 077",
+        "provider_album_id": "album_077",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 161",
+          "provider_artist_id": "artist_161"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 274170,
+      "filetype": null,
+      "isrc": "TT0000000077",
+      "key": null,
+      "local_path": null,
+      "position": 8,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0077",
+      "title": "Track 0077"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 120",
+            "provider_artist_id": "artist_120"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 078",
+        "provider_album_id": "album_078",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 120",
+          "provider_artist_id": "artist_120"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 209654,
+      "filetype": null,
+      "isrc": "TT0000000078",
+      "key": null,
+      "local_path": null,
+      "position": 9,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0078",
+      "title": "Track 0078"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 013",
+            "provider_artist_id": "artist_013"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 079",
+        "provider_album_id": "album_079",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 013",
+          "provider_artist_id": "artist_013"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 296891,
+      "filetype": null,
+      "isrc": "TT0000000079",
+      "key": null,
+      "local_path": null,
+      "position": 10,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0079",
+      "title": "Track 0079"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 028",
+            "provider_artist_id": "artist_028"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 080",
+        "provider_album_id": "album_080",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 028",
+          "provider_artist_id": "artist_028"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 221595,
+      "filetype": null,
+      "isrc": "TT0000000080",
+      "key": null,
+      "local_path": null,
+      "position": 11,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0080",
+      "title": "Track 0080"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 123",
+            "provider_artist_id": "artist_123"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 081",
+        "provider_album_id": "album_081",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 123",
+          "provider_artist_id": "artist_123"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 205344,
+      "filetype": null,
+      "isrc": "TT0000000081",
+      "key": null,
+      "local_path": null,
+      "position": 12,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0081",
+      "title": "Track 0081"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 009",
+            "provider_artist_id": "artist_009"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 082",
+        "provider_album_id": "album_082",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 009",
+          "provider_artist_id": "artist_009"
+        },
+        {
+          "name": "Artist 106",
+          "provider_artist_id": "artist_106"
+        },
+        {
+          "name": "Artist 119",
+          "provider_artist_id": "artist_119"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 226019,
+      "filetype": null,
+      "isrc": "TT0000000082",
+      "key": null,
+      "local_path": null,
+      "position": 13,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0082",
+      "title": "Track 0082"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 169",
+            "provider_artist_id": "artist_169"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 083",
+        "provider_album_id": "album_083",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 169",
+          "provider_artist_id": "artist_169"
+        },
+        {
+          "name": "Artist 156",
+          "provider_artist_id": "artist_156"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 189434,
+      "filetype": null,
+      "isrc": "TT0000000083",
+      "key": null,
+      "local_path": null,
+      "position": 14,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0083",
+      "title": "Track 0083"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 052",
+            "provider_artist_id": "artist_052"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 084",
+        "provider_album_id": "album_084",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 052",
+          "provider_artist_id": "artist_052"
+        },
+        {
+          "name": "Artist 060",
+          "provider_artist_id": "artist_060"
+        },
+        {
+          "name": "Artist 183",
+          "provider_artist_id": "artist_183"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 298381,
+      "filetype": null,
+      "isrc": "TT0000000084",
+      "key": null,
+      "local_path": null,
+      "position": 15,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0084",
+      "title": "Track 0084"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 000",
+            "provider_artist_id": "artist_000"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 085",
+        "provider_album_id": "album_085",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 000",
+          "provider_artist_id": "artist_000"
+        },
+        {
+          "name": "Artist 089",
+          "provider_artist_id": "artist_089"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 233133,
+      "filetype": null,
+      "isrc": "TT0000000085",
+      "key": null,
+      "local_path": null,
+      "position": 16,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0085",
+      "title": "Track 0085"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 104",
+            "provider_artist_id": "artist_104"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 086",
+        "provider_album_id": "album_086",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 104",
+          "provider_artist_id": "artist_104"
+        },
+        {
+          "name": "Artist 029",
+          "provider_artist_id": "artist_029"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 270289,
+      "filetype": null,
+      "isrc": "TT0000000086",
+      "key": null,
+      "local_path": null,
+      "position": 17,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0086",
+      "title": "Track 0086"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 095",
+            "provider_artist_id": "artist_095"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 087",
+        "provider_album_id": "album_087",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 095",
+          "provider_artist_id": "artist_095"
+        },
+        {
+          "name": "Artist 009",
+          "provider_artist_id": "artist_009"
+        },
+        {
+          "name": "Artist 140",
+          "provider_artist_id": "artist_140"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 260421,
+      "filetype": null,
+      "isrc": "TT0000000087",
+      "key": null,
+      "local_path": null,
+      "position": 18,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0087",
+      "title": "Track 0087"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 024",
+            "provider_artist_id": "artist_024"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 088",
+        "provider_album_id": "album_088",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 024",
+          "provider_artist_id": "artist_024"
+        },
+        {
+          "name": "Artist 075",
+          "provider_artist_id": "artist_075"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 251463,
+      "filetype": null,
+      "isrc": "TT0000000088",
+      "key": null,
+      "local_path": null,
+      "position": 19,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0088",
+      "title": "Track 0088"
+    },
+    {
+      "added_at": "2026-01-01T00:00:00Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Artist 086",
+            "provider_artist_id": "artist_086"
+          }
+        ],
+        "cover_url": null,
+        "name": "Album 089",
+        "provider_album_id": "album_089",
+        "release_date": "2020-01-01",
+        "total_tracks": 10
+      },
+      "artists": [
+        {
+          "name": "Artist 086",
+          "provider_artist_id": "artist_086"
+        },
+        {
+          "name": "Artist 148",
+          "provider_artist_id": "artist_148"
+        },
+        {
+          "name": "Artist 075",
+          "provider_artist_id": "artist_075"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 226087,
+      "filetype": null,
+      "isrc": "TT0000000089",
+      "key": null,
+      "local_path": null,
+      "position": 20,
+      "provider": "spotify",
+      "provider_item_id": "spotify_item_0089",
+      "title": "Track 0089"
+    }
+  ]
+}

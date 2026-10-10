@@ -1,0 +1,17 @@
+{
+ "ok": true,
+ "command": "info",
+ "data": {
+  "paths": {
+   "db": "/fake/mixxxdb.sqlite"
+  },
+  "schema": {
+   "version": 39,
+   "ceiling": 40,
+   "verdict": "supported"
+  },
+  "mixxx_running": false,
+  "version": "0.1.0"
+ },
+ "warnings": []
+}

@@ -1,0 +1,14 @@
+{
+  "name": "tinkertune-local",
+  "owner": {
+    "name": "Trevor Radcliffe"
+  },
+  "description": "Local marketplace for the tinkertune plugin. Add with: claude plugin marketplace add ~/src/tinkertune",
+  "plugins": [
+    {
+      "name": "tinkertune",
+      "source": "./",
+      "description": "DJ library management: source-vs-library diff, ranking, and acquisition research, managed as a Trilium knowledge base."
+    }
+  ]
+}
