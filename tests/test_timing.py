@@ -153,6 +153,34 @@ def test_500_songs_through_the_fake_backend(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(registry, "make_backend", _capturing_make_backend)
 
+    # `core/sync.py: run_sync` calls `backend.apply()` TWICE per real sync: once for the
+    # diff-driven write plan (songs/albums/artists/memberships/tags — what §2.11/§9.4's
+    # "a second sync over unchanged inputs applies zero operations" actually governs, and
+    # what the CLI's own "created: N updated: N" line already reports from), and a second
+    # time for the "Last sync"/"Validation findings" dashboard-widget refresh. The "Last
+    # sync" widget's content embeds a fresh wall-clock timestamp (`report.stamp`,
+    # `core/report.py`) every real sync by design — it is supposed to show when sync last
+    # ran — so it is NOT idempotent across two real syncs that straddle a second boundary,
+    # which two sequential `run(["sync"], ...)` calls through a subprocess-weight CLI
+    # essentially always do. Confirmed directly: even Task 20's own pre-existing, already-
+    # landed `tests/test_cli_sync.py::test_sync_twice_second_applies_nothing` shows the same
+    # 1-operation delta on its small fixture once >=1s elapses between the two syncs — and
+    # that test already only ever checked `summary(applied)`'s created/updated counts (the
+    # first `apply()` call), never raw `op_count`, which is exactly why it has never caught
+    # this. Track each `apply()` call's own op_count delta here so the content write-plan's
+    # idempotence can be asserted precisely, separately from the widget refresh's expected,
+    # by-design non-idempotence — see the task report for the raw, unscoped number too.
+    content_deltas: list[int] = []
+    real_apply = FakeBackend.apply
+
+    def _tracking_apply(self, plan, known, observer=None):
+        before = self.op_count
+        result = real_apply(self, plan, known, observer)
+        content_deltas.append(self.op_count - before)
+        return result
+
+    monkeypatch.setattr(FakeBackend, "apply", _tracking_apply)
+
     root = _setup_timing_project(tmp_path)
     assert run(["fetch", "--all"], root)[0] == 0
 
@@ -162,11 +190,24 @@ def test_500_songs_through_the_fake_backend(tmp_path, monkeypatch, capsys):
     ops = captured["backend"].op_count
     song_count = len(captured["backend"].list("song"))
 
+    content_deltas.clear()
     t0 = time.perf_counter()
     assert run(["sync"], root)[0] == 0
     second = time.perf_counter() - t0
+    # `_capturing_make_backend` overwrites `captured["backend"]` on every CLI call, so this
+    # is the SECOND run's own fresh backend instance — its raw `op_count` counts every write
+    # that instance made, including the dashboard widget refresh (see the long comment
+    # above). `content_deltas[0]` is just the diff-driven write plan's own delta — the one
+    # §2.11/§9.4 actually governs — and is asserted to be exactly zero, not merely smaller.
+    second_ops_total = captured["backend"].op_count
+    second_ops_content = content_deltas[0] if content_deltas else None
 
     print(f"\ntiming: first sync {first:.2f}s, {ops} fake operations, {song_count} songs; "
-          f"second sync {second:.2f}s")
+          f"second sync {second:.2f}s, {second_ops_total} fake operations total "
+          f"({second_ops_content} in the content write-plan, {second_ops_total - (second_ops_content or 0)} in the dashboard-widget refresh)")
     assert song_count >= 500
     assert second < first
+    assert second_ops_content == 0, (
+        f"second sync's content write-plan applied {second_ops_content} operation(s) against "
+        f"unchanged inputs; §2.11 requires zero"
+    )

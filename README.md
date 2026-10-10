@@ -92,10 +92,14 @@ installs the `tinkertune` plugin and its seven skills (`setup`, `fetch`, `sync`,
 .venv/bin/pytest -m timing -s # §14's ETAPI-volume timing test, with its printed numbers
 ```
 
-Last run: `first sync 1.02s, 24126 fake operations, 650 songs; second sync 0.33s` (500-record
-Spotify-shaped playlist against a 300-row Mixxx-shaped library, 150 of them shared) — the
-second sync, over unchanged inputs, is faster and (per §9.4, checked elsewhere) applies zero
-write operations.
+Last run: `first sync 1.05s, 24126 fake operations, 650 songs; second sync 0.34s, 1 fake
+operations total (0 in the content write-plan, 1 in the dashboard-widget refresh)`
+(500-record Spotify-shaped playlist against a 300-row Mixxx-shaped library, 150 of them
+shared) — the second sync, over unchanged inputs, is faster and its diff-driven write plan
+(§9.4) applies exactly zero operations; the one remaining operation is the "Last sync"
+dashboard widget rewriting its own embedded timestamp, which is not idempotent by design
+(it reports when sync last ran) and is reported separately rather than folded into the §9.4
+figure.
 
 The live Trilium conformance suite (`tests/conformance/test_trilium_live.py`) never runs
 against fixtures and never runs by accident — it is skipped unless all three of
