@@ -56,11 +56,15 @@ def test_errors():
         EtapiClient("http://x/etapi", "t", session=s).get_note("zz")
     assert e.value.status == 404 and "NOTE_NOT_FOUND" in str(e.value)
     s = Session([requests.ConnectionError("refused")])
+    c = EtapiClient("http://x/etapi", "t", session=s)
     with pytest.raises(BackendUnreachable):
-        EtapiClient("http://x/etapi", "t", session=s).app_info()
+        c.app_info()
+    assert c.calls == 1  # a transport failure still counts (spec §14 timing depends on this)
     s = Session([requests.Timeout("slow")])
+    c = EtapiClient("http://x/etapi", "t", session=s)
     with pytest.raises(BackendUnreachable):
-        EtapiClient("http://x/etapi", "t", session=s).app_info()
+        c.app_info()
+    assert c.calls == 1
 
 
 def test_parse_version():
@@ -77,3 +81,93 @@ def test_read_token(tmp_path):
     p.write_text("\n")
     with pytest.raises(UsageError):
         read_token(str(p))
+
+
+# ── wire-format coverage for the remaining methods (fix round 1) ──
+
+def test_get_content():
+    s = Session([Resp(200, text="hello content")])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.get_content("n") == "hello content"
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("GET", "http://x/etapi/notes/n/content")
+    assert kw["headers"]["Authorization"] == "tok"
+
+
+def test_patch_note():
+    s = Session([Resp(200, {"noteId": "n", "title": "New"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.patch_note("n", title="New") == {"noteId": "n", "title": "New"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("PATCH", "http://x/etapi/notes/n")
+    assert kw["json"] == {"title": "New"}
+
+
+def test_delete_note():
+    s = Session([Resp(204)])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.delete_note("n") is None
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("DELETE", "http://x/etapi/notes/n")
+
+
+def test_create_attribute():
+    s = Session([Resp(201, {"attributeId": "attr1"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.create_attribute("n", "label", "tinkertuneType", value="song") == {"attributeId": "attr1"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("POST", "http://x/etapi/attributes")
+    assert kw["json"] == {"noteId": "n", "type": "label", "name": "tinkertuneType", "value": "song", "isInheritable": False}
+
+
+def test_patch_attribute_value_only():
+    s = Session([Resp(200, {"attributeId": "attr1", "value": "new"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.patch_attribute("attr1", value="new") == {"attributeId": "attr1", "value": "new"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("PATCH", "http://x/etapi/attributes/attr1")
+    # exact equality, not containment: must send ONLY value — never type/name (a relation's value
+    # cannot be patched, so changing one is delete + create, composed by the backend, not this client)
+    assert kw["json"] == {"value": "new"}
+
+
+def test_delete_attribute():
+    s = Session([Resp(204)])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.delete_attribute("attr1") is None
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("DELETE", "http://x/etapi/attributes/attr1")
+
+
+def test_create_branch():
+    s = Session([Resp(201, {"branchId": "b1"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.create_branch("n", "p") == {"branchId": "b1"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("POST", "http://x/etapi/branches")
+    assert kw["json"] == {"noteId": "n", "parentNoteId": "p"}
+
+
+def test_get_branch():
+    s = Session([Resp(200, {"branchId": "b1", "noteId": "n"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.get_branch("b1") == {"branchId": "b1", "noteId": "n"}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("GET", "http://x/etapi/branches/b1")
+
+
+def test_patch_branch():
+    s = Session([Resp(200, {"branchId": "b1", "notePosition": 5})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.patch_branch("b1", notePosition=5) == {"branchId": "b1", "notePosition": 5}
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("PATCH", "http://x/etapi/branches/b1")
+    assert kw["json"] == {"notePosition": 5}
+
+
+def test_delete_branch():
+    s = Session([Resp(204)])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    assert c.delete_branch("b1") is None
+    m, url, kw = s.calls[0]
+    assert (m, url) == ("DELETE", "http://x/etapi/branches/b1")
