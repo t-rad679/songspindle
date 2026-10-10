@@ -6,6 +6,7 @@ from importlib import resources
 
 from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
+from tinkertune.errors import NoLibraryError
 
 
 def _ensure_label(b, note: dict, name: str, value: str) -> bool:
@@ -75,13 +76,29 @@ def _existing_library_root(b, parent_id: str) -> str | None:
     message (names the existing library, refuses with exit 3), and this is the layer
     beneath it — for any caller of `setup_library`/`backend.setup()` that does not go
     through that pre-flight, and for defence in depth against the two ever drifting
-    apart."""
+    apart.
+
+    Fix round 2 (review-confirmed, MEDIUM, mirrored in `cli/setup.py`'s identical
+    `_existing_library_under` — the two must never diverge): more than one owned
+    `#tinkertuneLibrary` note under `parent_id` must never be resolved by silently
+    adopting whichever one happens to come first in `childNoteIds`. This is exactly
+    the state the bug this function fixes left behind for anyone who ran `setup
+    --parent` twice against the same parent before the fix landed — for them,
+    picking one of their two libraries arbitrarily and writing to it is the worst
+    possible first move. Refuse instead, naming every candidate, mirroring
+    `_load_roles`'s own "duplicate role → NoLibraryError, needs manual repair"
+    precedent rather than guessing."""
     parent = b.c.get_note(parent_id)
-    for cid in parent.get("childNoteIds", []):
-        child = b.c.get_note(cid)
-        if any(a["name"] == S.LIBRARY_LABEL for a in b._owned(child)):
-            return child["noteId"]
-    return None
+    candidates = [child["noteId"] for child in (b.c.get_note(cid) for cid in parent.get("childNoteIds", []))
+                  if any(a["name"] == S.LIBRARY_LABEL for a in b._owned(child))]
+    if len(candidates) > 1:
+        ids = sorted(candidates)
+        raise NoLibraryError(
+            f"parent {parent_id} has more than one #tinkertuneLibrary note under it ({', '.join(ids)}); "
+            "setup cannot pick one for you — remove the stray or point at the one you want:",
+            choices=tuple(f"tinkertune setup --write-marker {nid}" for nid in ids),
+        )
+    return candidates[0] if candidates else None
 
 
 def setup_library(b, spec: LibrarySpec) -> str:

@@ -5,6 +5,9 @@ import os
 import pytest
 from tinkertune.backends.trilium.backend import TriliumBackend, read_token
 from tinkertune.backends.trilium.etapi import EtapiClient
+from tinkertune.backends.trilium import schema as S
+from tinkertune.backends.trilium.views import _existing_library_root
+from tinkertune.errors import NoLibraryError
 from tests.conformance import suite
 
 URL = os.environ.get("TINKERTUNE_TEST_ETAPI_URL")
@@ -59,6 +62,32 @@ def test_live_setup_parent_rerun_adopts_instead_of_duplicating_root():
     finally:
         client.delete_note(pid)
         # Verify no residue: the throwaway subtree's own parent must show no sign of it.
+        assert pid not in client.get_note(os.environ["TINKERTUNE_TEST_PARENT_NOTE"])["childNoteIds"]
+
+
+def test_live_existing_library_root_refuses_on_multiple_candidates():
+    """Fix round 2 (review-confirmed, MEDIUM): `_existing_library_root` used to adopt
+    whichever `#tinkertuneLibrary` child it found first under the parent — exactly the
+    state anyone who ran `setup --parent` twice against real Trilium before the
+    duplicate-root fix landed is left holding right now. Verified against the real
+    server: with two owned `#tinkertuneLibrary` roots sitting under one throwaway
+    parent, the adoption helper must refuse and name both, never silently pick one."""
+    token = read_token(os.environ["TINKERTUNE_TEST_ETAPI_TOKEN_FILE"])
+    client = EtapiClient(URL, token)
+    outer, _ = client.create_note(os.environ["TINKERTUNE_TEST_PARENT_NOTE"], "Task 26 round 2 ambiguity (throwaway)", "text")
+    pid = outer["noteId"]
+    try:
+        root1, _ = client.create_note(pid, "Lib root A (throwaway)", "book")
+        client.create_attribute(root1["noteId"], "label", S.LIBRARY_LABEL, "")
+        root2, _ = client.create_note(pid, "Lib root B (throwaway)", "book")
+        client.create_attribute(root2["noteId"], "label", S.LIBRARY_LABEL, "")
+
+        b = TriliumBackend(URL, token, None, client=client)
+        with pytest.raises(NoLibraryError) as e:
+            _existing_library_root(b, pid)
+        assert root1["noteId"] in str(e.value) and root2["noteId"] in str(e.value)
+    finally:
+        client.delete_note(pid)
         assert pid not in client.get_note(os.environ["TINKERTUNE_TEST_PARENT_NOTE"])["childNoteIds"]
 
 

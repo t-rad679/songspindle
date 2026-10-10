@@ -1,7 +1,12 @@
 import json
 
 from tinkertune.backends.fake import FakeBackend
+from tinkertune.backends.interface import LibrarySpec
+from tinkertune.backends.trilium.backend import TriliumBackend
+from tinkertune.cli.setup import _existing_library_under
 from tinkertune.core.features import Capability
+from tinkertune.errors import NoLibraryError
+from tests.fake_etapi import FakeEtapi
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -58,6 +63,90 @@ def test_combining_two_add_flags_in_one_invocation_is_refused(tmp_path):
                           "container=3QxQjPKOLDbjtJRUEe7VLi", "tagValue=color/white", "enabled=false"], root)
     assert code == 2, (out, err)
     assert "--add-pair" in err and "--add-tag-mapping" in err
+
+
+def test_repeating_the_same_add_flag_twice_is_refused_not_silently_dropped(tmp_path):
+    # Fix round 2 (review-confirmed, HIGH): round 1's guard built `add_flags` from each
+    # option's already-collapsed single value, so repeating the SAME flag name never
+    # tripped `len(add_flags) > 1` at all — click's plain (pre-fix) `nargs=1` behaviour
+    # silently keeps only the LAST occurrence, no error, exit 0. Reproduced before this
+    # fix: `--add-pair A ... --add-pair B ...` created only B and never created A at
+    # all (not even with wrong data — A simply never existed). Each `--add-*` option is
+    # now declared repeatable (`list[str]`) specifically so a repeat is visible to this
+    # guard instead of being discarded by click before the code ever sees it.
+    root = fake_project(tmp_path, providers=True)
+    assert run(["fetch"], root)[0] == 0
+    assert run(["sync"], root)[0] == 0
+    code, out, err = run(["setup", "--add-pair", "pairId=pairA", "enabled=true", "sourceProvider=spotify",
+                          "sourceNoun=playlist", "sourceContainerId=3QxQjPKOLDbjtJRUEe7VLi", "libraryProvider=mixxx",
+                          "libraryNoun=crate", "libraryContainerId=1", "--add-pair", "pairId=pairB", "enabled=false",
+                          "sourceProvider=spotify", "sourceNoun=playlist", "sourceContainerId=3QxQjPKOLDbjtJRUEe7VLi",
+                          "libraryProvider=mixxx", "libraryNoun=crate", "libraryContainerId=1"], root)
+    assert code == 2, (out, err)
+    assert "--add-pair" in err
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    assert {p.identity for p in b.list("pair")} == {"world-bass"}, "a refused invocation must create neither pairA nor pairB"
+
+
+def test_add_flag_with_no_trailing_tokens_exits_cleanly(tmp_path):
+    # The third bypass vector named in the brief: an `--add-*` flag given with no
+    # trailing key=value tokens at all. Already clean before this fix round (click's
+    # own `nargs=1` "requires an argument" refusal fires first, exit 2) — pinned here as
+    # a regression test now that the option declarations changed shape (`list[str]`,
+    # default `[]`), so a future change to `multiple`/`nargs` handling cannot silently
+    # turn this back into a 0-length list that then falls through to some other path.
+    root = fake_project(tmp_path, providers=False)
+    code, out, err = run(["setup", "--add-provider"], root)
+    assert code == 2, (out, err)
+    assert "--add-provider" in err and "argument" in err.lower()
+
+
+def test_existing_library_under_refuses_on_multiple_candidates():
+    # Fix round 2 (review-confirmed, MEDIUM): `_existing_library_under` used to return
+    # whichever `#tinkertuneLibrary` child it found FIRST, with no ambiguity detection
+    # at all. That matters more than a hypothetical edge case: it is exactly the state
+    # Task 26's `setup_library` bug left behind for anyone who ran `setup --parent`
+    # twice before that fix landed — two real library roots already sitting under one
+    # parent, right now, for anyone who was actually bitten. Pre-fix, adoption would
+    # have picked one of their two libraries arbitrarily; this pins the fix (refuse,
+    # name both) directly against `_existing_library_under` over `FakeEtapi`.
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "Parent", "text")
+    pid = parent["noteId"]
+    b1 = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
+    lib1 = b1.setup(LibrarySpec("Lib A", pid))
+    # Force a second, independent root under the same parent (the pre-fix defect's own
+    # shape): call `create_note` directly rather than `b2.setup()`, which (post-Task-26
+    # fix) would itself adopt `lib1`'s root instead of reproducing the ambiguous state
+    # this test needs as its starting point.
+    second_root, _ = etapi.create_note(pid, "Lib B", "book")
+    etapi.create_attribute(second_root["noteId"], "label", "tinkertuneLibrary", "")
+
+    backend = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
+    try:
+        _existing_library_under(backend, pid)
+        raise AssertionError("must refuse when more than one #tinkertuneLibrary note exists under the parent")
+    except NoLibraryError as e:
+        assert lib1.library_id in str(e) and second_root["noteId"] in str(e)
+
+
+def test_setup_parent_refuses_on_multiple_existing_library_roots(tmp_path, monkeypatch):
+    # The same ambiguity, exercised through the actual `setup --parent` command (not
+    # just the helper function directly), over a Trilium backend wired to `FakeEtapi`.
+    import tinkertune.backends.registry as reg
+
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "Parent", "text")
+    pid = parent["noteId"]
+    seed = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
+    lib1 = seed.setup(LibrarySpec("Lib A", pid))
+    second_root, _ = etapi.create_note(pid, "Lib B", "book")
+    etapi.create_attribute(second_root["noteId"], "label", "tinkertuneLibrary", "")
+
+    monkeypatch.setattr(reg, "make_backend", lambda sel: TriliumBackend(sel.etapi_url, "tok", None, client=etapi))
+    code, out, err = run(["setup", "--parent", pid], tmp_path)
+    assert code == 3, (out, err)
+    assert lib1.library_id in err and second_root["noteId"] in err
 
 
 def test_write_marker_and_nothing_found(tmp_path, monkeypatch):

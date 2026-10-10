@@ -79,13 +79,29 @@ def _existing_library_under(backend: TriliumBackend, parent_id: str) -> str | No
     same duplication-bug class the spec's `_load_roles` tree walk fixed one level down,
     just not guarded at this entry point. Fixing `setup_library` itself is out of this
     file's scope (`backends/`, owned by concurrent work this cycle); this is a read-only,
-    `cli/setup.py`-local pre-flight so `--parent` cannot make it worse in the meantime."""
+    `cli/setup.py`-local pre-flight so `--parent` cannot make it worse in the meantime.
+
+    Fix round 2 (review-confirmed, MEDIUM, mirrored from `backends/trilium/views.py`'s
+    identical `_existing_library_root` — the two must never diverge): more than one
+    owned `#tinkertuneLibrary` note under `parent_id` must never be resolved by picking
+    the first one found. This is not a hypothetical edge case — it is exactly the state
+    the `setup_library` fix above left behind for anyone who ran `setup --parent` twice
+    against the same parent before that fix landed, so the first thing adoption would do
+    for someone who was actually bitten is pick one of their two libraries arbitrarily
+    and write to it, silently splitting it further. Refuse instead, naming every
+    candidate, mirroring `_load_roles`'s own "duplicate role → NoLibraryError, needs
+    manual repair" precedent."""
     parent = backend.c.get_note(parent_id)
-    for cid in parent.get("childNoteIds", []):
-        child = backend.c.get_note(cid)
-        if any(a["name"] == S.LIBRARY_LABEL and a.get("noteId") == child["noteId"] for a in child.get("attributes", [])):
-            return child["noteId"]
-    return None
+    candidates = [child["noteId"] for child in (backend.c.get_note(cid) for cid in parent.get("childNoteIds", []))
+                  if any(a["name"] == S.LIBRARY_LABEL and a.get("noteId") == child["noteId"] for a in child.get("attributes", []))]
+    if len(candidates) > 1:
+        ids = sorted(candidates)
+        raise NoLibraryError(
+            f"parent {parent_id} has more than one #tinkertuneLibrary note under it ({', '.join(ids)}); "
+            "setup cannot pick one for you — remove the stray or point at the one you want:",
+            choices=tuple(f"tinkertune setup --write-marker {nid}" for nid in ids),
+        )
+    return candidates[0] if candidates else None
 
 
 def _trilium_selection(cwd: Path, library_id: str | None, etapi_url: str | None, etapi_token_file: str | None) -> Selection:
@@ -110,9 +126,9 @@ def setup(
     title: str = typer.Option("TinkerTune", "--title", help="title for the new library note"),
     write_marker: str | None = typer.Option(None, "--write-marker", help="point TINKERTUNE.md at an already-labelled library"),
     refresh_views: bool = typer.Option(False, "--refresh-views", help="recreate tool-owned labels/widgets this backend defines"),
-    add_provider: str | None = typer.Option(None, "--add-provider", help="key=value … (providerName, adapter, roles, nouns, …)"),
-    add_pair: str | None = typer.Option(None, "--add-pair", help="key=value … (pairId, sourceProvider, libraryProvider, …)"),
-    add_tag_mapping: str | None = typer.Option(None, "--add-tag-mapping", help="key=value … (container, pair, tagValue, enabled)"),
+    add_provider: list[str] = typer.Option([], "--add-provider", help="key=value … (providerName, adapter, roles, nouns, …); give this flag once per invocation"),
+    add_pair: list[str] = typer.Option([], "--add-pair", help="key=value … (pairId, sourceProvider, libraryProvider, …); give this flag once per invocation"),
+    add_tag_mapping: list[str] = typer.Option([], "--add-tag-mapping", help="key=value … (container, pair, tagValue, enabled); give this flag once per invocation"),
     etapi_url: str | None = typer.Option(None, "--etapi-url", help=f"default {DEFAULT_ETAPI_URL}"),
     etapi_token_file: str | None = typer.Option(None, "--etapi-token-file", help=f"default {DEFAULT_TOKEN_FILE}"),
 ) -> None:
@@ -136,12 +152,25 @@ def setup(
     # flag flipping with no error, no warning, exit 0. Guessing which trailing token
     # belongs to which flag would just move the guess somewhere less visible; refusing
     # is the only honest option here (§2.9: a decision is an exit code, not a prompt).
-    add_flags = [f for f, v in (("--add-provider", add_provider), ("--add-pair", add_pair),
-                                ("--add-tag-mapping", add_tag_mapping)) if v]
-    if len(add_flags) > 1:
-        raise UsageError(f"only one of {', '.join(add_flags)} per `setup` invocation "
-                         "(each consumes every trailing key=value token on the command line); "
-                         "issue them as separate commands")
+    #
+    # Fix round 2 (review-confirmed, HIGH): round 1's guard built `add_flags` from each
+    # option's already-collapsed single value, so giving the SAME flag twice (click's
+    # plain `nargs=1` behaviour: last occurrence silently wins, no error) never tripped
+    # `len(add_flags) > 1` at all — `--add-pair A --add-pair B` exited 0, created only
+    # B, and silently never created A. Confirmed with a minimal probe before this fix:
+    # a non-multiple `str` option given twice yields the last value with exit 0 and no
+    # warning. Declaring all three as repeatable (`list[str]`, default `[]`) makes every
+    # occurrence visible instead of letting click discard it unseen, so a repeat is a
+    # `len(...) > 1` on ONE flag's own list — the same shape as "two different flags
+    # given", checked uniformly below instead of as a second special case.
+    _ADD_FLAGS = (("--add-provider", add_provider), ("--add-pair", add_pair), ("--add-tag-mapping", add_tag_mapping))
+    given = [f for f, v in _ADD_FLAGS if v]
+    repeated = [f for f, v in _ADD_FLAGS if len(v) > 1]
+    if repeated or len(given) > 1:
+        offenders = ", ".join(sorted(set(given) | set(repeated)))
+        raise UsageError(f"only one of {', '.join(f for f, _ in _ADD_FLAGS)} per `setup` invocation, given at most "
+                         f"once each (every one of them consumes every trailing key=value token on the command "
+                         f"line, so repeating one or combining two is silently ambiguous, never additive): {offenders}")
 
     if write_marker:
         sel = _trilium_selection(g.cwd, write_marker, etapi_url, etapi_token_file)
@@ -191,7 +220,7 @@ def setup(
         did_something = True
 
     if add_provider:
-        values = _kv([add_provider, *ctx.args])
+        values = _kv([add_provider[0], *ctx.args])
         name = values.get("providerName")
         if not name:
             raise UsageError("--add-provider needs providerName=<name>")
@@ -200,7 +229,7 @@ def setup(
         did_something = True
 
     if add_pair:
-        values = _kv([add_pair, *ctx.args])
+        values = _kv([add_pair[0], *ctx.args])
         pair_id = values.get("pairId")
         if not pair_id:
             raise UsageError("--add-pair needs pairId=<id>")
@@ -218,7 +247,7 @@ def setup(
         did_something = True
 
     if add_tag_mapping:
-        values = _kv([add_tag_mapping, *ctx.args])
+        values = _kv([add_tag_mapping[0], *ctx.args])
         container_id = values.get("container")
         if not container_id:
             raise UsageError("--add-tag-mapping needs container=<containerId>")
