@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "content_hash": "sha256:4175796c04942cfa9c6de633a95ffc70960fbe1a033b27ead6ad0cd9a39da828",
+    "fetched_at": "2026-09-24T12:00:00Z",
+    "record_count": 2,
+    "schema": 1,
+    "source": "spotify:signal:top-long"
+  },
+  "records": [
+    {
+      "added_at": null,
+      "album": null,
+      "artists": [],
+      "bpm": null,
+      "duration_ms": null,
+      "filetype": null,
+      "isrc": "QZZEB2531151",
+      "key": null,
+      "local_path": null,
+      "position": 1,
+      "provider": "spotify",
+      "provider_item_id": "1qccayZ2HfQ4sGYIDK1rIu",
+      "title": "Rocketship - Skysia Remix"
+    },
+    {
+      "added_at": null,
+      "album": null,
+      "artists": [],
+      "bpm": null,
+      "duration_ms": null,
+      "filetype": null,
+      "isrc": "CA5KR1841691",
+      "key": null,
+      "local_path": null,
+      "position": 7,
+      "provider": "spotify",
+      "provider_item_id": "5smzwOCtNpDrH9Fn4DaqiZ",
+      "title": "Majesty - CloZee Remix"
+    }
+  ]
+}

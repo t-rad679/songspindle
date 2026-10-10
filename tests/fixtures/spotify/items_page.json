@@ -1,0 +1,400 @@
+{
+ "href": "https://api.spotify.com/v1/playlists/3QxQjPKOLDbjtJRUEe7VLi/items?offset=0&limit=100",
+ "limit": 100,
+ "next": null,
+ "offset": 0,
+ "previous": null,
+ "total": 9,
+ "items": [
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "5smzwOCtNpDrH9Fn4DaqiZ",
+    "name": "Majesty - CloZee Remix",
+    "type": "track",
+    "track": true,
+    "duration_ms": 264031,
+    "external_ids": {
+     "isrc": "CA5KR1841691"
+    },
+    "is_local": false,
+    "album": {
+     "id": "3t5eXGLNG3FuB3kwf8PEOf",
+     "name": "Majesty (CloZee Remix)",
+     "release_date": "2018-11-29",
+     "album_type": "single",
+     "total_tracks": 1,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b27311895cf9694f4b00d4dc8ed3",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "1fd3fmwlhrDl2U5wbbPQYN",
+       "name": "Apashe"
+      },
+      {
+       "id": "1496XxkytEk26FUJLfpVZr",
+       "name": "CloZee"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "1fd3fmwlhrDl2U5wbbPQYN",
+      "name": "Apashe"
+     },
+     {
+      "id": "5U1eJDpMKZiQustw16e0g2",
+      "name": "Wasiu"
+     },
+     {
+      "id": "1496XxkytEk26FUJLfpVZr",
+      "name": "CloZee"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "6sTEkhekaS742jCTjCLTd4",
+    "name": "EMPYRE, Pt. 1",
+    "type": "track",
+    "track": true,
+    "duration_ms": 99310,
+    "external_ids": {
+     "isrc": "QZWV32471141"
+    },
+    "is_local": false,
+    "album": {
+     "id": "3hzUq786dmch2KTVixU9Tb",
+     "name": "LSZEE",
+     "release_date": "2024-09-27",
+     "album_type": "album",
+     "total_tracks": 13,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b2737b0827f29adb76eea0e6556f",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "1496XxkytEk26FUJLfpVZr",
+       "name": "CloZee"
+      },
+      {
+       "id": "3Hrqjumb6WHg2aAUHJHLND",
+       "name": "LSDREAM"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "1496XxkytEk26FUJLfpVZr",
+      "name": "CloZee"
+     },
+     {
+      "id": "3Hrqjumb6WHg2aAUHJHLND",
+      "name": "LSDREAM"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "6WJVQov8diroEg5Esd9Tie",
+    "name": "CHRYSALIS - Skysia Remix",
+    "type": "track",
+    "track": true,
+    "duration_ms": 290837,
+    "external_ids": {
+     "isrc": "USLZJ2586638"
+    },
+    "is_local": false,
+    "album": {
+     "id": "7t8OhY2enDdsTUZ4wx3DE1",
+     "name": "LSZEE (Remixes)",
+     "release_date": "2025-04-04",
+     "album_type": "album",
+     "total_tracks": 8,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b273dac400ef70feb67e0e8ea11b",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "1496XxkytEk26FUJLfpVZr",
+       "name": "CloZee"
+      },
+      {
+       "id": "3Hrqjumb6WHg2aAUHJHLND",
+       "name": "LSDREAM"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "1496XxkytEk26FUJLfpVZr",
+      "name": "CloZee"
+     },
+     {
+      "id": "3Hrqjumb6WHg2aAUHJHLND",
+      "name": "LSDREAM"
+     },
+     {
+      "id": "5YIxufplJpHkE3S1MXQr63",
+      "name": "Skysia"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "5o6HGLSmnfmlmRdJAF9Qav",
+    "name": "Aperture (Seeker Remix)",
+    "type": "track",
+    "track": true,
+    "duration_ms": 223295,
+    "external_ids": {
+     "isrc": "QZZ8A2432980"
+    },
+    "is_local": false,
+    "album": {
+     "id": "5AKG5ykim44hcghaNND7TZ",
+     "name": "Overture (Remixes)",
+     "release_date": "2024-11-15",
+     "album_type": "album",
+     "total_tracks": 7,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b2737f394b0777537a28bfb863fb",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "5YIxufplJpHkE3S1MXQr63",
+       "name": "Skysia"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "5YIxufplJpHkE3S1MXQr63",
+      "name": "Skysia"
+     },
+     {
+      "id": "3zc3Gn5MLUeV2T9DiDiT2G",
+      "name": "Seeker"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "1qccayZ2HfQ4sGYIDK1rIu",
+    "name": "Rocketship - Skysia Remix",
+    "type": "track",
+    "track": true,
+    "duration_ms": 198428,
+    "external_ids": {
+     "isrc": "QZZEB2531151"
+    },
+    "is_local": false,
+    "album": {
+     "id": "4N9aGfSoUjYgoN5VFlSozl",
+     "name": "Rocketship (Skysia Remix)",
+     "release_date": "2026-01-09",
+     "album_type": "single",
+     "total_tracks": 1,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b27347f174611d587c3fcafad0bc",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "6eANYjiwIF3p73lhirhxGI",
+       "name": "Jaenga"
+      },
+      {
+       "id": "5YIxufplJpHkE3S1MXQr63",
+       "name": "Skysia"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "6eANYjiwIF3p73lhirhxGI",
+      "name": "Jaenga"
+     },
+     {
+      "id": "5YIxufplJpHkE3S1MXQr63",
+      "name": "Skysia"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-08-26T19:20:02Z",
+   "is_local": false,
+   "item": {
+    "id": "79LhYccGOOkg6bSgWdH8d5",
+    "name": "Hold On (Feat. MOONZz)",
+    "type": "track",
+    "track": true,
+    "duration_ms": 276000,
+    "external_ids": {
+     "isrc": "USA2P2130496"
+    },
+    "is_local": false,
+    "album": {
+     "id": "7JUaI4fPBllpWW8Dv2JU2R",
+     "name": "Nouvelle Era",
+     "release_date": "2021-08-13",
+     "album_type": "single",
+     "total_tracks": 6,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b2739b2f6c14917c7cc6a40d3b66",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "1496XxkytEk26FUJLfpVZr",
+       "name": "CloZee"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "1496XxkytEk26FUJLfpVZr",
+      "name": "CloZee"
+     },
+     {
+      "id": "7cTaYwNT1P49mASgKULKab",
+      "name": "MOONZz"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-01-01T00:00:00Z",
+   "is_local": false,
+   "item": {
+    "id": "ep1",
+    "name": "Some Podcast",
+    "type": "episode",
+    "track": false,
+    "duration_ms": 1,
+    "external_ids": {},
+    "is_local": false,
+    "album": null,
+    "artists": []
+   }
+  },
+  {
+   "added_at": "2026-01-02T00:00:00Z",
+   "is_local": true,
+   "item": {
+    "id": null,
+    "name": "Local File",
+    "type": "track",
+    "track": true,
+    "duration_ms": 1,
+    "external_ids": {},
+    "is_local": true,
+    "album": {
+     "id": null,
+     "name": "",
+     "release_date": null,
+     "album_type": null,
+     "total_tracks": null,
+     "images": [],
+     "artists": []
+    },
+    "artists": [
+     {
+      "id": null,
+      "name": "Someone"
+     }
+    ]
+   }
+  },
+  {
+   "added_at": "2026-09-01T00:00:00Z",
+   "is_local": false,
+   "item": {
+    "id": "2ZfL9kPQrX1mNb4cVe8Tyu",
+    "name": "Majesty - CloZee Remix",
+    "type": "track",
+    "track": true,
+    "duration_ms": 264031,
+    "external_ids": {
+     "isrc": "CA5KR1841691"
+    },
+    "is_local": false,
+    "album": {
+     "id": "dupAlbum0000000000000",
+     "name": "Majesty (Remixes)",
+     "release_date": "2018-11-29",
+     "album_type": "single",
+     "total_tracks": 1,
+     "images": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab67616d0000b27311895cf9694f4b00d4dc8ed3",
+       "width": 640
+      }
+     ],
+     "artists": [
+      {
+       "id": "1fd3fmwlhrDl2U5wbbPQYN",
+       "name": "Apashe"
+      },
+      {
+       "id": "1496XxkytEk26FUJLfpVZr",
+       "name": "CloZee"
+      }
+     ]
+    },
+    "artists": [
+     {
+      "id": "1fd3fmwlhrDl2U5wbbPQYN",
+      "name": "Apashe"
+     },
+     {
+      "id": "5U1eJDpMKZiQustw16e0g2",
+      "name": "Wasiu"
+     },
+     {
+      "id": "1496XxkytEk26FUJLfpVZr",
+      "name": "CloZee"
+     }
+    ]
+   }
+  }
+ ]
+}

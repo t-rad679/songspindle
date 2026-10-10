@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "content_hash": "sha256:a7bd9acb8613ce603aaa46bc12097475bb98647747e9a0bf30637f99a7ec53b5",
+    "fetched_at": "2026-09-24T12:00:00Z",
+    "record_count": 2,
+    "schema": 1,
+    "source": "spotify:signal:saved"
+  },
+  "records": [
+    {
+      "added_at": null,
+      "album": null,
+      "artists": [],
+      "bpm": null,
+      "duration_ms": null,
+      "filetype": null,
+      "isrc": "CA5KR1841691",
+      "key": null,
+      "local_path": null,
+      "position": 1,
+      "provider": "spotify",
+      "provider_item_id": "2ZfL9kPQrX1mNb4cVe8Tyu",
+      "title": "Majesty - CloZee Remix"
+    },
+    {
+      "added_at": null,
+      "album": null,
+      "artists": [],
+      "bpm": null,
+      "duration_ms": null,
+      "filetype": null,
+      "isrc": "QZWV32471141",
+      "key": null,
+      "local_path": null,
+      "position": 2,
+      "provider": "spotify",
+      "provider_item_id": "6sTEkhekaS742jCTjCLTd4",
+      "title": "EMPYRE, Pt. 1"
+    }
+  ]
+}

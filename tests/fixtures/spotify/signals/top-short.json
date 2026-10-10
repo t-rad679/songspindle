@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "content_hash": "sha256:772949bba06e99567e68fc4cddbf3404ae255707786dd13d974e32cf305e1a24",
+    "fetched_at": "2026-09-24T12:00:00Z",
+    "record_count": 1,
+    "schema": 1,
+    "source": "spotify:signal:top-short"
+  },
+  "records": [
+    {
+      "added_at": null,
+      "album": null,
+      "artists": [],
+      "bpm": null,
+      "duration_ms": null,
+      "filetype": null,
+      "isrc": "USLZJ2586638",
+      "key": null,
+      "local_path": null,
+      "position": 50,
+      "provider": "spotify",
+      "provider_item_id": "6WJVQov8diroEg5Esd9Tie",
+      "title": "CHRYSALIS - Skysia Remix"
+    }
+  ]
+}

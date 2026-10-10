@@ -1,0 +1,128 @@
+"""The Provider Adapter Interface (§7). Adapters are the only provider-aware code."""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import asdict, dataclass, field, fields
+from typing import Any
+
+from tinkertune.config.records import ProviderConfig
+from tinkertune.errors import ProviderError, UsageError
+
+SIGNAL_NAMES = ("top-long", "top-medium", "top-short", "saved", "recent")          # snapshot file names
+SIGNALS = ("top_tracks", "saved", "recently_played", "container_recency", "artist_affinity")   # capability names (§7.1)
+
+
+class NotSupported(ProviderError):
+    """set_members on an adapter without writable_membership (exit 9 inside the adapter, 2 at the command)."""
+
+
+@dataclass(frozen=True)
+class AdapterCapabilities:
+    roles: frozenset[str]
+    nouns: frozenset[str]
+    signals: frozenset[str]
+    writable_membership: bool
+
+
+@dataclass(frozen=True)
+class ContainerInfo:
+    container_id: str
+    name: str
+    item_count: int | None = None
+    parent_id: str | None = None
+
+
+@dataclass
+class CanonicalRecord:
+    provider: str
+    provider_item_id: str
+    isrc: str | None
+    title: str
+    artists: list[dict[str, Any]]
+    album: dict[str, Any] | None
+    duration_ms: int | None
+    added_at: str | None
+    position: int | None
+    local_path: str | None = None
+    filetype: str | None = None
+    bpm: float | None = None
+    key: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "CanonicalRecord":
+        missing = [k for k in CANONICAL_KEYS if k not in d]
+        if missing:
+            raise ValueError(f"canonical record missing keys: {', '.join(missing)}")
+        return cls(**{k: d[k] for k in CANONICAL_KEYS})
+
+
+CANONICAL_KEYS: tuple[str, ...] = tuple(f.name for f in fields(CanonicalRecord))
+
+
+@dataclass
+class Snapshot:
+    provider: str
+    noun: str
+    container_id: str
+    name: str
+    records: list[CanonicalRecord]
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+class Adapter(ABC):
+    def __init__(self, provider: ProviderConfig, role: str):
+        caps = self.describe()
+        if role not in caps.roles:
+            raise UsageError(f"adapter {provider.adapter!r} cannot play role {role!r} (plays: {', '.join(sorted(caps.roles))})")
+        if role not in provider.roles:
+            raise UsageError(f"provider {provider.name!r} does not declare role {role!r}")
+        self.provider = provider
+        self.role = role
+        self.request_count = 0
+
+    @abstractmethod
+    def describe(self) -> AdapterCapabilities: ...
+
+    def _check_noun(self, noun: str) -> None:
+        if noun not in self.describe().nouns:
+            raise UsageError(f"adapter {self.provider.adapter!r} has no container noun {noun!r}")
+
+    def list_containers(self, noun: str) -> list[ContainerInfo]:
+        self._check_noun(noun)
+        return self._list_containers(noun)
+
+    def describe_container(self, noun: str, container_id: str) -> ContainerInfo | None:
+        self._check_noun(noun)
+        for c in self._list_containers(noun):
+            if c.container_id == container_id:
+                return c
+        return None
+
+    def fetch_container(self, noun: str, container_id: str) -> Snapshot:
+        self._check_noun(noun)
+        return self._fetch_container(noun, container_id)
+
+    @abstractmethod
+    def _list_containers(self, noun: str) -> list[ContainerInfo]: ...
+
+    @abstractmethod
+    def _fetch_container(self, noun: str, container_id: str) -> Snapshot: ...
+
+    @abstractmethod
+    def fetch_signals(self, skip: frozenset[str] = frozenset()) -> dict[str, list[CanonicalRecord]]: ...
+
+    def set_members(self, noun: str, container_id: str, track_ids: list[str]) -> None:
+        raise NotSupported(f"provider {self.provider.name!r} cannot set container members")
+
+
+def load_adapter(provider: ProviderConfig, role: str) -> Adapter:
+    if provider.adapter == "spotify":
+        from tinkertune.providers.spotify import create
+    elif provider.adapter == "mixxx":
+        from tinkertune.providers.mixxx import create
+    else:
+        raise UsageError(f"unknown adapter {provider.adapter!r}; known: spotify, mixxx")
+    return create(provider, role)
