@@ -53,11 +53,30 @@ def test_unlock_force_clears_an_orphaned_local_lock_when_backend_already_clear(t
     assert not lock_path.exists()
 
 
-def test_unlock_force_does_not_clear_a_live_local_lock(tmp_path):
-    """Fix round 1, Fix 2 (Ruling 72): the local-lock removal is pid-fenced the same
-    way ProcessLock._is_stale() is — a live pid (here, this very test process) must
-    survive even a forced unlock, closing the race `Session.locked()` would
-    otherwise be exposed to between acquiring the local lock and the backend one."""
+def test_unlock_force_clears_a_live_looking_local_lock_and_names_it(tmp_path):
+    """Fix round 2 (Ruling 83): a pid reused by an unrelated live process is
+    indistinguishable from a genuinely live holder, so --force removes the local
+    lock file unconditionally rather than leaving the owner stuck for an hour with
+    no automatic check able to tell the two apart — but it names what it
+    overrode (pid and acquired-at) instead of doing so silently."""
+    import json as _json
+    import os
+    from datetime import datetime, timezone
+    root = fake_project(tmp_path)
+    lock_path = root / "state" / ".lock"
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pid = os.getpid()
+    lock_path.write_text(_json.dumps({"pid": pid, "acquired_at": now}))
+    code, out, err = run(["unlock", "--force"], root)
+    assert code == 0
+    assert "appeared live" in out and f"pid {pid}" in out and now in out
+    assert not lock_path.exists()
+
+
+def test_unlock_without_force_never_touches_the_local_lock(tmp_path):
+    """The half of Fix round 2 that must not regress: without --force, the local
+    lock file is never inspected or removed, even one that would be reported as
+    live-looking under --force."""
     import json as _json
     import os
     from datetime import datetime, timezone
@@ -65,7 +84,7 @@ def test_unlock_force_does_not_clear_a_live_local_lock(tmp_path):
     lock_path = root / "state" / ".lock"
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     lock_path.write_text(_json.dumps({"pid": os.getpid(), "acquired_at": now}))
-    code, out, err = run(["unlock", "--force"], root)
+    code, out, err = run(["unlock"], root)
     assert code == 0 and "no lock held" in out
     assert lock_path.exists()
 

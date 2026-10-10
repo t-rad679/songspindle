@@ -9,38 +9,52 @@ from tinkertune.errors import LockedError
 from tinkertune.state.lock import ProcessLock
 
 
-def _clear_stale_local_lock(path: Path) -> bool:
-    """Remove `path` only if `ProcessLock` would itself call it stale — a dead pid,
-    an age past the one-hour ceiling, or unreadable content (Ruling 72). `--force`
-    exists for exactly the case `ProcessLock`'s own self-heal otherwise makes an
-    owner wait for (Ruling 61: nothing proactively clears an orphaned local lock
-    until the next write command tries to acquire it, and if the pid looks "alive"
-    to `os.kill` — e.g. reused by an unrelated process — that self-heal does not
-    fire until the age ceiling passes, up to an hour). But it must never remove a
-    lock a live process still holds: `Session.locked()` acquires this file before
-    it takes the backend lock, so a concurrent `unlock --force` landing in that
-    narrow window must leave a live holder's file alone — exactly like
-    `ProcessLock._is_stale()`, where a `PermissionError` from `os.kill` counts as
-    "alive", not "stale"."""
-    if ProcessLock(path)._is_stale():
-        path.unlink(missing_ok=True)
-        return True
-    return False
+def _clear_local_lock(path: Path) -> str:
+    """Remove `path` unconditionally — the caller only reaches this under --force.
+
+    Fix round 2 (Ruling 83) reverses what `ProcessLock._is_stale()` is used for
+    here: it no longer GATES removal, only the wording of what gets reported.
+    The reason: a pid reused by an unrelated live process is indistinguishable
+    from a genuinely live holder — no automatic check can tell them apart — so
+    gating removal on that check just leaves the owner stuck for up to an hour
+    with no recourse in exactly the case `--force` exists for. The backend
+    library lock is the one that actually prevents concurrent writes across
+    processes and machines, and `--force` already clears *that* unconditionally
+    (`s.backend.unlock(s.holder, force=True)` below, even for a foreign holder);
+    gating the weaker, local-only convenience lock more strictly than the
+    cross-process one it is meant to merely assist is incoherent. Once the owner
+    has typed --force, their judgement is the only signal available, same as
+    `git` clearing a stale `index.lock` — so this always removes the file and
+    returns a description of what it overrode, to be reported loudly rather than
+    silently."""
+    lock = ProcessLock(path)
+    data = lock._read()
+    if data is None:
+        desc = "a local process lock with unreadable content"
+    elif lock._is_stale():
+        desc = "a stale local process lock"
+    else:
+        desc = f"a local process lock that appeared live (pid {data.get('pid', '?')}, acquired {data.get('acquired_at', '?')})"
+    path.unlink(missing_ok=True)
+    return desc
 
 
 def unlock(ctx: typer.Context, force: bool = typer.Option(False, "--force", help="clear a lock held by someone else")) -> None:
-    """Release the library lock; --force also clears a stale local process lock
-    left behind by a dead holder, without disturbing one a live process still owns."""
+    """Release the library lock. --force also removes the local process lock file
+    unconditionally — including one that still appears live — naming its pid and
+    acquired-at time when it does; the cross-process backend lock is the one that
+    actually prevents concurrent writes, so the local convenience lock cannot be
+    gated more strictly than it. Without --force, the local lock is never touched."""
     s = open_session(ctx, writing=False, need_config=False)
-    local_cleared = False
+    local_desc: str | None = None
     if force and s.paths and s.paths.lock_path.exists():
-        local_cleared = _clear_stale_local_lock(s.paths.lock_path)
+        local_desc = _clear_local_lock(s.paths.lock_path)
     cur = s.backend.lock_status()
     if cur is None:
-        typer.echo("cleared a stale local process lock" if local_cleared else "no lock held")
+        typer.echo(f"cleared {local_desc}" if local_desc else "no lock held")
         return
     if cur.holder != s.holder and not force:
         raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; pass --force to clear it")
     s.backend.unlock(s.holder, force=True)
-    suffix = " and a stale local process lock" if local_cleared else ""
+    suffix = f" and {local_desc}" if local_desc else ""
     typer.echo(f"cleared lock held by {cur.holder}{suffix}")
