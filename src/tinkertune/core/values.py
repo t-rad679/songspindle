@@ -207,6 +207,27 @@ def canonical(d: AttrDef, value: Any) -> str | list[str] | None:
     return None if out == "" else out
 
 
+# Accepted hand-written spellings for a BOOLEAN label, case-insensitively, plus the
+# one value the tool itself ever writes (`canonical()` only ever emits "true"/"false").
+# `''` is Trilium's own idiom for a valueless flag label — presence alone means True,
+# which is the single most natural way an owner hand-adds a flag like `#exclude`.
+# Anything outside these two sets is NOT guessed as False: for a flag that can gate
+# destructive action (e.g. a tag mapping's `enabled`) there is no sane default, so an
+# unrecognised spelling must raise and be reported via `.unreadable`, never silently
+# misread (Ruling: broken content is reported, not guessed).
+_BOOL_TRUE = {"", "true", "yes", "1", "on"}
+_BOOL_FALSE = {"false", "no", "0", "off"}
+
+
+def _bool(raw: str) -> bool:
+    key = raw.strip().lower()
+    if key in _BOOL_TRUE:
+        return True
+    if key in _BOOL_FALSE:
+        return False
+    raise ValueError(f"boolean expected (true/false/yes/no/1/0/on/off, or '' for a valueless flag), got {raw!r}")
+
+
 def parse(d: AttrDef, raw: str | list[str] | None) -> Any:
     if raw is None:
         return None
@@ -222,7 +243,7 @@ def parse(d: AttrDef, raw: str | list[str] | None) -> Any:
         except ValueError:
             return float(raw)
     if d.type is B:
-        return raw == "true"
+        return _bool(raw)
     return raw
 
 

@@ -1,3 +1,5 @@
+from tinkertune.core.plan import Create, OpResult, PlanStats
+from tinkertune.core.records import Memberships, Ref
 from tinkertune.core.report import SyncReport
 
 
@@ -37,3 +39,30 @@ def test_write_creates_a_fresh_file_with_no_leading_separator(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert text.startswith("# sync report")
     assert "---" not in text
+
+
+# ── Defect 2 (ownership-zone audit, F1): a `Create` that resolves to a note already
+# known under its ref returns `"existing"` and writes nothing. That action used to be
+# filtered out of the "Operations" section entirely (`report.py:30`'s tuple omitted
+# it), so a plan whose only outcomes were "existing" rendered with no Operations line
+# at all — indistinguishable from a sync that genuinely had nothing to do, even though
+# the note had just permanently left the sync.
+def _existing_op_result() -> OpResult:
+    op = Create(ref=Ref("song", "isrc:X"), title="Majesty", body="", attributes={}, memberships=Memberships())
+    return OpResult(op=op, action="existing", note_id="note123")
+
+
+def test_existing_result_appears_in_operations_section():
+    report = SyncReport(dry_run=False).from_plan([_existing_op_result()], PlanStats(), [], [])
+    ops = report.sections.get("Operations", [])
+    assert len(ops) == 1
+    assert "EXISTS" in ops[0] and "song isrc:X" in ops[0]
+    assert "already present" in ops[0] and "nothing written" in ops[0]
+
+
+def test_existing_only_plan_never_renders_all_zero_counters():
+    report = SyncReport(dry_run=False).from_plan([_existing_op_result()], PlanStats(), [], [])
+    rendered = report.render()
+    assert "existing: 1" in rendered
+    assert "## Operations" in rendered
+    assert "EXISTS" in rendered

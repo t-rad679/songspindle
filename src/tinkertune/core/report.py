@@ -29,6 +29,15 @@ class SyncReport:
         for r in applied:
             if r.action in ("created", "updated", "refused"):
                 self.add("Operations", describe_line(r))
+            elif r.action == "existing":
+                # Defect 2 (ownership-zone audit, F1): a `Create` that resolves to a note
+                # already known under this ref writes nothing at all. That must never be
+                # invisible — an all-"existing" plan used to render as an all-zero counter
+                # line with no Operations entry anywhere, looking exactly like a no-op sync
+                # when the note had in fact left the sync silently. `describe_line()` already
+                # renders a correct EXISTS line; this only adds the explicit, owner-facing
+                # explanation of what EXISTS means here.
+                self.add("Operations", describe_line(r) + "  (note already present under this ref; nothing written)")
         for ref, key, old, new in stats.hand_edits:
             self.add("Overwritten owner edits", f"{ref.type} {ref.identity} `{key}`: {old!r} → {new!r}")
         for ref, old, new in stats.tag_changes:
