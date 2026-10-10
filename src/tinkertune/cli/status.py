@@ -1,0 +1,53 @@
+"""`tinkertune status` (§9.5): the burn-down. Read-only — no lock, no writes."""
+from __future__ import annotations
+
+import json
+
+import typer
+
+from tinkertune.cli._context import open_session
+from tinkertune.core.status import TIERS, status_doc
+
+
+def status(ctx: typer.Context,
+          bundles: bool = typer.Option(False, "--bundles", help="also rank releases by how many queued tracks one purchase clears"),
+          top: int = typer.Option(10, "--top", help="how many next-up tracks (and bundles) to show"),
+          json_: bool = typer.Option(False, "--json", help="print the full status document as JSON")) -> None:
+    """The burn-down by tier and state, the next tracks to research, and (with --bundles) bundle opportunities."""
+    s = open_session(ctx, writing=False, need_config=False)
+    doc = status_doc(s, top, bundles)
+
+    if json_:
+        typer.echo(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False))
+        return
+
+    typer.echo(f"{doc['library']['title']} — dashboard: {doc['dashboard']}")
+    if doc["songs_total"] == 0:
+        typer.echo("no songs yet — run tinkertune fetch then sync")
+        return
+
+    typer.echo("")
+    typer.echo("queue by state:  " + "  ".join(f"{k} {v}" for k, v in sorted(doc["by_state"].items())))
+    typer.echo("queue by tier:   " + "  ".join(f"{t} {doc['by_tier'].get(t, 0)}" for t in TIERS))
+    typer.echo("")
+    typer.echo("per container:")
+    for c in doc["per_container"]:
+        typer.echo(f"  {c['name']} ({c['role']}): wanted {c['wanted']} · playable {c['playable']} · gap {c['gap']}")
+    typer.echo("")
+    typer.echo(f"next up (top {top}):")
+    for s_ in doc["next"]:
+        typer.echo(f"  {s_['tier']} {s_['score']:>3}  {', '.join(s_['artists'])} — {s_['title']}")
+
+    if bundles:
+        typer.echo("")
+        typer.echo(f"bundle opportunities (one release, several queued tracks) — top {top}:")
+        bl = doc["bundles"] or []
+        if not bl:
+            typer.echo("  none: no release covers more than one queued track")
+        for g in bl:
+            typer.echo(f"  {g['queued']} tracks ← {g['album']} ({g.get('total_tracks') or '?'} tracks, {g.get('release_date') or '?'})")
+            tracks = g["tracks"]
+            for t in tracks[:8]:
+                typer.echo(f"      {t['tier']} {t['score']:>3}  {t['title']}")
+            if len(tracks) > 8:
+                typer.echo(f"      … and {len(tracks) - 8} more")
