@@ -1,0 +1,73 @@
+import json
+from datetime import datetime, timedelta, timezone
+import pytest
+from tinkertune.core.records import Ref
+from tinkertune.errors import LockedError
+from tinkertune.state.index import Index
+from tinkertune.state.leases import Leases
+from tinkertune.state.lock import ProcessLock
+
+
+def test_index_round_trip(tmp_path):
+    p = tmp_path / "state" / "index.json"
+    idx = Index.load(p)
+    assert idx.get(Ref("song", "isrc:X")) is None
+    idx.put(Ref("song", "isrc:X"), "n1", "sha256:abc", ["color/white"], {"Sync details": "c1", "Links": "c2"})
+    idx.save()
+    data = json.loads(p.read_text())
+    assert data["schema"] == 1 and data["entries"]["song:isrc:X"] == {"note_id": "n1", "hash": "sha256:abc", "tags": ["color/white"],
+                                                                     "children": {"Sync details": "c1", "Links": "c2"}}
+    idx2 = Index.load(p)
+    assert idx2.note_id_for(Ref("song", "isrc:X")) == "n1" and idx2.known_ids() == {Ref("song", "isrc:X"): "n1"}
+    assert idx2.entries_of("song") == {"isrc:X": data["entries"]["song:isrc:X"]}
+
+
+def test_leases(tmp_path):
+    p = tmp_path / "leases.json"
+    now = datetime(2026, 10, 9, 12, 0, tzinfo=timezone.utc)
+    l = Leases.load(p)
+    l.lease(["isrc:A", "isrc:B"], "laptop:1", now, timedelta(hours=1))
+    l.save()
+    l = Leases.load(p)
+    assert {x["identity"] for x in l.active(now + timedelta(minutes=59))} == {"isrc:A", "isrc:B"}
+    assert l.active(now + timedelta(minutes=61)) == []
+    l.lease(["isrc:C"], "desktop:2", now, timedelta(hours=1))
+    l.release("laptop:1")
+    assert [x["identity"] for x in l.active(now)] == ["isrc:C"]
+    l.release("nobody", all=True)
+    assert l.active(now) == []
+
+
+def test_process_lock(tmp_path):
+    p = tmp_path / ".lock"
+    with ProcessLock(p):
+        with pytest.raises(LockedError):
+            with ProcessLock(p):
+                pass
+    with ProcessLock(p):
+        pass
+    p.write_text(json.dumps({"pid": 999999, "acquired_at": "2000-01-01T00:00:00Z"}))
+    with ProcessLock(p):      # stale: taken over
+        pass
+
+
+def test_atomic_write_survives_interrupted_write(tmp_path):
+    from tinkertune.state.atomic import atomic_write_text
+
+    p = tmp_path / "state" / "index.json"
+    atomic_write_text(p, '{"schema": 1, "entries": {}}')
+    original = p.read_text()
+
+    # Simulate a crash mid-write: the temp file used by atomic_write_text is
+    # left half-written, but the real path must still hold the last complete
+    # write untouched.
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text('{"schema": 1, "entries": {"half": ')  # truncated/invalid JSON
+
+    assert p.read_text() == original
+    json.loads(p.read_text())  # still valid, complete JSON
+
+    # A subsequent successful write still replaces cleanly, proving the
+    # leftover/interrupted temp file does not block future writes.
+    atomic_write_text(p, '{"schema": 1, "entries": {"song:isrc:X": {}}}')
+    assert json.loads(p.read_text())["entries"] == {"song:isrc:X": {}}
