@@ -25,6 +25,13 @@ class TokenBucket:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ):
+        # Fix round 1, Fix 2: `None` means "no limit configured, the adapter
+        # decides" (Ruling 48) and stays allowed. A non-positive value is a
+        # configuration error, not a pause — pacing to zero/negative would
+        # silently mean "unlimited", the opposite of what it looks like.
+        # Pausing a provider belongs to `enabled: false` on the pair, not here.
+        if per_min is not None and per_min <= 0:
+            raise ValueError(f"per_min must be None or a positive int, got {per_min!r}")
         self.per_min = per_min
         self._clock = clock
         self._sleep = sleep

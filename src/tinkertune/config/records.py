@@ -94,6 +94,12 @@ def _provider(r: Record) -> ProviderConfig:
     # No default here: rateLimitPerMinute's default of 30 is an adapter-side
     # enforcement value (spec §7, line 224), not config data. `None` means
     # "the adapter decides" — see Task 6 fix round 1.
+    if rate is not None and int(rate) <= 0:
+        # Fix round 1, Fix 2: a non-positive rateLimitPerMinute is a
+        # configuration error, not "no limit" — passing it through would hand
+        # `TokenBucket` a value it now rejects, and silently coercing it to
+        # `None` would turn a likely typo into unlimited, unpaced requests.
+        raise ValueError(f"provider {name!r} has rateLimitPerMinute {rate!r}; must be a positive number or omitted")
     return ProviderConfig(
         note_id=r.note_id, name=name, adapter=adapter, roles=tuple(a.get("roles") or ()), nouns=tuple(a.get("nouns") or ()),
         credential_file=a.get("credentialFile"), rate_limit_per_minute=int(rate) if rate is not None else None,

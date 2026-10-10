@@ -1,3 +1,4 @@
+import pytest
 from tinkertune.providers.ratelimit import TokenBucket
 
 
@@ -22,3 +23,13 @@ def test_halve_and_none():
     b.halve(); b.halve(); b.halve()
     assert b.per_min == 1
     assert TokenBucket(None).wait() == 0.0
+
+
+# Fix round 1, Fix 2: a non-positive per_min must not be silently treated as
+# "unlimited" (the old `if not self.per_min` / `if self.per_min` checks could
+# not tell 0 apart from None) — it is a configuration error.
+def test_non_positive_per_min_is_rejected():
+    with pytest.raises(ValueError):
+        TokenBucket(0)
+    with pytest.raises(ValueError):
+        TokenBucket(-1)

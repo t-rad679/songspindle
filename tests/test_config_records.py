@@ -91,6 +91,16 @@ def test_tag_mapping_pair_defaults_to_the_only_enabled_pair(backend):
     assert any(w.ref.container_id == "white" for w in wc)
 
 
+def test_non_positive_rate_limit_is_a_problem_not_a_crash(backend):
+    # Fix round 1, Fix 2: a non-positive rateLimitPerMinute is a config error,
+    # not "no limit" — it must not be passed through to ProviderConfig/TokenBucket.
+    backend.create_config("provider", "Broken Spotify", {"providerName": "broken-spotify", "adapter": "spotify",
+                                                          "roles": ["source"], "nouns": ["playlist"], "rateLimitPerMinute": 0}, {})
+    cfg = load_config(backend)
+    assert "broken-spotify" not in cfg.providers
+    assert any("broken-spotify" in p and "rateLimitPerMinute" in p for p in cfg.problems)
+
+
 def test_bindings(backend):
     backend.create_config("binding", "majesty", {"kind": "match", "sourceItemId": "5smz", "libraryItemId": ["700", "701"]}, {})
     backend.create_config("binding", "not hustle", {"kind": "notMatch", "sourceItemId": "isrc:XX", "libraryItemId": ["880"]}, {})

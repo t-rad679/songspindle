@@ -12,9 +12,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tinkertune.errors import ProviderError
 from tinkertune.state.atomic import atomic_write_text
 
 SCHEMA = 1
+
+# Fix round 1, Fix 3: the core fields `write_snapshot` always sets itself —
+# `extra_meta` may add to the header but never override one of these, since
+# that would silently corrupt the one file whose integrity `content_hash` exists
+# to establish.
+_CORE_META_KEYS = frozenset({"schema", "source", "fetched_at", "record_count", "content_hash"})
 
 
 def utcnow_iso() -> str:
@@ -41,6 +48,9 @@ def write_snapshot(
         "content_hash": content_hash(records),
     }
     if extra_meta:
+        overlap = _CORE_META_KEYS & extra_meta.keys()
+        if overlap:
+            raise ValueError(f"extra_meta cannot override core snapshot fields: {', '.join(sorted(overlap))}")
         meta.update(extra_meta)
     text = json.dumps({"_meta": meta, "records": records}, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     atomic_write_text(Path(path), text)
@@ -48,5 +58,17 @@ def write_snapshot(
 
 
 def read_snapshot(path: Path | str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return data["_meta"], data["records"]
+    """Fix round 1, Fix 1: a snapshot is provider data, not an owner edit — a
+    corrupt or truncated file is a `ProviderError` (exit 9) naming the file and
+    the remedy (re-fetch), never a raw stdlib traceback. Contrast `state/index.py`,
+    where a corrupt index cannot be reconstructed from provider data and so is
+    refused outright rather than treated as regenerable (Ruling 26)."""
+    p = Path(path)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ProviderError(f"snapshot {p} is not valid JSON ({exc}); re-fetch to regenerate it") from exc
+    try:
+        return data["_meta"], data["records"]
+    except (KeyError, TypeError) as exc:
+        raise ProviderError(f"snapshot {p} is missing expected fields ({exc}); re-fetch to regenerate it") from exc
