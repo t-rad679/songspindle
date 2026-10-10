@@ -85,3 +85,9 @@ from tinkertune.cli.index_cmd import index_app as _index_app   # noqa: E402
 app.add_typer(_index_app, name="index")
 from tinkertune.cli.test_cmd import test as _test_cmd   # noqa: E402
 app.command("test", context_settings={"ignore_unknown_options": True})(_test_cmd)
+from tinkertune.cli.queue import queue as _queue_cmd   # noqa: E402
+app.command("queue")(_queue_cmd)
+from tinkertune.cli.link import link_app as _link_app   # noqa: E402
+app.add_typer(_link_app, name="link")
+from tinkertune.cli.transition import transition as _transition_cmd   # noqa: E402
+app.command("transition")(_transition_cmd)
