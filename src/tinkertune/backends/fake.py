@@ -23,6 +23,7 @@ ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceCo
               "crateRules": "crate_rule", "bindings": "binding"}
 TYPE_ROLES = {v: k for k, v in ROLE_TYPES.items()}
 LINK_KEY_URL = "url"
+LINKS_TITLE = SYSTEM_CHILD_TITLES[1]
 
 
 @dataclass
@@ -63,6 +64,14 @@ class FakeBackend(StorageBackend):
         self.library_id: str | None = None
         self.roles: dict[str, str] = {}
         self.op_count = 0                      # for the timing test
+        # Derived, incrementally-maintained indexes (never persisted; rebuilt from
+        # `self.notes` after a `_load()`). Without these, `find`/`list` walk the whole
+        # note tree and `_child_by_title` scans every note, which is O(N) per call and
+        # compounds into roughly O(N³) over a sync that calls `find()` before every
+        # create — see Fix 10's before/after measurements in the round-2 report.
+        self._identity_index: dict[tuple[str, str], str] = {}     # (type, identity) -> note_id
+        self._children: dict[str, set[str]] = {}                  # parent note_id -> child note_ids
+        self._hidden_from_find: set[str] = set()                  # test hook state (hide_from_find)
         if self.path and self.path.exists():
             self._load()
 
@@ -80,35 +89,50 @@ class FakeBackend(StorageBackend):
         self.caps = frozenset(Capability(c) for c in data["caps"])
         self.notes = {k: FakeNote(**{**n, "labels": [tuple(x) for x in n["labels"]], "relations": [tuple(x) for x in n["relations"]]})
                       for k, n in data["notes"].items()}
+        self._rebuild_indexes()
+
+    def _rebuild_indexes(self) -> None:
+        """One-time O(N) reconstruction of the derived indexes from `self.notes`,
+        needed after `_load()` since the indexes themselves are never persisted."""
+        self._children = {}
+        for n in self.notes.values():
+            for p in n.parents:
+                self._children.setdefault(p, set()).add(n.note_id)
+        template_type = {tid: role.split(":", 1)[1] for role, tid in self.roles.items() if role.startswith("template:")}
+        self._identity_index = {}
+        for n in self.notes.values():
+            for tid in n.relation_targets("template"):
+                t = template_type.get(tid)
+                if t is None:
+                    continue
+                ident = n.label_values(V.IDENTITY_LABEL)
+                self._identity_index[(t, ident[0] if ident else n.title)] = n.note_id
 
     # ── primitives ──
     def _new(self, title: str, parent: str | None, type_: str = "text", mime: str = "text/html", content: str = "",
              collapsed: bool = False) -> FakeNote:
         n = FakeNote(uuid.uuid4().hex[:12], title, type_, mime, content, parents=[parent] if parent else [], collapsed=collapsed)
         self.notes[n.note_id] = n
+        if parent:
+            self._children.setdefault(parent, set()).add(n.note_id)
         self.op_count += 1
         return n
 
     def _set_label(self, n: FakeNote, name: str, value: str) -> None:
         n.labels = [l for l in n.labels if l[0] != name] + [(name, value, False)]
 
-    def _descendants(self, root: str) -> list[FakeNote]:
-        out, stack = [], [root]
-        while stack:
-            pid = stack.pop()
-            for n in self.notes.values():
-                if pid in n.parents and n not in out:
-                    out.append(n)
-                    stack.append(n.note_id)
-        return out
+    def _add_parent(self, n: FakeNote, parent: str) -> None:
+        n.parents.append(parent)
+        self._children.setdefault(parent, set()).add(n.note_id)
 
-    def _of_type(self, type_: str) -> list[FakeNote]:
-        tmpl = self.roles.get(f"template:{type_}")
-        return [n for n in self._descendants(self.library_id) if tmpl in n.relation_targets("template")]
+    def _remove_parent(self, n: FakeNote, parent: str) -> None:
+        n.parents.remove(parent)
+        self._children.get(parent, set()).discard(n.note_id)
 
     def _child_by_title(self, parent: str, title: str) -> FakeNote | None:
-        for n in self.notes.values():
-            if parent in n.parents and n.title == title and n.label_values(V.SYSTEM_LABEL) != []:
+        for note_id in self._children.get(parent, ()):
+            n = self.notes[note_id]
+            if n.title == title and n.label_values(V.SYSTEM_LABEL) != []:
                 return n
         return None
 
@@ -146,37 +170,39 @@ class FakeBackend(StorageBackend):
                               paired=refs("pairedContainer", ("source_container", "library_container")) + refs("albumArtist", "artist"))
             if type_ == "album":
                 mem = Memberships(artists=refs("albumArtist", "artist"))
-        children = {c.title: c.note_id for c in self.notes.values() if n.note_id in c.parents and c.label_values(V.SYSTEM_LABEL)}
+        children = {}
+        for cid in self._children.get(n.note_id, ()):
+            c = self.notes[cid]
+            if c.label_values(V.SYSTEM_LABEL):
+                children[c.title] = c.note_id
         return Record(type=type_, identity=attrs.get(V.IDENTITY_LABEL, n.title), note_id=n.note_id, title=n.title, attributes=attrs,
                       memberships=mem, relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
                       system_children=children, inheritable_labels=tuple(l[0] for l in n.labels if l[2]),
                       has_template=bool(n.relation_targets("template")))
 
     def list(self, type_: str) -> list[Record]:
-        return sorted((self._record(n, type_) for n in self._of_type(type_)), key=lambda r: (r.identity, r.note_id))
+        ids = [note_id for (t, _), note_id in self._identity_index.items()
+               if t == type_ and note_id not in self._hidden_from_find]
+        return sorted((self._record(self.notes[nid], type_) for nid in ids), key=lambda r: (r.identity, r.note_id))
 
     def find(self, type_: str, identity: str) -> Record | None:
-        # Delegate to the record's own computed identity rather than reading the
-        # raw label: a content type always has an `identity` label, but a config
-        # type (provider, pair, …) has no `identity` attr in SCHEMA at all, so
-        # `_record()` falls back to the note's title — `find()` must use the same
-        # fallback or a config note can never be found (and `create_config` can
-        # never be guarded against re-creating it).
-        for n in self._of_type(type_):
-            r = self._record(n, type_)
-            if r.identity == identity:
-                return r
-        return None
+        # `_identity_index` falls back to the note's title for a config type (provider,
+        # pair, …), which has no `identity` attr in SCHEMA at all — see `_rebuild_indexes`
+        # and `_create`/`create_config`, which populate it the same way.
+        note_id = self._identity_index.get((type_, identity))
+        if note_id is None or note_id in self._hidden_from_find:
+            return None
+        return self._record(self.notes[note_id], type_)
 
     def read_links(self, record: Record) -> LinksDoc:
-        cid = record.system_children.get("Links")
+        cid = record.system_children.get(LINKS_TITLE)
         if cid is None:
-            return LinksDoc(False, [], "no Links note")
+            return LinksDoc(False, [], f"no {LINKS_TITLE} note")
         try:
             data = json.loads(self.notes[cid].content)
             return LinksDoc(True, list(data["links"]))
         except (ValueError, KeyError, TypeError) as exc:
-            return LinksDoc(False, [], f"Links note does not parse as JSON: {exc}")
+            return LinksDoc(False, [], f"{LINKS_TITLE} note does not parse as JSON: {exc}")
 
     # ── test hooks (every backend provides them for the conformance suite) ──
     def parents_of(self, note_id: str) -> set[str]:
@@ -188,9 +214,17 @@ class FakeBackend(StorageBackend):
         return c.content if c else None
 
     def corrupt_links(self, ref: Ref) -> None:
-        c = self._child_by_title(self._resolve(ref, {}), "Links")
+        c = self._child_by_title(self._resolve(ref, {}), LINKS_TITLE)
         c.content = "{not json"
         self._save()
+
+    def corrupt_view(self, role: str) -> None:
+        n = self.notes[self.roles[role]]
+        self._set_label(n, "viewType", "corrupted-for-test")
+        self._save()
+
+    def hide_from_find(self, note_id: str) -> None:
+        self._hidden_from_find.add(note_id)
 
     # ── interface: write plan ──
     def _resolve(self, ref: Ref, known: dict[Ref, str]) -> str | None:
@@ -202,13 +236,20 @@ class FakeBackend(StorageBackend):
         return r.note_id if r else None
 
     def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
-        snapshot = (json.dumps({k: asdict(n) for k, n in self.notes.items()}, sort_keys=True), self.op_count)
+        notes_snapshot = json.dumps({k: asdict(n) for k, n in self.notes.items()}, sort_keys=True)
+        children_snapshot = {k: set(v) for k, v in self._children.items()}
+        identity_snapshot = dict(self._identity_index)
+        hidden_snapshot = set(self._hidden_from_find)
+        op_count_snapshot = self.op_count
         try:
             return self._run(plan, dict(known), None, dry=True)
         finally:
             self.notes = {k: FakeNote(**{**n, "labels": [tuple(x) for x in n["labels"]], "relations": [tuple(x) for x in n["relations"]]})
-                          for k, n in json.loads(snapshot[0]).items()}
-            self.op_count = snapshot[1]
+                          for k, n in json.loads(notes_snapshot).items()}
+            self._children = children_snapshot
+            self._identity_index = identity_snapshot
+            self._hidden_from_find = hidden_snapshot
+            self.op_count = op_count_snapshot
 
     def apply(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None = None) -> PlanReport:
         try:
@@ -224,8 +265,9 @@ class FakeBackend(StorageBackend):
                 if r.action == "created":
                     known[op.ref] = r.note_id
                     if observer and not dry:
-                        observer.created(op, r.note_id, {c.title: c.note_id for c in self.notes.values()
-                                                         if r.note_id in c.parents and c.label_values(V.SYSTEM_LABEL)})
+                        children = {self.notes[cid].title: cid for cid in self._children.get(r.note_id, ())
+                                    if self.notes[cid].label_values(V.SYSTEM_LABEL)}
+                        observer.created(op, r.note_id, children)
             elif isinstance(op, SetSystemAttributes):
                 r = self._set_attributes(op, known, zone=V.Zone.SYSTEM)
             elif isinstance(op, SetMemberships):
@@ -266,21 +308,26 @@ class FakeBackend(StorageBackend):
         existing = self.find(op.ref.type, op.ref.identity)
         if existing:
             return OpResult(op, "existing", existing.note_id, "find() returned a note; nothing created")
+        bad = self._unresolvable_membership_target(op.ref.type, op.memberships, known)
+        if bad is not None:
+            # Refuse the whole create and write nothing: a note that exists with its
+            # membership silently absent, reported as "created", is the same failure
+            # class as a destructive SetMemberships, just displaced to create time.
+            # Retry is safe — find() guards every create, so the next sync creates it
+            # properly once the target exists.
+            return OpResult(op, "refused", None, f"memberships: no {bad.type} with identity {bad.identity}")
         home = self.roles[TYPE_ROLES[op.ref.type]]
         n = self._new(op.title, home, mime=op.mime, content=op.body)
         n.relations.append(("template", self.roles[f"template:{op.ref.type}"]))
         self._write_attrs(n, op.ref.type, {**op.attributes, V.IDENTITY_LABEL: op.ref.identity}, None)
+        self._identity_index[(op.ref.type, op.ref.identity)] = n.note_id
         for child in op.children:
             c = self._new(child.title, n.note_id, "code" if child.mime == "application/json" else "text", child.mime, child.content)
             self._set_label(c, V.SYSTEM_LABEL, "")
             self._set_label(c, "archived", "")
         known[op.ref] = n.note_id
-        changed, bad = self._render_memberships(n, op.ref.type, op.memberships, known)
-        if bad is not None:
-            # §4.2's ordering guarantee (albums/artists/containers created before the
-            # songs that name them) is Task 19's job; this layer stays defensive about
-            # a plan that breaks it rather than silently losing the membership.
-            return OpResult(op, "created", n.note_id, f"memberships refused: no {bad.type} with identity {bad.identity}")
+        # Already validated above; a second lookup-free render just performs the mutation.
+        self._render_memberships(n, op.ref.type, op.memberships, known)
         return OpResult(op, "created", n.note_id, "")
 
     def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], zone: V.Zone) -> OpResult:
@@ -290,15 +337,32 @@ class FakeBackend(StorageBackend):
         changed = self._write_attrs(self.notes[nid], op.ref.type, op.attributes, zone)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
 
-    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> tuple[list[str], Ref | None]:
-        """Render `m` onto `n`'s relations (and, if capable, parent branches).
+    def _unresolvable_membership_target(self, type_: str, m: Memberships, known: dict[Ref, str]) -> Ref | None:
+        """Return the first membership target `_resolve` cannot find, or `None` if every
+        target of every relation resolves. `SetMemberships`/`Create.memberships` carry
+        "the complete desired set" (§4.2), so a target that cannot be found must never be
+        treated as "not wanted any more" — that would delete a real membership (e.g. a
+        transient empty backend search right after a create). Validate everything *before*
+        any mutation, shared by `_create` (refuse the whole create) and `_render_memberships`
+        (refuse the whole `SetMemberships`)."""
+        by_rel = m.by_relation()
+        if type_ == "album":
+            by_rel = {"albumArtist": m.artists}
+        for rel, refs in by_rel.items():
+            if rel not in V.RELATIONS[type_]:
+                continue
+            for r in refs:
+                if self._resolve(r, known) is None:
+                    return r
+        return None
 
-        `SetMemberships` carries "the complete desired set" (§4.2), so a target that
-        `_resolve` cannot find must never be treated as "not wanted any more" — that
-        would delete a real membership (e.g. a transient empty backend search right
-        after a create). Resolve every target for every relation *before* mutating
-        anything; on the first unresolved ref, mutate nothing and report it instead.
-        """
+    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> tuple[list[str], Ref | None]:
+        """Render `m` onto `n`'s relations (and, if capable, parent branches). Returns
+        `([], bad_ref)` and mutates nothing if `bad_ref` is unresolvable; callers must
+        check the second element before trusting the note was touched at all."""
+        bad = self._unresolvable_membership_target(type_, m, known)
+        if bad is not None:
+            return [], bad
         home = self.roles[TYPE_ROLES[type_]]
         by_rel = m.by_relation()
         if type_ == "album":
@@ -307,13 +371,7 @@ class FakeBackend(StorageBackend):
         for rel, refs in by_rel.items():
             if rel not in V.RELATIONS[type_]:
                 continue
-            want: list[str] = []
-            for r in refs:
-                t = self._resolve(r, known)
-                if t is None:
-                    return [], r
-                want.append(t)
-            resolved[rel] = tuple(want)
+            resolved[rel] = tuple(self._resolve(r, known) for r in refs)
         changed: list[str] = []
         for rel, want in resolved.items():
             if n.relation_targets(rel) != want:
@@ -324,14 +382,20 @@ class FakeBackend(StorageBackend):
             want_parents = [home] + [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in n.relation_targets(rel)]
             for p in want_parents:                          # additions first
                 if p not in n.parents:
-                    n.parents.append(p)
+                    self._add_parent(n, p)
                     changed.append("branch+")
                     self.op_count += 1
-            for p in list(n.parents):                       # then removals; the home branch is never removed
+            # Then removals. `home` is always first in `want_parents` above and is
+            # unconditionally re-added (or already present) before this loop runs, so
+            # it is always in `n.parents` by this point; the `p != home` guard below
+            # therefore can never be the thing standing between a removal and
+            # `n.parents` going empty — `home` already occupies that floor. (A previous
+            # `len(n.parents) == 1` RuntimeError guard here was dead code for exactly
+            # this reason and has been removed; see the round-2 report for why no
+            # reachable case exists rather than leaving an untestable safety net.)
+            for p in list(n.parents):
                 if p not in want_parents and p != home:
-                    if len(n.parents) == 1:
-                        raise RuntimeError("refusing to remove the last branch")
-                    n.parents.remove(p)
+                    self._remove_parent(n, p)
                     changed.append("branch-")
                     self.op_count += 1
         return changed, None
@@ -388,14 +452,14 @@ class FakeBackend(StorageBackend):
         owner = self._resolve(ref, known)
         if owner is None:
             return None, None, f"no {ref.type} with identity {ref.identity}"
-        c = self._child_by_title(owner, "Links")
+        c = self._child_by_title(owner, LINKS_TITLE)
         if c is None:
-            return None, None, "no Links note"
+            return None, None, f"no {LINKS_TITLE} note"
         try:
             data = json.loads(c.content)
             data["links"]
         except (ValueError, KeyError, TypeError) as exc:
-            return c, None, f"Links note does not parse as JSON ({exc}); refusing to overwrite it"
+            return c, None, f"{LINKS_TITLE} note does not parse as JSON ({exc}); refusing to overwrite it"
         return c, data, ""
 
     def _append_link(self, op: AppendLink, known: dict[Ref, str]) -> OpResult:
@@ -430,10 +494,12 @@ class FakeBackend(StorageBackend):
 
     # ── interface: setup / views / lock / config ──
     def setup(self, spec: LibrarySpec) -> Library:
+        views = Capability.COLLECTION_VIEWS in self.caps
         lib = self._new(spec.title, spec.parent_id)
         self.library_id = lib.note_id
         self._set_label(lib, "tinkertuneLibrary", "")
-        self._set_label(lib, "viewType", "dashboard")
+        if views:
+            self._set_label(lib, "viewType", "dashboard")
         cfg = self._new("TINKERTUNE", lib.note_id)
         self.roles["config"] = cfg.note_id
         tmpl = self._new("Templates", cfg.note_id)
@@ -446,20 +512,37 @@ class FakeBackend(StorageBackend):
         for role, title in (("providers", "Providers"), ("pairs", "Pairs"), ("tagMappings", "Tag Mappings"),
                             ("crateRules", "Crate Rules"), ("bindings", "Bindings")):
             n = self._new(title, cfg.note_id)
-            self._set_label(n, "viewType", "table")
+            if views:
+                self._set_label(n, "viewType", "table")
             self.roles[role] = n.note_id
         for role, title in (("songs", "Songs"), ("albums", "Albums"), ("artists", "Artists"),
                             ("sourceContainers", "Source Containers"), ("libraryContainers", "Library Containers")):
             n = self._new(title, lib.note_id, collapsed=True)
-            self._set_label(n, "viewType", "table")
+            if views:
+                self._set_label(n, "viewType", "table")
             self.roles[role] = n.note_id
-        p = self._new("Pipeline", lib.note_id, type_="search")
-        self._set_label(p, "searchString", f"#{V.TYPE_LABEL}=song")
-        self._set_label(p, "viewType", "board")
-        self._set_label(p, "board:groupBy", "status")
+        # §4.4: COLLECTION_VIEWS names the table/board view mechanism itself (the
+        # `viewType` label and, for Pipeline, the search+board definition) — without
+        # it, Pipeline is still registered (every REQUIRED_ROLES role always exists;
+        # §4.4's exit-7 gate, not setup(), is what stops a feature that needs the
+        # capability), just as a plain note with no view behaviour attached.
+        if views:
+            p = self._new("Pipeline", lib.note_id, type_="search")
+            self._set_label(p, "searchString", f"#{V.TYPE_LABEL}=song")
+            self._set_label(p, "viewType", "board")
+            self._set_label(p, "board:groupBy", "status")
+        else:
+            p = self._new("Pipeline", lib.note_id)
         self.roles["pipeline"] = p.note_id
+        # §4.4: INTERACTIVE_WIDGETS names the live, script-rendered widget — a
+        # Trilium "render" note that executes JS. Without it, the burnDown/nextUp/
+        # bundles roles still exist (same reasoning as above) but as plain static
+        # notes, the same shape as the three widgets below that were never
+        # interactive to begin with.
+        widget_type = "render" if Capability.INTERACTIVE_WIDGETS in self.caps else "text"
+        widget_content = "" if widget_type == "render" else "<p>not yet</p>"
         for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles")):
-            n = self._new(title, lib.note_id, type_="render")
+            n = self._new(title, lib.note_id, type_=widget_type, content=widget_content)
             self._set_label(n, V.SYSTEM_LABEL, "")
             self.roles[role] = n.note_id
         for role, title in (("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links")):
@@ -472,6 +555,8 @@ class FakeBackend(StorageBackend):
         return self.open()
 
     def refresh_views(self) -> list[str]:
+        if Capability.COLLECTION_VIEWS not in self.caps:
+            return []                         # nothing to repair: this backend has no view mechanism
         touched = []
         for role, want in (("songs", "table"), ("albums", "table"), ("artists", "table"), ("pipeline", "board")):
             n = self.notes[self.roles[role]]
@@ -523,6 +608,7 @@ class FakeBackend(StorageBackend):
         n = self._new(title, self.roles[TYPE_ROLES[type_]])
         n.relations.append(("template", self.roles[f"template:{type_}"]))
         self._write_attrs(n, type_, attributes, None)
+        self._identity_index[(type_, title)] = n.note_id
         for rel, target in relations.items():
             n.relations.append((rel, target))
         self._save()

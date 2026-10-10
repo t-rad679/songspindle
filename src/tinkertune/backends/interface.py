@@ -40,8 +40,27 @@ class LinksDoc:
 
 
 class PlanObserver(Protocol):
-    def created(self, op: Create, note_id: str, children: dict[str, str]) -> None: ...
-    def applied(self, result: OpResult) -> None: ...
+    """Fires synchronously, mid-`apply` — once per operation, in plan order, never
+    batched until the end. §4.2 requires the index entry be written immediately
+    after a create returns, before the next operation runs; that ordering is only
+    real if the backend calls these methods as it goes, not after the fact."""
+
+    def created(self, op: Create, note_id: str, children: dict[str, str]) -> None:
+        """Fires once per `Create` whose result action is `"created"` — never on
+        `"existing"` or `"refused"` (the resume/no-op paths, where the note already
+        existed or the create was refused). `children` maps each of `op.children`'s
+        titles to its newly-created note id.
+
+        On the resume path (`"existing"`), this method does **not** fire, so a caller
+        that wants `Index.put(ref, note_id, hash, tags, children)`'s `children` on
+        resume too must re-derive it itself, e.g. from
+        `find(ref.type, ref.identity).system_children`."""
+        ...
+
+    def applied(self, result: OpResult) -> None:
+        """Fires once per operation, for every action (`created`, `updated`,
+        `unchanged`, `refused`, `existing`), immediately after that operation runs."""
+        ...
 
 
 # Roles every backend's setup() must register in Library.roles
@@ -126,4 +145,20 @@ class StorageBackend(ABC):
     def corrupt_links(self, ref: Ref) -> None:
         """Test-only: overwrite `ref`'s Links note with invalid JSON, so the suite can
         exercise the "an unparseable Links note is refused, never overwritten" rule."""
+        ...
+
+    @abstractmethod
+    def corrupt_view(self, role: str) -> None:
+        """Test-only: give the view note registered under `role` a wrong view
+        definition, so the suite can exercise `refresh_views()`'s actual repair
+        rather than merely that it was called."""
+        ...
+
+    @abstractmethod
+    def hide_from_find(self, note_id: str) -> None:
+        """Test-only: make `note_id` invisible to `find()`/`list()` while the note
+        itself still exists — as if the backend's own search had not caught up with
+        a just-created note yet (§4.2: ETAPI search is not instantaneous after a
+        create). Exercises the resume path: a ref named in `known` must be treated as
+        already-created without ever calling `find()`."""
         ...

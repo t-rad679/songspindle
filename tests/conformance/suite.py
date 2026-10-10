@@ -1,13 +1,24 @@
 """Backend conformance suite (§14). Call every `check_*` with a fresh backend
-that `setup()` has already run on. Each check is independent."""
+that `setup()` has already run on. Each check is independent.
+
+Caveat on `describe`: `FakeBackend.describe` genuinely applies the plan and rolls
+back from a snapshot, including any in-plan dependency (e.g. a `Create(song)`
+followed by a `SetMemberships(song)` in the same plan resolves correctly against
+a note that does not exist yet, because by the time `SetMemberships` runs the
+`Create` really has run too). A real backend must *predict* the same report
+without actually writing, which is a materially harder property. Passing this
+suite's `describe` checks proves a backend's dry-run doesn't write and handles
+every op type — it does not prove the dry-run's *prediction* is correct for a
+plan with in-plan dependencies the way the Fake's is by construction.
+"""
 from __future__ import annotations
 
 import json
 
-from tinkertune.backends.interface import LibrarySpec, StorageBackend
+from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
 from tinkertune.core.features import Capability
 from tinkertune.core.plan import (AppendLink, Create, RejectLink, SetMemberships, SetStatus, SetSystemAttributes,
-                                  SetSystemNote, SystemChild)
+                                  SetSystemNote, SetView, SystemChild)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
 from tinkertune.errors import LockedError, RefusedError
 
@@ -17,6 +28,7 @@ ARTIST = Ref("artist", "spotify:art1")
 SRC = Ref("source_container", "spotify:pl1")
 LIB = Ref("library_container", "mixxx:*")
 SONG = Ref("song", "isrc:CA5KR1841691")
+SYNC_DETAILS, LINKS = SYSTEM_CHILD_TITLES
 
 
 def _seed_plan():
@@ -31,14 +43,19 @@ def _seed_plan():
                {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "Majesty - CloZee Remix", "artistNames": ["Apashe", "CloZee"],
                 "score": 86, "tier": "A", "status": "missing", "exclude": False, "tag": ["color/white"]},
                Memberships(album=ALBUM, artists=(ARTIST,), wanted_in=(SRC,)),
-               children=(SystemChild("Sync details", "<p>tier A</p>", "text/html"), SystemChild("Links", json.dumps({"links": []}), "application/json"))),
+               children=(SystemChild(SYNC_DETAILS, "<p>tier A</p>", "text/html"), SystemChild(LINKS, json.dumps({"links": []}), "application/json"))),
     ]
 
 
 def check_capabilities_declared(b: StorageBackend):
     lib = b.open()
     assert isinstance(lib.capabilities, frozenset) and all(isinstance(c, Capability) for c in lib.capabilities)
-    assert lib.library_id and lib.roles.get("songs") and lib.roles.get("pipeline") and lib.roles.get("templates")
+    assert lib.library_id
+    # All nineteen REQUIRED_ROLES, including the six widget:* roles — a backend that
+    # registers no widget roles must fail here, not three tasks later as a KeyError
+    # on Task 23's dashboard.
+    for role in REQUIRED_ROLES:
+        assert lib.roles.get(role), role
 
 
 def check_create_find_and_list(b: StorageBackend):
@@ -50,7 +67,7 @@ def check_create_find_and_list(b: StorageBackend):
     assert found.attributes["score"] == 86 and found.attributes["artistNames"] == ["Apashe", "CloZee"]
     assert found.attributes["status"] == "missing" and found.attributes["exclude"] is False
     assert found.memberships == Memberships(album=ALBUM, artists=(ARTIST,), wanted_in=(SRC,))
-    assert set(found.system_children) == {"Sync details", "Links"}
+    assert set(found.system_children) == {SYNC_DETAILS, LINKS}
     assert found.has_template and found.inheritable_labels == ()
     songs = b.list("song")
     assert [s.identity for s in songs] == [SONG.identity]
@@ -65,6 +82,43 @@ def check_describe_never_writes(b: StorageBackend):
     rep = b.describe(_seed_plan(), {})
     assert [r.action for r in rep] == ["created"] * 5
     assert b.list("song") == [] and b.list("album") == []
+
+
+def check_describe_never_writes_any_op_type(b: StorageBackend):
+    """§2.8: `--dry-run` is a standing promise for every op type, not just `Create`.
+    A backend whose `describe` fakes creates but really applies `SetSystemAttributes`/
+    `SetStatus`/`AppendLink`/`RejectLink` — the riskiest dry-run paths, since they
+    rewrite labels and the Links note — would pass `check_describe_never_writes`
+    cleanly, since that check is five `Create`s. Run one op of every type instead and
+    assert nothing observable changed."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    before = b.find("song", SONG.identity)
+    before_sync_note = b.read_system_note(SONG, SYNC_DETAILS)
+    before_links = b.read_links(before)
+    other = Ref("source_container", "spotify:pl3")
+    plan = [
+        Create(other, "Another", "<p/>", {"identity": other.identity, "provider": "spotify", "providerRole": "source",
+                                           "containerNoun": "playlist", "containerId": "pl3", "containerName": "Another"}, Memberships()),
+        SetSystemAttributes(SONG, {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "Majesty - CloZee Remix",
+                                   "artistNames": ["Apashe", "CloZee"], "score": 1, "tier": "D"}),
+        SetMemberships(SONG, Memberships(album=ALBUM, artists=(ARTIST,), wanted_in=(other,))),
+        SetSystemNote(SONG, SYNC_DETAILS, "<p>would-be tier B</p>"),
+        SetStatus(SONG, "sourced", "agent", {}, "would-be"),
+        AppendLink(SONG, {"url": "https://would-not.example/x", "link_kind": "page", "release_scope": "track",
+                           "source_type": "other", "trust": 3, "quality": 3, "formats": ["wav"], "price": "",
+                           "status": "candidate", "found_at": "2026-10-09"}),
+        RejectLink(SONG, "https://nowhere.example/y", "would-not"),
+        SetView("songs", {}),
+    ]
+    rep = b.describe(plan, {})
+    assert len(rep) == len(plan)
+    assert b.find("source_container", other.identity) is None, "describe must not create"
+    after = b.find("song", SONG.identity)
+    assert after.attributes == before.attributes, "describe must not write attributes"
+    assert after.memberships == before.memberships, "describe must not write memberships"
+    assert b.read_system_note(SONG, SYNC_DETAILS) == before_sync_note, "describe must not write a system note"
+    assert b.read_links(after) == before_links, "describe must not write links"
 
 
 def check_system_attributes_and_hand_edit_overwrite(b: StorageBackend):
@@ -95,11 +149,25 @@ def check_memberships_add_before_remove(b: StorageBackend):
         parents = b.parents_of(b.find("song", SONG.identity).note_id)     # test hook, every backend provides it
         assert parents == {lib.roles["songs"], b.find("album", ALBUM.identity).note_id, b.find("artist", ARTIST.identity).note_id,
                            b.find("source_container", other.identity).note_id, b.find("library_container", LIB.identity).note_id}
+        # §4.2: additions precede removals within one op. This op both adds (`other`,
+        # `LIB`) and removes (`SRC`) a branch, so a backend that reports what it
+        # changed in the order it changed it will show every addition before any
+        # removal — today `OpResult.detail`'s change-name ordering is the only
+        # evidence of that; Task 19/24 may redesign `detail`'s format, at which point
+        # this assertion needs a new signal, but it is what exists to check today.
+        if "branch-" in rep[0].detail:
+            assert rep[0].detail.index("branch+") < rep[0].detail.index("branch-")
     rep = b.apply([SetMemberships(SONG, m)], {}, None)
     assert rep[0].action == "unchanged"
-    # the canonical home branch survives an empty memberships record
+    # the canonical home branch survives an empty memberships record — and is the
+    # *only* survivor, not merely "the note still exists" (which a backend that drops
+    # every branch including home, then recreates the note under a new one, would
+    # also satisfy).
     b.apply([SetMemberships(SONG, Memberships())], {}, None)
-    assert b.find("song", SONG.identity) is not None
+    song = b.find("song", SONG.identity)
+    assert song is not None
+    if Capability.MULTI_PARENT in lib.capabilities:
+        assert b.parents_of(song.note_id) == {lib.roles["songs"]}, "the canonical home branch must be the only survivor"
 
 
 def check_memberships_refuses_unresolvable_target(b: StorageBackend):
@@ -121,10 +189,10 @@ def check_memberships_refuses_unresolvable_target(b: StorageBackend):
 def check_system_note(b: StorageBackend):
     b.open()
     b.apply(_seed_plan(), {}, None)
-    rep = b.apply([SetSystemNote(SONG, "Sync details", "<p>tier B</p>")], {}, None)
+    rep = b.apply([SetSystemNote(SONG, SYNC_DETAILS, "<p>tier B</p>")], {}, None)
     assert rep[0].action == "updated"
-    assert b.read_system_note(SONG, "Sync details") == "<p>tier B</p>"            # test hook
-    rep = b.apply([SetSystemNote(SONG, "Sync details", "<p>tier B</p>")], {}, None)
+    assert b.read_system_note(SONG, SYNC_DETAILS) == "<p>tier B</p>"            # test hook
+    rep = b.apply([SetSystemNote(SONG, SYNC_DETAILS, "<p>tier B</p>")], {}, None)
     assert rep[0].action == "unchanged"
     rep = b.apply([SetSystemNote(LIBRARY_REF, "Last sync", "<p>never</p>")], {}, None)
     assert rep[0].action in ("updated", "created")
@@ -193,13 +261,20 @@ def check_lock(b: StorageBackend):
 
 
 def check_views_and_refresh(b: StorageBackend):
+    """`refresh_views()` must actually repair a broken view, not merely return
+    something list-shaped — `isinstance(touched, list)` alone passes a `refresh_views`
+    that does nothing and returns `[]`."""
     lib = b.open()
-    for role in ("songs", "albums", "artists", "sourceContainers", "libraryContainers", "pipeline", "config", "templates",
-                 "providers", "pairs", "tagMappings", "crateRules", "bindings"):
-        assert role in lib.roles, role
-    touched = b.refresh_views()
-    assert isinstance(touched, list)
+    b.apply(_seed_plan(), {}, None)
+    if Capability.COLLECTION_VIEWS in lib.capabilities:
+        b.corrupt_view("pipeline")                                     # test hook: break a view definition
+        touched = b.refresh_views()
+        assert isinstance(touched, list) and "pipeline" in touched, "refresh must actually repair a broken view"
+    else:
+        touched = b.refresh_views()
+        assert touched == [], "nothing to repair: this backend has no view mechanism to switch off"
     assert b.open().roles == lib.roles, "refresh recreates labels, never notes the owner may have arranged"
+    assert b.find("song", SONG.identity) is not None, "refresh must never disturb real content notes"
 
 
 def check_config_create_and_list(b: StorageBackend):
@@ -235,7 +310,70 @@ def check_list_is_sorted_by_identity(b: StorageBackend):
     assert songs[0].identity == other.identity, "creation order must not leak into list() order"
 
 
-ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_describe_never_writes,
+def check_observer_fires_during_apply_in_plan_order(b: StorageBackend):
+    """§4.2: the index entry must be written immediately after a create returns,
+    before the next operation — `observer.created()` is the only way a resumed run
+    can do that. A backend that collects results and fires the observer only at the
+    end (rather than synchronously, mid-apply) breaks that guarantee silently, since
+    every other check in this suite calls `apply(plan, {}, None)` and never exercises
+    an observer at all."""
+    b.open()
+
+    class _Recorder:
+        def __init__(self):
+            self.created_refs: list[Ref] = []
+            self.children_for_song: dict[str, str] | None = None
+            self.batched = False
+            self.applied_actions: list[str] = []
+
+        def created(self, op, note_id, children):
+            self.created_refs.append(op.ref)
+            if op.ref == SONG:
+                self.children_for_song = dict(children)
+            elif b.find("song", SONG.identity) is not None:
+                # SONG is created last in _seed_plan(); if it is already findable while
+                # we are still being told about an earlier create, every create ran
+                # before any observer call — i.e. the observer was batched at the end.
+                self.batched = True
+
+        def applied(self, result):
+            self.applied_actions.append(result.action)
+
+    rec = _Recorder()
+    rep = b.apply(_seed_plan(), {}, rec)
+    assert rec.created_refs == [ALBUM, ARTIST, SRC, LIB, SONG], "created() must fire once per create, in plan order"
+    assert not rec.batched, "created() must fire synchronously, not batched at the end"
+    assert rec.children_for_song is not None and set(rec.children_for_song) == {SYNC_DETAILS, LINKS}
+    assert rec.applied_actions == [r.action for r in rep] == ["created"] * 5
+
+
+def check_known_map_resumes_without_find(b: StorageBackend):
+    """`known` is the only way a resumed run uses the index (§2.11/§8): a ref named in
+    `known` must be treated as already-created without `find()` ever resolving it —
+    this is what makes resume safe when a create landed on the backend but the
+    backend's own search has not caught up with it yet (§4.2 notes ETAPI search is not
+    instantaneous after a create)."""
+    b.open()
+    rep = b.apply(_seed_plan(), {}, None)
+    note_id = rep[-1].note_id                                            # SONG's note id
+    assert b.find("song", SONG.identity) is not None
+    b.hide_from_find(note_id)                                            # test hook
+    assert b.find("song", SONG.identity) is None, "the hide hook itself must work, or this check proves nothing"
+    known = {SONG: note_id}
+    rep2 = b.apply([SetSystemAttributes(SONG, {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "x",
+                                               "artistNames": ["Apashe"], "score": 50, "tier": "D"})], known, None)
+    assert rep2[0].note_id == note_id and rep2[0].action in ("updated", "unchanged"), \
+        "known must be consulted directly, without calling find(), for a note find() cannot currently see"
+    # divergence: `known` names a ref for a note id that does not exist at all. This
+    # must refuse cleanly, not crash — `known` is trusted only as far as the note id
+    # it names actually exists.
+    ghost = Ref("song", "isrc:GHOST")
+    rep3 = b.apply([SetSystemAttributes(ghost, {"identity": ghost.identity})], {ghost: "totally-made-up-note-id"}, None)
+    assert rep3[0].action == "refused"
+
+
+ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_observer_fires_during_apply_in_plan_order,
+              check_known_map_resumes_without_find, check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone, check_lock,

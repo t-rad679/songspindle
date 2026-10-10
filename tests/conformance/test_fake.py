@@ -21,6 +21,20 @@ def test_fake_conforms_without_multi_parent(check):
     check(_make(frozenset(Capability) - {Capability.MULTI_PARENT}))
 
 
+@pytest.mark.parametrize("check", suite.ALL_CHECKS, ids=lambda c: c.__name__)
+def test_fake_conforms_without_interactive_widgets(check):
+    # §4.4: INTERACTIVE_WIDGETS must actually gate behaviour (the burnDown/nextUp/
+    # bundles widget notes stop being live "render" notes), not just be declared.
+    check(_make(frozenset(Capability) - {Capability.INTERACTIVE_WIDGETS}))
+
+
+@pytest.mark.parametrize("check", suite.ALL_CHECKS, ids=lambda c: c.__name__)
+def test_fake_conforms_without_collection_views(check):
+    # §4.4: COLLECTION_VIEWS must actually gate behaviour (no viewType=table/board,
+    # no Pipeline search definition), not just be declared.
+    check(_make(frozenset(Capability) - {Capability.COLLECTION_VIEWS}))
+
+
 def test_fake_persists_to_json(tmp_path):
     p = tmp_path / "fake.json"
     b = FakeBackend(path=p)
