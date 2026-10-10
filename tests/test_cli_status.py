@@ -1,24 +1,20 @@
 import json
 import pytest
-from tests.fixtures.providers import FakeLibrary, FakeSource
 from tests.helpers import fake_project, run
 
-# The brief's `pytest_plugins = ["tests.fixtures.providers"]` line only registers
-# that module as a plugin — it defines stub Adapter classes, not a fixture, so by
-# itself it does nothing. `fetch` still resolves adapters through
-# `tinkertune.providers.fetch.load_adapter`, which without stubbing tries to
-# construct the real Spotify/Mixxx adapters (`fake_project`'s credential file
-# path does not exist on disk), so `run(["fetch"], root)` failed with exit 9
-# ("credential file not found") rather than replaying fixtures. Importing the
-# classes directly and stubbing `load_adapter` here, mirroring
-# `tests/test_cli_fetch.py::_stub_adapters`, is also what avoids pytest's
-# "module already imported so cannot be rewritten" collection error that a
-# combined `pytest_plugins` declaration plus a plain import triggers under
-# `-W error`.
-@pytest.fixture(autouse=True)
-def _stub_adapters(monkeypatch):
-    import tinkertune.providers.fetch as f
-    monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeSource(p, role) if p.adapter == "spotify" else FakeLibrary(p, role))
+# Task 20 moved the shared autouse `_stub_adapters` fixture into
+# `tests/fixtures/providers.py` itself (it previously held only stub Adapter
+# *classes*, no fixture — my fix round 1 had worked around that gap with a
+# local fixture using plain `FakeLibrary`). That shared fixture now exists and
+# must be used instead: it stubs both `tinkertune.providers.fetch.load_adapter`
+# and `tinkertune.core.sync.load_adapter`, and deliberately uses
+# `FakeLibraryMounted` rather than plain `FakeLibrary`, because `sync` refuses
+# to compute a diff from a snapshot carrying `library_root_unavailable` (every
+# track path "missing" is indistinguishable from the owner's library being
+# gone) — plain `FakeLibrary` hardcodes every path missing. A local
+# `_stub_adapters` fixture here would shadow the shared one and reintroduce
+# that refusal, so this file no longer defines its own.
+pytest_plugins = ["tests.fixtures.providers"]
 
 
 @pytest.fixture
