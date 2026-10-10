@@ -62,7 +62,7 @@ def check_create_find_and_list(b: StorageBackend):
 
 def check_describe_never_writes(b: StorageBackend):
     b.open()
-    rep = b.describe(_seed_plan())
+    rep = b.describe(_seed_plan(), {})
     assert [r.action for r in rep] == ["created"] * 5
     assert b.list("song") == [] and b.list("album") == []
 
@@ -100,6 +100,22 @@ def check_memberships_add_before_remove(b: StorageBackend):
     # the canonical home branch survives an empty memberships record
     b.apply([SetMemberships(SONG, Memberships())], {}, None)
     assert b.find("song", SONG.identity) is not None
+
+
+def check_memberships_refuses_unresolvable_target(b: StorageBackend):
+    """An unresolvable membership target must never be treated as a deletion (§4.2:
+    SetMemberships carries the complete desired set — a target `_resolve` cannot find
+    is not "no longer wanted", it is a refused operation naming the unresolved ref)."""
+    lib = b.open()
+    b.apply(_seed_plan(), {}, None)
+    before = b.find("song", SONG.identity)
+    bad = Ref("album", "spotify:does-not-exist")
+    rep = b.apply([SetMemberships(SONG, Memberships(album=bad, artists=(ARTIST,), wanted_in=(SRC,)))], {}, None)
+    assert rep[0].action == "refused" and bad.identity in rep[0].detail
+    after = b.find("song", SONG.identity)
+    assert after.memberships == before.memberships, "an unresolvable target must never delete an existing membership"
+    if Capability.MULTI_PARENT in lib.capabilities:
+        assert b.parents_of(after.note_id) == b.parents_of(before.note_id)
 
 
 def check_system_note(b: StorageBackend):
@@ -144,6 +160,20 @@ def check_status_transition_zone(b: StorageBackend):
     assert r.attributes["status"] == "unavailable" and r.attributes["recheckAfter"] == "2027-01-01"
 
 
+def check_status_transition_only_writes_owner_zone(b: StorageBackend):
+    """Zones are disjoint (§2.2/§4.2): a `transition` must never write a system
+    attribute, even when `extra` carries one (by mistake or otherwise)."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    before = b.find("song", SONG.identity)
+    rep = b.apply([SetStatus(SONG, "sourced", "agent", {"score": 1, "tag": ["x", "y"]}, "boom")], {}, None)
+    assert rep[0].action == "updated"
+    after = b.find("song", SONG.identity)
+    assert after.attributes["status"] == "sourced"
+    assert after.attributes["score"] == before.attributes["score"], "a transition must never write a system attribute"
+    assert after.attributes["tag"] == before.attributes["tag"], "a transition must never write a system attribute"
+
+
 def check_lock(b: StorageBackend):
     b.open()
     info = b.lock("laptop:1", 3600)
@@ -184,9 +214,29 @@ def check_config_create_and_list(b: StorageBackend):
     assert len(pairs) == 1 and pairs[0].attributes["enabled"] is True
     assert pairs[0].relations == {"sourceProvider": (pid,), "libraryProvider": (lid,)}
     assert {p.attributes["providerName"] for p in b.list("provider")} == {"spotify", "mixxx"}
+    # re-running a setup-time create_config (as a re-run of `setup` would) must not
+    # duplicate the note (§2.11: idempotent under interruption); config types have no
+    # `identity` in SCHEMA, so this is the one create guarded by title, not identity.
+    pid2 = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+                                                  "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
+    assert pid2 == pid and len(b.list("provider")) == 2
+
+
+def check_list_is_sorted_by_identity(b: StorageBackend):
+    """`list()` is deterministic (§2.3): sorted by identity, not creation order."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    other = Ref("song", "isrc:AA0000000001")                      # sorts before SONG's "isrc:CA5KR…"
+    b.apply([Create(other, "AAA - track", "<p/>", {"identity": other.identity, "isrc": "AA0000000001",
+                                                    "title": "track", "artistNames": ["AAA"]}, Memberships())], {}, None)
+    songs = b.list("song")
+    assert len(songs) >= 2
+    assert [s.identity for s in songs] == sorted(s.identity for s in songs)
+    assert songs[0].identity == other.identity, "creation order must not leak into list() order"
 
 
 ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_describe_never_writes,
-              check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove, check_system_note,
-              check_links_append_only_and_refusal, check_status_transition_zone, check_lock, check_views_and_refresh,
-              check_config_create_and_list]
+              check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
+              check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
+              check_status_transition_zone, check_status_transition_only_writes_owner_zone, check_lock,
+              check_views_and_refresh, check_config_create_and_list, check_list_is_sorted_by_identity]

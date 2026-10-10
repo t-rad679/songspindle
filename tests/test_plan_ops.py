@@ -22,3 +22,11 @@ def test_describe_line_is_one_line_per_op():
     assert describe_line(r) == "UPDATE   song isrc:X  score  [hand edit: score 5 → 7]"
     r = OpResult(SetMemberships(R, Memberships()), "unchanged", "n1", "")
     assert describe_line(r) == "KEEP     song isrc:X  memberships"
+
+
+def test_describe_line_preserves_apostrophes_in_hand_edit_values():
+    # A repr-then-strip-quotes formatter deletes apostrophes *inside* values too,
+    # misreporting a hand edit on a song titled "Don't Stop" as "Dont Stop".
+    r = OpResult(SetSystemAttributes(R, {"title": "Don't Stop"}, hand_edits=(("title", "Dont Stop (old)", "Don't Stop"),)),
+                 "updated", "n1", "title")
+    assert "Don't Stop" in describe_line(r)

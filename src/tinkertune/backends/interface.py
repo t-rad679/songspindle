@@ -24,7 +24,6 @@ class Library:
 class LibrarySpec:
     title: str
     parent_id: str | None
-    adapters: tuple[str, ...] = ("spotify", "mixxx")
 
 
 @dataclass(frozen=True)
@@ -57,10 +56,17 @@ class StorageBackend(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    def open(self) -> Library: ...
+    def open(self) -> Library:
+        """Open the already-set-up library. Raises `NoLibraryError` if this backend has
+        never been `setup()`, `BackendUnreachable` if the backend cannot be reached."""
+        ...
 
     @abstractmethod
-    def list(self, type_: str) -> list[Record]: ...
+    def list(self, type_: str) -> list[Record]:
+        """Every record of `type_`, in a deterministic order: sorted by identity (§2.3).
+        Downstream tasks may rely on this ordering; it is not "whatever the backend
+        happens to return"."""
+        ...
 
     @abstractmethod
     def find(self, type_: str, identity: str) -> Record | None: ...
@@ -69,7 +75,13 @@ class StorageBackend(ABC):
     def read_links(self, record: Record) -> LinksDoc: ...
 
     @abstractmethod
-    def describe(self, plan: list[Op]) -> PlanReport: ...
+    def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
+        """Render `plan` without writing anything; same report shape `apply` would
+        produce. `known` must be the same ref→note-id map passed to `apply`, so a note
+        created earlier in the same run (and not yet indexed, hence not `find()`-able)
+        is still recognised — otherwise `--dry-run` (§2.8) can show CREATE where `apply`
+        would show EXISTS."""
+        ...
 
     @abstractmethod
     def apply(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None = None) -> PlanReport: ...
@@ -81,7 +93,10 @@ class StorageBackend(ABC):
     def refresh_views(self) -> list[str]: ...
 
     @abstractmethod
-    def lock(self, holder: str, ttl_seconds: int) -> LockInfo: ...
+    def lock(self, holder: str, ttl_seconds: int) -> LockInfo:
+        """Take the library lock for `holder`. Raises `LockedError` if a different,
+        unexpired holder already has it."""
+        ...
 
     @abstractmethod
     def unlock(self, holder: str, force: bool = False) -> None: ...
@@ -91,3 +106,24 @@ class StorageBackend(ABC):
 
     @abstractmethod
     def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str: ...
+
+    # ── conformance-suite hooks (§14) ──
+    # Every backend must provide these so tests/conformance/suite.py can exercise it;
+    # they are test-only windows into backend state, not part of the write-plan API.
+    @abstractmethod
+    def parents_of(self, note_id: str) -> set[str]:
+        """Every parent (branch) id of `note_id`. Only meaningful when the backend has
+        `Capability.MULTI_PARENT`."""
+        ...
+
+    @abstractmethod
+    def read_system_note(self, ref: Ref, title: str) -> str | None:
+        """The content of the system child note `title` under `ref`'s owner note, or
+        None if there is no such child."""
+        ...
+
+    @abstractmethod
+    def corrupt_links(self, ref: Ref) -> None:
+        """Test-only: overwrite `ref`'s Links note with invalid JSON, so the suite can
+        exercise the "an unparseable Links note is refused, never overwritten" rule."""
+        ...

@@ -1,6 +1,7 @@
 import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core.features import Capability
+from tinkertune.errors import NoLibraryError
 from tests.conformance import suite
 
 
@@ -29,3 +30,13 @@ def test_fake_persists_to_json(tmp_path):
     b2 = FakeBackend(path=p)
     b2.open()
     assert b2.find("song", suite.SONG.identity) is not None
+
+
+def test_lock_status_before_setup_returns_none_not_keyerror():
+    assert FakeBackend().lock_status() is None
+
+
+def test_open_before_setup_raises_no_library_error_not_runtimeerror():
+    # §10: no-library is exit 3. A bare RuntimeError would surface as exit 1.
+    with pytest.raises(NoLibraryError):
+        FakeBackend().open()

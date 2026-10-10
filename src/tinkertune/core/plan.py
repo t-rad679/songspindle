@@ -27,6 +27,7 @@ class Create:
     attributes: dict[str, Any]             # system AND owner attributes: creation is the only owner write
     memberships: Memberships
     children: tuple[SystemChild, ...] = ()
+    mime: str = "text/html"                # for symmetry with SystemChild/SetSystemNote, which both already carry it
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,9 @@ def _what(r: OpResult) -> str:
     if isinstance(op, SetSystemAttributes):
         s = r.detail or "attributes"
         if op.hand_edits:
-            s += "  [hand edit: " + "; ".join(f"{k} {old!r} → {new!r}".replace("'", "") for k, old, new in op.hand_edits) + "]"
+            # Plain str(), not !r-then-strip: repr-then-strip deletes apostrophes
+            # *inside* values (a song titled "Don't Stop" must not become "Dont Stop").
+            s += "  [hand edit: " + "; ".join(f"{k} {old} → {new}" for k, old, new in op.hand_edits) + "]"
         return s
     if isinstance(op, SetMemberships):
         return "memberships" + (f"  {r.detail}" if r.detail else "")

@@ -16,7 +16,7 @@ from tinkertune.core.features import Capability
 from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships,
                                   SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
-from tinkertune.errors import LockedError
+from tinkertune.errors import LockedError, NoLibraryError
 
 ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceContainers": "source_container",
               "libraryContainers": "library_container", "providers": "provider", "pairs": "pair", "tagMappings": "tag_mapping",
@@ -115,7 +115,7 @@ class FakeBackend(StorageBackend):
     # ── interface: open / read ──
     def open(self) -> Library:
         if not self.library_id:
-            raise RuntimeError("fake backend has no library; call setup()")
+            raise NoLibraryError("fake backend has no library; call setup()")
         return Library("fake", self.library_id, self.notes[self.library_id].title, self.caps, self.version, dict(self.roles))
 
     def _record(self, n: FakeNote, type_: str) -> Record:
@@ -156,9 +156,16 @@ class FakeBackend(StorageBackend):
         return sorted((self._record(n, type_) for n in self._of_type(type_)), key=lambda r: (r.identity, r.note_id))
 
     def find(self, type_: str, identity: str) -> Record | None:
+        # Delegate to the record's own computed identity rather than reading the
+        # raw label: a content type always has an `identity` label, but a config
+        # type (provider, pair, …) has no `identity` attr in SCHEMA at all, so
+        # `_record()` falls back to the note's title — `find()` must use the same
+        # fallback or a config note can never be found (and `create_config` can
+        # never be guarded against re-creating it).
         for n in self._of_type(type_):
-            if n.label_values(V.IDENTITY_LABEL) == [identity]:
-                return self._record(n, type_)
+            r = self._record(n, type_)
+            if r.identity == identity:
+                return r
         return None
 
     def read_links(self, record: Record) -> LinksDoc:
@@ -194,10 +201,10 @@ class FakeBackend(StorageBackend):
         r = self.find(ref.type, ref.identity)
         return r.note_id if r else None
 
-    def describe(self, plan: list[Op]) -> PlanReport:
+    def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
         snapshot = (json.dumps({k: asdict(n) for k, n in self.notes.items()}, sort_keys=True), self.op_count)
         try:
-            return self._run(plan, {}, None, dry=True)
+            return self._run(plan, dict(known), None, dry=True)
         finally:
             self.notes = {k: FakeNote(**{**n, "labels": [tuple(x) for x in n["labels"]], "relations": [tuple(x) for x in n["relations"]]})
                           for k, n in json.loads(snapshot[0]).items()}
@@ -260,7 +267,7 @@ class FakeBackend(StorageBackend):
         if existing:
             return OpResult(op, "existing", existing.note_id, "find() returned a note; nothing created")
         home = self.roles[TYPE_ROLES[op.ref.type]]
-        n = self._new(op.title, home, content=op.body)
+        n = self._new(op.title, home, mime=op.mime, content=op.body)
         n.relations.append(("template", self.roles[f"template:{op.ref.type}"]))
         self._write_attrs(n, op.ref.type, {**op.attributes, V.IDENTITY_LABEL: op.ref.identity}, None)
         for child in op.children:
@@ -268,7 +275,12 @@ class FakeBackend(StorageBackend):
             self._set_label(c, V.SYSTEM_LABEL, "")
             self._set_label(c, "archived", "")
         known[op.ref] = n.note_id
-        self._render_memberships(n, op.ref.type, op.memberships, known)
+        changed, bad = self._render_memberships(n, op.ref.type, op.memberships, known)
+        if bad is not None:
+            # §4.2's ordering guarantee (albums/artists/containers created before the
+            # songs that name them) is Task 19's job; this layer stays defensive about
+            # a plan that breaks it rather than silently losing the membership.
+            return OpResult(op, "created", n.note_id, f"memberships refused: no {bad.type} with identity {bad.identity}")
         return OpResult(op, "created", n.note_id, "")
 
     def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], zone: V.Zone) -> OpResult:
@@ -278,16 +290,32 @@ class FakeBackend(StorageBackend):
         changed = self._write_attrs(self.notes[nid], op.ref.type, op.attributes, zone)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
 
-    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> list[str]:
-        changed: list[str] = []
+    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> tuple[list[str], Ref | None]:
+        """Render `m` onto `n`'s relations (and, if capable, parent branches).
+
+        `SetMemberships` carries "the complete desired set" (§4.2), so a target that
+        `_resolve` cannot find must never be treated as "not wanted any more" — that
+        would delete a real membership (e.g. a transient empty backend search right
+        after a create). Resolve every target for every relation *before* mutating
+        anything; on the first unresolved ref, mutate nothing and report it instead.
+        """
         home = self.roles[TYPE_ROLES[type_]]
         by_rel = m.by_relation()
         if type_ == "album":
             by_rel = {"albumArtist": m.artists}
+        resolved: dict[str, tuple[str, ...]] = {}
         for rel, refs in by_rel.items():
             if rel not in V.RELATIONS[type_]:
                 continue
-            want = tuple(t for t in (self._resolve(r, known) for r in refs) if t)
+            want: list[str] = []
+            for r in refs:
+                t = self._resolve(r, known)
+                if t is None:
+                    return [], r
+                want.append(t)
+            resolved[rel] = tuple(want)
+        changed: list[str] = []
+        for rel, want in resolved.items():
             if n.relation_targets(rel) != want:
                 changed.append(rel)
                 n.relations = [x for x in n.relations if x[0] != rel] + [(rel, t) for t in want]
@@ -306,13 +334,15 @@ class FakeBackend(StorageBackend):
                     n.parents.remove(p)
                     changed.append("branch-")
                     self.op_count += 1
-        return changed
+        return changed, None
 
     def _set_memberships(self, op: SetMemberships, known: dict[Ref, str]) -> OpResult:
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        changed = self._render_memberships(self.notes[nid], op.ref.type, op.memberships, known)
+        changed, bad = self._render_memberships(self.notes[nid], op.ref.type, op.memberships, known)
+        if bad is not None:
+            return OpResult(op, "refused", nid, f"no {bad.type} with identity {bad.identity}")
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
 
     def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str]) -> OpResult:
@@ -333,15 +363,23 @@ class FakeBackend(StorageBackend):
         return OpResult(op, "updated", c.note_id, "")
 
     def _set_status(self, op: SetStatus, known: dict[Ref, str]) -> OpResult:
+        """Zone `transition` (§4.2/§9.4): the only owner-attribute write after creation.
+        Filter to `Zone.OWNER` exactly as `_set_attributes` filters to `Zone.SYSTEM` — the
+        two zones must stay disjoint, so a system key handed to `extra` (by mistake, or by
+        a future caller) is silently ignored rather than clobbering a system attribute."""
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         n = self.notes[nid]
         attrs = {"status": op.status, **op.extra}
+        owner_attrs = {k: v for k, v in attrs.items() if (d := V.attr_def(op.ref.type, k)) and d.zone is V.Zone.OWNER}
         changed = []
-        for k, v in V.canonical_attributes(op.ref.type, attrs).items():
-            if n.label_values(k) != [v]:
-                self._set_label(n, k, v)
+        for k, v in V.canonical_attributes(op.ref.type, owner_attrs).items():
+            # `v` may be a list (a multi-valued owner attribute, e.g. `ownerTag`); write
+            # every element, not just `[v]`, or a multi-valued value is silently truncated.
+            want_list = v if isinstance(v, list) else [v]
+            if n.label_values(k) != want_list:
+                n.labels = [l for l in n.labels if l[0] != k] + [(k, item, False) for item in want_list]
                 changed.append(k)
                 self.op_count += 1
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
@@ -444,6 +482,8 @@ class FakeBackend(StorageBackend):
         return touched
 
     def _lock_label(self) -> LockInfo | None:
+        if self.library_id is None:
+            return None
         vals = self.notes[self.library_id].label_values("tinkertuneLock")
         if not vals:
             return None
@@ -473,6 +513,13 @@ class FakeBackend(StorageBackend):
         return self._lock_label()
 
     def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        # Config types have no `identity` attr in SCHEMA, so `find()` resolves them by
+        # title (via `_record()`'s fallback). Guard this the same way every other create
+        # is guarded, or re-running `setup` duplicates every provider/pair/mapping note
+        # (§2.11: idempotent under interruption).
+        existing = self.find(type_, title)
+        if existing:
+            return existing.note_id
         n = self._new(title, self.roles[TYPE_ROLES[type_]])
         n.relations.append(("template", self.roles[f"template:{type_}"]))
         self._write_attrs(n, type_, attributes, None)
