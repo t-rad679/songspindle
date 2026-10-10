@@ -171,9 +171,25 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
                 "provider": library.provider, "provider_item_ids": [], "library_item_ids": ids, "library_records": recs,
                 "wanted_in": [], "playable_in": [library.identity], "direction": "library_only", "via": "", "tags": [], "score": None,
                 "excluded": excluded_flag, "bpm": next((x["bpm"] for x in recs if x.get("bpm")), None), "key": next((x["key"] for x in recs if x.get("key")), None)}
+    # Fix round 1: both halves of the library-only tail are deterministic on their
+    # own (library_only and excluded_library are each built from the same sorted
+    # `library_groups.items()` order), but only the non-excluded half was sorted by
+    # norm_key before being appended — the excluded tail broke the alphabetical run
+    # an owner is scanning. Sort both halves the same way.
     lib_only = sorted((lib_entry(g) for g in result.library_only), key=lambda e: e["norm_key"])
-    lib_only += [lib_entry(g, True) for g in result.excluded_library]
+    lib_only += sorted((lib_entry(g, True) for g in result.excluded_library), key=lambda e: e["norm_key"])
     songs.extend(lib_only)
+
+    # Fix round 1: the distinct library groups actually claimed by a match, derived
+    # independently from `result.both[*].library_item_ids` (never from the matched
+    # source track's own norm_key, which a binding or ISRC-rung match need not
+    # share with the library group it resolves to) — library_only + excluded_library
+    # + library_matched partitions library_tracks exactly, by the same exhaustive,
+    # non-overlapping construction `compute_diff` already uses for the groups
+    # themselves (§6 diffing).
+    id_to_key = {i: g.norm_key for g in library_groups.values() for i in g.item_ids}
+    claimed_library_keys = {id_to_key[i] for m in result.both for i in m.library_item_ids if i in id_to_key}
+    library_matched = len(claimed_library_keys)
 
     per_container: dict[str, dict[str, int]] = {}
     for snap in wanted:
@@ -199,7 +215,16 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
                   "score_basis": {"provider": src_provider, "signals_available": [s.name for s in available]}, "frozen_scores": bool(prev_scores)},
         "summary": {"source_records": sum(len(s.records) for s in wanted), "source_tracks": len(source_tracks), "library_rows": len(library.records),
                     "library_tracks": len(library_groups), "source_only": len(result.source_only), "both": len(result.both),
-                    "library_only": len(result.library_only), "excluded": len(result.excluded_source) + len(result.excluded_library),
+                    "library_only": len(result.library_only), "library_matched": library_matched,
+                    # Fix round 1: a single combined "excluded" conflated excluded_source
+                    # with excluded_library, so source_only + both + excluded == source_tracks
+                    # held only when every exclusion happened to be source-side (and the
+                    # mirror library_only + library_matched + excluded == library_tracks only
+                    # by the same coincidence). Splitting the two keeps each partition
+                    # checkable by construction: source_only + both + excluded_source ==
+                    # source_tracks, and library_only + library_matched + excluded_library ==
+                    # library_tracks, always — see tests/test_diff.py::test_exclusions_and_freeze.
+                    "excluded_source": len(result.excluded_source), "excluded_library": len(result.excluded_library),
                     "near_misses": len(result.near_misses), "no_isrc": sum(1 for t in source_tracks if not t.isrc), "per_container": per_container},
         "songs": songs, "near_misses": result.near_misses, "artists": artists_out, "log": log,
     }

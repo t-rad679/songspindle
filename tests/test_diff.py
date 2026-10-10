@@ -87,14 +87,25 @@ def test_earliest_added_at_across_wanted_containers(mixxx_snapshot):
 
 
 def test_exclusions_and_freeze(mixxx_snapshot):
+    # Fix round 1: this is the scenario the review found the brief's own test
+    # exercising without asserting against — a source-side *and* a library-side
+    # exclusion in the same run. The combined "excluded" counter this used to check
+    # against reconciled only by accident when every exclusion was source-side;
+    # the two partitions below are each checkable by construction instead.
     src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
     sig, hashes = _signals()
     first = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
     victim = next(e for e in first["songs"] if e["direction"] == "source_only")
-    owner = {victim["identity"]: {"exclude": True, "status": "missing"}}
+    lib_victim = next(e for e in first["songs"] if e["direction"] == "library_only")
+    owner = {victim["identity"]: {"exclude": True, "status": "missing"}, lib_victim["norm_key"]: {"exclude": True}}
     second = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, {}, {}, SRC_CAPS, LIB_CAPS, BindingSet([]), owner, first, today=None)
     e = next(e for e in second["songs"] if e["identity"] == victim["identity"])
-    assert e["excluded"] is True and second["summary"]["excluded"] == 1
+    le = next(e for e in second["songs"] if e["identity"] == lib_victim["identity"])
+    assert e["excluded"] is True and le["excluded"] is True
+    s = second["summary"]
+    assert s["excluded_source"] == 1 and s["excluded_library"] == 1
+    assert s["source_only"] + s["both"] + s["excluded_source"] == s["source_tracks"]
+    assert s["library_only"] + s["library_matched"] + s["excluded_library"] == s["library_tracks"]
     assert e["score"] == victim["score"] and second["_meta"]["frozen_scores"] is True
 
 
