@@ -15,9 +15,11 @@ Provider quirks handled here and nowhere else:
 """
 from __future__ import annotations
 
+import email.utils
 import json
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -41,6 +43,43 @@ ENV_CRED = "TINKERTUNE_SPOTIFY_CREDENTIAL"
 TOP_RANGES = (("top-long", "long_term"), ("top-medium", "medium_term"), ("top-short", "short_term"))
 MAX_RETRIES = 6
 DEFAULT_RATE_LIMIT_PER_MINUTE = 30
+
+
+class SpotifyAPIError(ProviderError):
+    """A non-2xx response from `_get`, carrying the HTTP status so callers
+    (e.g. `_describe_container`'s 404 check) branch on `status_code` rather
+    than parsing the message text — the message is free to be reworded
+    without silently breaking that branch (fix round 1, Fix 3)."""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _retry_after_seconds(headers: dict[str, str], attempt: int) -> float:
+    """RFC 7231/9110: `Retry-After` is delta-seconds **or** an HTTP-date.
+    Spotify documents only delta-seconds, but a literal HTTP-date is legal
+    and must not crash the fetch (fix round 1, Fix 1): try delta-seconds,
+    then an HTTP-date (using the remaining interval, clamped to 0 for a date
+    already in the past — "retry now", not a negative sleep), then the same
+    exponential backoff already used when the header is absent entirely.
+    Report when we cannot proceed, degrade when we can, never crash — and a
+    stale/garbled Retry-After is never something we cannot proceed past."""
+    raw = headers.get("Retry-After")
+    if raw is not None:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+        try:
+            dt = email.utils.parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            dt = None
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+    return float(2 ** attempt)
 
 
 class SpotifyAdapter(Adapter):
@@ -112,14 +151,14 @@ class SpotifyAdapter(Adapter):
                 token = self._refresh_token()
                 continue
             if resp.status_code == 429:
-                delay = float(resp.headers.get("Retry-After", 2 ** attempt))
+                delay = _retry_after_seconds(resp.headers, attempt)
                 self._sleep(delay)
                 self.bucket.halve()
                 continue
             if resp.status_code >= 500:
                 self._sleep(2 ** attempt)
                 continue
-            raise ProviderError(f"spotify: GET {url} → {resp.status_code}: {resp.text[:200]}")
+            raise SpotifyAPIError(f"spotify: GET {url} → {resp.status_code}: {resp.text[:200]}", resp.status_code)
         raise ProviderError(f"spotify: GET {url} failed after {MAX_RETRIES} attempts")
 
     def _paginate(self, path: str, params: dict[str, Any], limit: int = 50) -> list[dict[str, Any]]:
@@ -147,8 +186,8 @@ class SpotifyAdapter(Adapter):
         resolves via `_list_containers` for callers other than `_fetch_container`."""
         try:
             p = self._get(f"/playlists/{container_id}", {"fields": "id,name,tracks.total"})
-        except ProviderError as exc:
-            if "404" in str(exc):
+        except SpotifyAPIError as exc:
+            if exc.status_code == 404:
                 return None
             raise
         return ContainerInfo(container_id=p["id"], name=p["name"], item_count=(p.get("tracks") or {}).get("total"))
@@ -192,13 +231,21 @@ class SpotifyAdapter(Adapter):
     def _fetch_container(self, noun: str, container_id: str) -> Snapshot:
         raw = self._paginate(f"/playlists/{container_id}/items", {}, limit=100)
         records: list[CanonicalRecord] = []
-        episodes = local = 0
+        episodes = local = unavailable = 0
         for it in raw:
-            t = it.get("item") or {}
-            if t and t.get("type") != "track":
+            t = it.get("item")
+            # Fix round 1, Fix 2: `"item": null` is Spotify's shape for a
+            # removed/unavailable track. It used to fall through uncounted —
+            # neither a skip nor a record — so `item_count` silently outran
+            # `len(records) + episodes_skipped + local_files_skipped`. Give it
+            # its own bucket so the fetch report's numbers always add up.
+            if t is None:
+                unavailable += 1
+                continue
+            if t.get("type") != "track":
                 episodes += 1
                 continue
-            if it.get("is_local") or (t and (t.get("is_local") or not t.get("id"))):
+            if it.get("is_local") or t.get("is_local") or not t.get("id"):
                 local += 1
                 continue
             rec = self.map_item(it, len(records) + 1)
@@ -206,7 +253,13 @@ class SpotifyAdapter(Adapter):
                 records.append(rec)
         info = self._describe_container(noun, container_id)
         name = info.name if info is not None else container_id
-        meta = {"item_count": len(raw), "episodes_skipped": episodes, "local_files_skipped": local, "requests": self.request_count}
+        meta = {
+            "item_count": len(raw),
+            "episodes_skipped": episodes,
+            "local_files_skipped": local,
+            "unavailable_skipped": unavailable,
+            "requests": self.request_count,
+        }
         return Snapshot(self.provider.name, noun, container_id, name, records, meta)
 
     # ── signals ──

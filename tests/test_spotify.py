@@ -15,7 +15,7 @@ import pytest
 from tinkertune.config.records import ProviderConfig
 from tinkertune.errors import ProviderError
 from tinkertune.providers.ratelimit import TokenBucket
-from tinkertune.providers.spotify import SpotifyAdapter
+from tinkertune.providers.spotify import SpotifyAdapter, SpotifyAPIError, _retry_after_seconds
 
 
 def _cred(tmp_path):
@@ -106,7 +106,10 @@ def test_fetch_container_maps_items_and_skips_episodes_and_local(page, tmp_path)
     assert r["local_path"] is None and r["bpm"] is None
     assert snap.provider == "spotify" and snap.noun == "playlist" and snap.container_id == "pl-extended-1"
     assert snap.name == "Weekend Set (extended)"
-    assert snap.meta == {"item_count": 9, "episodes_skipped": 1, "local_files_skipped": 1, "requests": a.request_count}
+    assert snap.meta == {
+        "item_count": 9, "episodes_skipped": 1, "local_files_skipped": 1, "unavailable_skipped": 0,
+        "requests": a.request_count,
+    }
     # the duplicate-release trap survives the adapter untouched: two ids, one ISRC
     isrcs = [x.isrc for x in recs]
     assert isrcs.count("CA5KR1841691") == 2
@@ -240,3 +243,92 @@ def test_bucket_never_exceeds_the_configured_rate_in_any_sliding_minute(tmp_path
     for s in times:
         assert sum(1 for x in times if s - 60 < x <= s) <= 6
     assert bucket.per_min == 3 and a.request_count == len(stamps)
+
+
+# ── fix round 1 ──
+
+
+def test_retry_after_accepts_delta_seconds():
+    assert _retry_after_seconds({"Retry-After": "7"}, attempt=0) == 7.0
+
+
+def test_retry_after_accepts_an_http_date_in_the_future():
+    # RFC 7231/9110 permit an HTTP-date as well as delta-seconds; Spotify only
+    # documents the former, but a legal date must not crash the fetch.
+    delay = _retry_after_seconds({"Retry-After": "Thu, 31 Dec 2099 23:59:59 GMT"}, attempt=0)
+    assert delay > 0 and delay != 2 ** 0  # genuinely computed from the date, not the fallback
+
+
+def test_retry_after_http_date_in_the_past_means_retry_now_not_a_negative_sleep():
+    assert _retry_after_seconds({"Retry-After": "Fri, 01 Jan 2000 00:00:00 GMT"}, attempt=0) == 0.0
+
+
+def test_retry_after_garbage_falls_back_to_exponential_backoff_without_crashing():
+    assert _retry_after_seconds({"Retry-After": "not-a-date-or-a-number"}, attempt=3) == float(2 ** 3)
+
+
+def test_retry_after_missing_header_falls_back_to_exponential_backoff():
+    assert _retry_after_seconds({}, attempt=2) == float(2 ** 2)
+
+
+def test_429_with_an_http_date_retry_after_does_not_crash_the_fetch(page, tmp_path):
+    """Fix round 1, Fix 1: a legal HTTP-date Retry-After used to raise
+    ValueError out of `float(...)`, aborting the whole fetch instead of
+    backing off as §7.3 requires."""
+    pcfg, cred = _pcfg(tmp_path), _cred(tmp_path)
+    sleeps = []
+    a = make(
+        pcfg,
+        [
+            (lambda u, p: True, _Resp(429, {}, {"Retry-After": "Fri, 01 Jan 2000 00:00:00 GMT"})),
+            (lambda u, p: True, _Resp(200, page)),
+            _describe_route("x"),
+        ],
+        cred,
+        sleeps,
+    )
+    snap = a.fetch_container("playlist", "x")
+    assert len(snap.records) == 7
+    assert sleeps == [0.0]  # the date was already in the past: retry now
+
+
+def test_fetch_container_counts_items_with_a_null_item_separately(tmp_path):
+    """Fix round 1, Fix 2: `"item": null` is Spotify's shape for a removed or
+    unavailable track. It must land in its own skip bucket so
+    records + episodes_skipped + local_files_skipped + unavailable_skipped
+    always equals item_count — a fetch report whose numbers don't add up
+    teaches the owner to distrust all of them."""
+    pcfg, cred = _pcfg(tmp_path), _cred(tmp_path)
+    page = {"items": [{"item": None, "is_local": False}, {"item": None, "is_local": False}], "next": None}
+    a = make(pcfg, [(lambda u, p: u.endswith("/items"), _Resp(200, page)), _describe_route("y")], cred)
+    snap = a.fetch_container("playlist", "y")
+    assert snap.records == []
+    assert snap.meta["item_count"] == 2
+    assert snap.meta["unavailable_skipped"] == 2
+    assert snap.meta["episodes_skipped"] == 0
+    assert snap.meta["local_files_skipped"] == 0
+    total = len(snap.records) + snap.meta["episodes_skipped"] + snap.meta["local_files_skipped"] + snap.meta["unavailable_skipped"]
+    assert total == snap.meta["item_count"]
+
+
+def test_describe_container_404_recognized_by_status_through_the_real_http_path(tmp_path):
+    pcfg, cred = _pcfg(tmp_path), _cred(tmp_path)
+    a = make(pcfg, [(lambda u, p: True, _Resp(404, {"error": "not found"}))], cred)
+    assert a._describe_container("playlist", "missing") is None
+
+
+def test_describe_container_404_recognized_by_status_even_when_the_message_text_changes(tmp_path, monkeypatch):
+    """Fix round 1, Fix 3: branching on `str(exc)` breaks the moment someone
+    (routinely) rewords an error message. Branch on `status_code` instead, and
+    prove it survives a message that doesn't even mention "404"."""
+    pcfg, cred = _pcfg(tmp_path), _cred(tmp_path)
+    a = make(pcfg, [], cred)
+    monkeypatch.setattr(a, "_get", lambda path, params=None: (_ for _ in ()).throw(SpotifyAPIError("spotify: that playlist is gone for good", 404)))
+    assert a._describe_container("playlist", "missing") is None
+
+
+def test_describe_container_non_404_api_error_still_propagates(tmp_path):
+    pcfg, cred = _pcfg(tmp_path), _cred(tmp_path)
+    a = make(pcfg, [(lambda u, p: True, _Resp(403, {"error": "retired"}))], cred)
+    with pytest.raises(SpotifyAPIError, match="403"):
+        a._describe_container("playlist", "x")
