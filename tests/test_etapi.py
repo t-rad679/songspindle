@@ -202,3 +202,23 @@ def test_delete_branch():
     assert c.delete_branch("b1") is None
     m, url, kw = s.calls[0]
     assert (m, url) == ("DELETE", "http://x/etapi/branches/b1")
+
+
+# ── fix round 1, finding 6: auth/server failures map to BackendUnreachable, not a
+# bare EtapiError that would surface as exit 1 "internal error" ──
+
+@pytest.mark.parametrize("status", [401, 403, 500, 503])
+def test_auth_and_server_errors_are_backend_unreachable(status):
+    s = Session([Resp(status, {"status": status, "code": "X", "message": "nope"})])
+    c = EtapiClient("http://x/etapi", "bad-token", session=s)
+    with pytest.raises(BackendUnreachable):
+        c.app_info()
+
+
+def test_404_is_still_a_plain_etapi_error():
+    # The existing 404 → NoLibraryError mapping lives in backend.py, not here — this
+    # client must keep raising EtapiError for it, not escalate it too.
+    s = Session([Resp(404, {"status": 404, "code": "NOTE_NOT_FOUND", "message": "nope"})])
+    c = EtapiClient("http://x/etapi", "tok", session=s)
+    with pytest.raises(EtapiError):
+        c.get_note("zz")

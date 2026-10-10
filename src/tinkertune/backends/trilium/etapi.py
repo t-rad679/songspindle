@@ -57,6 +57,18 @@ class EtapiClient:
                 body = r.json()
             except ValueError:
                 body = r.text
+            # Fix round 1, finding 6: a revoked/wrong token (401), a token lacking
+            # permission (403), or a Trilium-side failure (5xx) is the backend being
+            # unreachable in every sense that matters to the caller — not a usage
+            # mistake about a specific note/attribute, which is what the rest of this
+            # client's 4xx errors are. §10 gives that exit 6; interface.py's `open()`
+            # names auth explicitly; §12 has skills ask the owner on exit 6, and a
+            # stale ETAPI token is the single likeliest real-world cause — this is the
+            # layer that knows the status code, so the mapping belongs here, not in
+            # every caller. The 404 → `NoLibraryError` mapping stays in backend.py;
+            # leave it.
+            if r.status_code in (401, 403) or r.status_code >= 500:
+                raise BackendUnreachable(f"Trilium at {self.base} returned {r.status_code} for {method} {path}: {body}")
             raise EtapiError(r.status_code, body)
         if r.status_code == 204 or not expect_json:
             return r.text if not expect_json else None

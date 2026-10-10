@@ -250,6 +250,12 @@ class FakeBackend(StorageBackend):
         self._set_label(self.notes[owner], name, raw_value)
         self._save()
 
+    def remove_branch(self, note_id: str, parent_id: str) -> None:
+        n = self.notes[note_id]
+        if parent_id in n.parents:
+            self._remove_parent(n, parent_id)
+            self._save()
+
     # ── interface: write plan ──
     def _resolve(self, ref: Ref, known: dict[Ref, str]) -> str | None:
         if ref == LIBRARY_REF:
@@ -406,13 +412,31 @@ class FakeBackend(StorageBackend):
                     return r
         return None
 
-    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> tuple[list[str], Ref | None]:
+    def _is_tool_owned_parent(self, note_id: str) -> bool:
+        """See `TriliumBackend._is_tool_owned_parent` (fix round 1, finding 7): true
+        only for the `songs` home collection or an album/artist/source_container/
+        library_container instance (identified by its own `~template` relation) —
+        never for a parent the owner placed the note under themselves. §5.1 scopes
+        "the backend owns that clone set" to tool-owned parents; §9.5 already makes a
+        clone without a matching relation a `validate` finding, not something `sync`
+        may silently remove."""
+        if note_id == self.roles.get("songs"):
+            return True
+        n = self.notes.get(note_id)
+        if n is None:
+            return False
+        targets = n.relation_targets("template")
+        return any(self.roles.get(f"template:{t}") in targets for t in ("album", "artist", "source_container", "library_container"))
+
+    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> tuple[list[str], str | None]:
         """Render `m` onto `n`'s relations (and, if capable, parent branches). Returns
-        `([], bad_ref)` and mutates nothing if `bad_ref` is unresolvable; callers must
-        check the second element before trusting the note was touched at all."""
+        `([], reason)` and mutates nothing if `reason` is not None — either an
+        unresolvable target, or (fix round 1, finding 2) every tool-owned branch would
+        have to be removed; callers must check the second element before trusting the
+        note was touched at all."""
         bad = self._unresolvable_membership_target(type_, m, known)
         if bad is not None:
-            return [], bad
+            return [], f"no {bad.type} with identity {bad.identity}"
         home = self.roles[TYPE_ROLES[type_]]
         by_rel = m.by_relation()
         if type_ == "album":
@@ -429,34 +453,39 @@ class FakeBackend(StorageBackend):
                 n.relations = [x for x in n.relations if x[0] != rel] + [(rel, t) for t in want]
                 self.op_count += 1
         if Capability.MULTI_PARENT in self.caps and type_ == "song":
-            want_parents = [home] + [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in n.relation_targets(rel)]
-            for p in want_parents:                          # additions first
-                if p not in n.parents:
-                    self._add_parent(n, p)
-                    changed.append("branch+")
-                    self.op_count += 1
-            # Then removals. `home` is always first in `want_parents` above and is
-            # unconditionally re-added (or already present) before this loop runs, so
-            # it is always in `n.parents` by this point; the `p != home` guard below
-            # therefore can never be the thing standing between a removal and
-            # `n.parents` going empty — `home` already occupies that floor. (A previous
-            # `len(n.parents) == 1` RuntimeError guard here was dead code for exactly
-            # this reason and has been removed; see the round-2 report for why no
-            # reachable case exists rather than leaving an untestable safety net.)
-            for p in list(n.parents):
-                if p not in want_parents and p != home:
-                    self._remove_parent(n, p)
-                    changed.append("branch-")
-                    self.op_count += 1
+            # `home` is never a *target* — force-adding it here (the original design,
+            # reverted in fix round 1 finding 2) would silently drag a note the owner
+            # deliberately moved out of Songs back under it, which is the same
+            # disregard for the owner's arrangement as rewriting an owner attribute.
+            targets = [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in resolved.get(rel, ())]
+            want_parents = list(dict.fromkeys(targets))
+            additions = [p for p in want_parents if p not in n.parents]
+            # Fix round 1, finding 7: only a tool-owned parent is ours to remove.
+            removable = [p for p in n.parents if p not in want_parents and p != home and self._is_tool_owned_parent(p)]
+            # Fix round 1, finding 2A: a pre-flight invariant computed BEFORE any
+            # removal commits. Only reachable if the owner removed/moved the canonical
+            # `home` branch by hand — the plan API itself never removes it.
+            survivors = (set(n.parents) | set(additions)) - set(removable)
+            if not survivors:
+                return [], (f"refusing to remove the last tool-owned branch of {n.note_id}; "
+                           "the owner's own placement is kept, not restored")
+            for p in additions:                          # additions first
+                self._add_parent(n, p)
+                changed.append("branch+")
+                self.op_count += 1
+            for p in removable:                           # then removals
+                self._remove_parent(n, p)
+                changed.append("branch-")
+                self.op_count += 1
         return changed, None
 
     def _set_memberships(self, op: SetMemberships, known: dict[Ref, str]) -> OpResult:
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        changed, bad = self._render_memberships(self.notes[nid], op.ref.type, op.memberships, known)
-        if bad is not None:
-            return OpResult(op, "refused", nid, f"no {bad.type} with identity {bad.identity}")
+        changed, reason = self._render_memberships(self.notes[nid], op.ref.type, op.memberships, known)
+        if reason is not None:
+            return OpResult(op, "refused", nid, reason)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
 
     def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str]) -> OpResult:

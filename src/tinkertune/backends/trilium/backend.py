@@ -67,6 +67,9 @@ class TriliumBackend(StorageBackend):
         if not any(a["name"] == S.LIBRARY_LABEL for a in self._owned(lib)):
             raise NoLibraryError(f"note {self.library_id} ({lib['title']}) is not labelled #{S.LIBRARY_LABEL}")
         self.roles = self._load_roles()
+        return self._build_library(lib)
+
+    def _build_library(self, lib: dict) -> Library:
         missing = [r for r in REQUIRED_ROLES if r not in self.roles]
         if missing:
             raise NoLibraryError(f"library {lib['title']} is missing tool-owned notes {missing}; run `tinkertune setup --refresh-views`")
@@ -74,10 +77,16 @@ class TriliumBackend(StorageBackend):
 
     def _load_roles(self) -> dict[str, str]:
         roles: dict[str, str] = {}
+        claims: dict[str, set[str]] = {}   # role -> every note id that claims it, for duplicate detection
+
+        def _claim(role: str, note_id: str) -> None:
+            claims.setdefault(role, set()).add(note_id)
+            roles[role] = note_id
+
         for n in self.c.search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
             for a in self._owned(n):
                 if a["name"] == S.ROLE_LABEL:
-                    roles[a["value"]] = n["noteId"]
+                    _claim(a["value"], n["noteId"])
         # Cannot search `#template #{TYPE_LABEL}` and trust the result to BE the
         # template note: Trilium's template-relation attribute inheritance copies a
         # template's *owned* labels — not only its inheritable ones — onto every
@@ -93,7 +102,14 @@ class TriliumBackend(StorageBackend):
                 continue
             for a in self._owned(n):
                 if a["name"] == S.TYPE_LABEL:
-                    roles[f"template:{a['value']}"] = n["noteId"]
+                    _claim(f"template:{a['value']}", n["noteId"])
+        # Fix round 1, finding 4 (duplicate-role detection): without this, two notes
+        # claiming the same role (e.g. after a `setup()` re-run that duplicated the
+        # whole tree) leave the library silently ambiguous — the last writer in
+        # whatever order `search()` happens to return wins, with no report at all.
+        dupes = {role: sorted(ids) for role, ids in claims.items() if len(ids) > 1}
+        if dupes:
+            raise NoLibraryError(f"library has more than one note claiming the same role: {dupes}; needs manual repair")
         return roles
 
     @staticmethod
@@ -321,6 +337,12 @@ class TriliumBackend(StorageBackend):
         else:
             self.c.create_attribute(nid, "label", name, raw_value)
 
+    def remove_branch(self, note_id: str, parent_id: str) -> None:
+        for bid in self.c.get_note(note_id)["parentBranchIds"]:
+            if self.c.get_branch(bid)["parentNoteId"] == parent_id:
+                self.c.delete_branch(bid)
+                return
+
     # ── plan ──
     def _resolve(self, ref: Ref, known: dict[Ref, str], created_in_dry: frozenset[Ref] = frozenset()) -> str | None:
         if ref == LIBRARY_REF:
@@ -385,7 +407,12 @@ class TriliumBackend(StorageBackend):
         # `describe`, never only as a fallback behind `find()` and never only when `dry`.
         if op.ref in created_in_dry:
             return OpResult(op, "existing", known.get(op.ref), "created earlier in this plan")
-        if op.ref in known:
+        # Fix round 1, finding 5: `known` is trusted only as far as the note id it
+        # names still exists. Every other op already guards this way
+        # (`_get_note_or_none`); `Create` must too, or an owner-deleted song with a
+        # stale `known`/index entry is reported "existing" forever and never
+        # recreated on any later run.
+        if op.ref in known and self._get_note_or_none(known[op.ref]) is not None:
             return OpResult(op, "existing", known[op.ref], "known names this ref; nothing created")
         found = self.find(op.ref.type, op.ref.identity)
         if found:
@@ -441,13 +468,23 @@ class TriliumBackend(StorageBackend):
             self.c.create_attribute(cn["noteId"], "label", S.SYSTEM_LABEL, "")
             self.c.create_attribute(cn["noteId"], "label", "archived", "")
             children[child.title] = cn["noteId"]
-        if self._children is not None:
-            self._children[nid] = dict(children)
+        # Fix round 1, finding 3: record unconditionally, initialising the cache if it
+        # is cold — not only when already warm. On the first sync of a new library
+        # `list("song")` is empty, so `_record` (the only other place that warms the
+        # cache) never runs, and the cache stays cold through every `_create` in the
+        # seed plan. A later op in the SAME plan (e.g. `AppendLink`/`SetSystemNote`)
+        # resolving this note's children would otherwise fall through to a fresh
+        # bulk search of notes created moments earlier — exactly the ETAPI-search-lag
+        # condition §4.2 warns about — and create a duplicate system child.
+        if self._children is None:
+            self._children = {}
+        self._children[nid] = dict(children)
         # Membership targets were already validated (unresolvable → refused, above);
-        # this call cannot fail on that account.
+        # and a brand-new note's only parent is `home`, which is never a removal
+        # candidate, so the last-tool-owned-branch refusal cannot trigger here either.
         fresh = self.c.get_note(nid)
-        changed, bad = self._render_memberships(fresh, op.ref.type, op.memberships, known, frozenset(), dry=False)
-        assert bad is None, f"create validated memberships but render found {bad!r}"  # pragma: no cover
+        changed, reason = self._render_memberships(fresh, op.ref.type, op.memberships, known, frozenset(), dry=False)
+        assert reason is None, f"create validated memberships but render found {reason!r}"  # pragma: no cover
         return nid, children
 
     def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], dry: bool, zone: V.Zone) -> OpResult:
@@ -491,14 +528,31 @@ class TriliumBackend(StorageBackend):
                     return r
         return None
 
+    def _is_tool_owned_parent(self, note_id: str) -> bool:
+        """True for a parent branch this backend itself would ever place a song
+        under as a clone — the `songs` home collection, or an album/artist/
+        source_container/library_container instance (identified by its own
+        `~template` relation) — never for a parent the owner placed the note under
+        themselves (a set list, a project folder). Fix round 1, finding 7: §5.1
+        scopes "the backend owns that clone set" to tool-owned parents; a clone
+        under an owner's own note is the owner's arrangement, and §9.5 already makes
+        a clone without a matching relation a `validate` finding — not something
+        `sync` may silently remove."""
+        if note_id == self.roles.get("songs"):
+            return True
+        ti = self._identity_of(note_id)
+        return bool(ti and ti[0] in ("album", "artist", "source_container", "library_container"))
+
     def _render_memberships(self, note: dict, type_: str, m: Memberships, known: dict[Ref, str],
-                            created_in_dry: frozenset[Ref], dry: bool) -> tuple[list[str], Ref | None]:
+                            created_in_dry: frozenset[Ref], dry: bool) -> tuple[list[str], str | None]:
         """Render `m` onto `note`'s relations (§4.2: memberships are relations always)
         and, for a song, additionally as clone branches (§5.1: only when MULTI_PARENT).
-        Returns `([], bad_ref)` and mutates nothing if a target is unresolvable."""
+        Returns `([], reason)` and mutates nothing if `reason` is not None — either an
+        unresolvable target, or (fix round 1, finding 2) every tool-owned branch
+        would have to be removed."""
         bad = self._unresolvable_membership_target(type_, m, known, created_in_dry)
         if bad is not None:
-            return [], bad
+            return [], f"no {bad.type} with identity {bad.identity}"
         changed: list[str] = []
         by_rel = {"albumArtist": m.artists} if type_ == "album" else m.by_relation()
         resolved: dict[str, list[str]] = {}
@@ -513,17 +567,35 @@ class TriliumBackend(StorageBackend):
         if type_ == "song":                                    # clones: a deliberate second copy of membership (§5.1)
             home = self.roles["songs"]
             targets = [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in resolved.get(rel, ())]
-            want_parents = list(dict.fromkeys(targets))         # home is never a *target* — it is never removed, see below
+            # `home` is never a *target* — force-adding it here (the original design,
+            # reverted in fix round 1 finding 2) would silently drag a note the owner
+            # deliberately moved out of Songs back under it, which is the same
+            # disregard for the owner's arrangement as rewriting an owner attribute.
+            want_parents = list(dict.fromkeys(targets))
             current = list(note["parentNoteIds"])
-            for p in want_parents:                              # additions first
-                if p not in current:
-                    changed.append("branch+")
-                    if not dry:
-                        self.c.create_branch(note["noteId"], p)
-                    current.append(p)
-            for p in [x for x in current if x not in want_parents and x != home]:   # then removals; home is never a candidate
-                if len(current) == 1:
-                    raise RuntimeError(f"refusing to remove the last branch of {note['noteId']}")
+            additions = [p for p in want_parents if p not in current]
+            # Fix round 1, finding 7: only a tool-owned parent is ours to remove — a
+            # clone the owner placed under their own note is never a removal
+            # candidate at all, regardless of whether it is still a membership target.
+            removable = [p for p in current if p not in want_parents and p != home and self._is_tool_owned_parent(p)]
+            # Fix round 1, finding 2A: a pre-flight invariant, computed BEFORE any
+            # `delete_branch` commits — not a `len(current) == 1` check discovered
+            # mid-removal, after earlier deletions in this same call already went
+            # through. If removing every `removable` branch would leave none at all
+            # (only possible if the owner removed/moved the canonical `home` branch by
+            # hand — the plan API itself never removes it), refuse the whole op,
+            # having touched nothing, rather than raise (fix round 1, finding 2C:
+            # `RuntimeError` is exit 1 "internal error"; §10 gives a refusal exit 8).
+            survivors = (set(current) | set(additions)) - set(removable)
+            if not survivors:
+                return [], (f"refusing to remove the last tool-owned branch of {note['noteId']}; "
+                           "the owner's own placement is kept, not restored")
+            for p in additions:
+                changed.append("branch+")
+                if not dry:
+                    self.c.create_branch(note["noteId"], p)
+                current.append(p)
+            for p in removable:
                 changed.append("branch-")
                 if not dry:
                     for bid in self.c.get_note(note["noteId"])["parentBranchIds"]:
@@ -539,9 +611,9 @@ class TriliumBackend(StorageBackend):
         note = self._get_note_or_none(nid)
         if note is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        changed, bad = self._render_memberships(note, op.ref.type, op.memberships, known, frozenset(created_in_dry), dry)
-        if bad is not None:
-            return OpResult(op, "refused", nid, f"no {bad.type} with identity {bad.identity}")
+        changed, reason = self._render_memberships(note, op.ref.type, op.memberships, known, frozenset(created_in_dry), dry)
+        if reason is not None:
+            return OpResult(op, "refused", nid, reason)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
 
     def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str], dry: bool) -> OpResult:
@@ -568,9 +640,20 @@ class TriliumBackend(StorageBackend):
 
     def _set_status(self, op: SetStatus, known: dict[Ref, str], dry: bool) -> OpResult:
         """Zone `transition` (§4.2/§9.4): the only owner-attribute write after creation.
-        Filter to Zone.OWNER exactly as `_set_attributes` filters to Zone.SYSTEM
-        (contract amendment 8) — `extra` carrying a system key (by mistake, or by a
-        future caller) must be silently ignored, never clobber a system attribute."""
+
+        Fix round 1, finding 1 — the OWNER zone and the SYSTEM zone are filtered
+        the same way (contract amendment 8) but **written** differently, and
+        conflating the two deleted the owner's own data:
+        - SYSTEM zone (`_set_attributes`): rewrite-to-exact. The tool owns it, so a
+          name the plan omits means *remove it*.
+        - OWNER zone (here): write-only-what-is-given. The owner owns it, so a name
+          `op.extra` omits means *do not touch it* — never delete it for having gone
+          unmentioned. Iterating `current_names | set(desired)` (as `_set_attributes`
+          does) would delete every owner attribute (`exclude`, `ownerTag`, …) that
+          this particular transition doesn't happen to mention, on every single
+          `transition` call — exactly the owner-attribute-write-after-creation §4.2
+          forbids, and `ownerTag` (§6.1: "never written by the tool") not excepted.
+        """
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
@@ -583,11 +666,10 @@ class TriliumBackend(StorageBackend):
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
         owner_attrs = {k: v for k, v in attrs.items() if V.attr_def(op.ref.type, k).zone is V.Zone.OWNER}
         desired = V.canonical_attributes(op.ref.type, owner_attrs)
-        current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"])) and d.zone is V.Zone.OWNER}
         changed = []
-        for name in sorted(current_names | set(desired)):
-            want = desired.get(name)
-            want_list = want if isinstance(want, list) else ([want] if want is not None else [])
+        for name in sorted(desired):
+            want = desired[name]
+            want_list = want if isinstance(want, list) else [want]
             if [a["value"] for a in self._labels(note, name)] != want_list:
                 changed.append(name)
                 if not dry:
@@ -697,9 +779,20 @@ class TriliumBackend(StorageBackend):
     def setup(self, spec: LibrarySpec) -> Library:
         from tinkertune.backends.trilium.views import setup_library
         self.version = self.c.app_info().get("appVersion")
-        self.library_id = setup_library(self, spec)
+        # Fix round 1, finding 4: trust the role map `setup_library` built in memory
+        # as it created the ~30 tool-owned notes — do NOT re-derive it by searching
+        # `ancestor=self.library_id`. During `setup()` the library note is the NEWEST
+        # note in the whole tree; this is exactly the ancestor-closure search lag
+        # confirmed live for `create_config` (`_find_config_by_title`'s fix), except
+        # here it is unconditional, not a timing coincidence: searching for something
+        # this very process just created, scoped to an ancestor it ALSO just created,
+        # reproduced `NoLibraryError` right after a successful setup, and — because
+        # `_ensure_note` only skips a role it already finds — an owner's natural
+        # re-run then duplicated the entire library tree.
+        self.library_id = setup_library(self, spec)   # also sets self.roles
         self._children = None
-        return self._open_at_current_version()
+        lib = self.c.get_note(self.library_id)
+        return self._build_library(lib)
 
     def refresh_views(self) -> list[str]:
         from tinkertune.backends.trilium.views import refresh

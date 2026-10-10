@@ -185,3 +185,14 @@ class StorageBackend(ABC):
         because the suite cannot otherwise get a malformed attribute onto a note at
         all, by design."""
         ...
+
+    @abstractmethod
+    def remove_branch(self, note_id: str, parent_id: str) -> None:
+        """Test-only: remove `note_id`'s branch under `parent_id` directly, bypassing
+        the plan API entirely — as if the owner had moved or unlinked the note by
+        hand (fix round 1, finding 2). The plan API itself never removes a song's
+        canonical home branch, so this is the only way the suite can put a backend
+        into the state where every remaining tool-owned branch would have to go:
+        exercising that a backend refuses cleanly there rather than raising, and
+        never silently restores the branch the owner removed."""
+        ...

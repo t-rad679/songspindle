@@ -257,6 +257,64 @@ def check_status_transition_only_writes_owner_zone(b: StorageBackend):
     assert after.attributes["tag"] == before.attributes["tag"], "a transition must never write a system attribute"
 
 
+def check_transition_does_not_touch_other_owner_attributes(b: StorageBackend):
+    """Fix round 1, finding 1: the SYSTEM zone is rewritten to exactly the plan's set
+    (an attribute the plan omits is removed — the tool owns it); the OWNER zone is
+    written only for what the transition actually gives (an attribute the transition
+    omits is untouched — the owner owns it). Conflating the two means every
+    `transition` deletes every owner attribute it doesn't happen to mention — on a
+    real sync, that is every `exclude`/`statusNote`/`recheckAfter`/`ownerRating` a
+    routine `link add` or `sourced` transition doesn't carry. No existing check caught
+    this: it is the one check in this suite where "destroys the owner's data" and
+    "passes every other check" are simultaneously true, which is exactly why it needs
+    its own check rather than a stronger assertion bolted onto an existing one."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    # `exclude` is already owner-zone and already set (False) at creation; set two more
+    # owner attributes via a transition that legitimately writes them, so there is
+    # something real to lose.
+    b.apply([SetStatus(SONG, "unavailable", "owner", {"statusNote": "gone", "recheckAfter": "2027-01-01"}, "owner")], {}, None)
+    before = b.find("song", SONG.identity)
+    assert before.attributes.get("statusNote") == "gone" and before.attributes.get("recheckAfter") == "2027-01-01"
+    assert before.attributes.get("exclude") is False
+    rep = b.apply([SetStatus(SONG, "sourced", "agent", {}, "link add")], {}, None)
+    assert rep[0].action == "updated"
+    after = b.find("song", SONG.identity)
+    assert after.attributes["status"] == "sourced"
+    assert after.attributes.get("statusNote") == "gone", "a later transition must never clear an owner attribute it doesn't mention"
+    assert after.attributes.get("recheckAfter") == "2027-01-01", "a later transition must never clear an owner attribute it doesn't mention"
+    assert after.attributes.get("exclude") is False, "exclude (set at creation) must survive an unrelated transition"
+
+
+def check_last_tool_owned_branch_refuses_cleanly(b: StorageBackend):
+    """Fix round 1, findings 2 and 7: the plan API itself never removes a song's
+    canonical home branch, so the only way to reach "every tool-owned branch would
+    have to go" is the owner moving/removing it by hand — `remove_branch` simulates
+    exactly that. A backend must then REFUSE the whole op, untouched: never raise
+    (a `RuntimeError`/exception surfaces as exit 1 "internal error", not §10's exit 8
+    for a refusal) and never silently restore the branch the owner removed (that is
+    the same disregard for the owner's arrangement as rewriting an owner attribute —
+    see `check_transition_does_not_touch_other_owner_attributes`). This is also where
+    the two backends' branch handling must agree: a backend that force-adds `home`
+    back before removing anything else never reaches this state at all, silently
+    dragging the note back under its home collection instead."""
+    lib = b.open()
+    if Capability.MULTI_PARENT not in lib.capabilities:
+        return
+    b.apply(_seed_plan(), {}, None)
+    song = b.find("song", SONG.identity)
+    home = lib.roles["songs"]
+    b.remove_branch(song.note_id, home)                 # test hook: simulate an owner who moved it out of Songs by hand
+    before_parents = b.parents_of(song.note_id)
+    assert home not in before_parents, "the hook itself must work, or this check proves nothing"
+    rep = b.apply([SetMemberships(SONG, Memberships())], {}, None)
+    assert rep[0].action == "refused", "must refuse, not raise, when every tool-owned branch would be removed"
+    after = b.find("song", SONG.identity)
+    after_parents = b.parents_of(after.note_id)
+    assert home not in after_parents, "a refusal must never silently restore the branch the owner removed"
+    assert after_parents == before_parents, "a refused op must mutate nothing"
+
+
 def check_lock(b: StorageBackend):
     b.open()
     info = b.lock("laptop:1", 3600)
@@ -474,6 +532,8 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
-              check_status_transition_zone, check_status_transition_only_writes_owner_zone, check_lock,
-              check_views_and_refresh, check_config_create_and_list, check_unreadable_attribute_is_reported_not_raised,
+              check_status_transition_zone, check_status_transition_only_writes_owner_zone,
+              check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
+              check_lock, check_views_and_refresh, check_config_create_and_list,
+              check_unreadable_attribute_is_reported_not_raised,
               check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed]

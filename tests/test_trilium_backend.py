@@ -56,6 +56,12 @@ def test_relation_change_is_delete_and_create():
 
 
 def test_last_branch_refusal():
+    # Fix round 1, finding 2C: this must be a clean `OpResult(action="refused")`, not
+    # an exception — a `RuntimeError` escapes `apply()` uncaught, aborting every later
+    # op in the sync and surfacing as exit 1 "internal error" instead of §10's exit 8.
+    # (The brief's original version of this test asserted `pytest.raises(RuntimeError,
+    # match="last branch")`; that assertion was itself the plan defect the review
+    # caught — the backend raising was the bug, not something to pin.)
     b, etapi = _backend()
     b.open()
     b.apply(suite._seed_plan(), {}, None)
@@ -63,8 +69,14 @@ def test_last_branch_refusal():
     home = b.open().roles["songs"]
     for bid in [x for x in etapi.get_note(song_id)["parentBranchIds"] if etapi.get_branch(x)["parentNoteId"] == home]:
         etapi.branches.pop(bid)   # simulate an owner who removed the canonical branch by hand
-    with pytest.raises(RuntimeError, match="last branch"):
-        b.apply([SetMemberships(suite.SONG, Memberships())], {}, None)
+    rep = b.apply([SetMemberships(suite.SONG, Memberships())], {}, None)
+    assert rep[0].action == "refused" and "last" in rep[0].detail
+    # refused must mean untouched: the note's surviving branches are exactly what they
+    # were right before the call (album, artist, source_container — home stays gone,
+    # never silently restored behind the owner's back).
+    assert b.parents_of(song_id) == {b.find("album", suite.ALBUM.identity).note_id,
+                                     b.find("artist", suite.ARTIST.identity).note_id,
+                                     b.find("source_container", suite.SRC.identity).note_id}
 
 
 def test_system_children_are_archived_and_bulk_loaded():
