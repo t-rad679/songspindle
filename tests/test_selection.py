@@ -1,0 +1,90 @@
+from pathlib import Path
+import pytest
+from tinkertune.config.selection import DEFAULT_ETAPI_URL, Flags, select
+from tinkertune.errors import BackendUnreachable, CapabilityUnsupported, NoLibraryError, UsageError
+
+
+def _marker(tmp_path, text="---\nbackend: trilium\nlibrary: lib1\netapi_url: http://x/etapi\netapi_token_file: tok\n---\n"):
+    (tmp_path / "TINKERTUNE.md").write_text(text)
+
+
+def _probe_with(cands):
+    def probe(url, token):
+        assert url == DEFAULT_ETAPI_URL
+        return cands
+    return probe
+
+
+def test_both_flags_is_an_error(tmp_path):
+    with pytest.raises(UsageError):
+        select(Flags(trilium=True, obsidian=True), tmp_path, {}, _probe_with([]), writing=False)
+
+
+def test_obsidian_flag_stops_and_asks(tmp_path):
+    with pytest.raises(CapabilityUnsupported):
+        select(Flags(obsidian=True), tmp_path, {}, _probe_with([]), writing=False)
+
+
+def test_step_2_marker_wins_over_probe(tmp_path):
+    _marker(tmp_path)
+    s = select(Flags(), tmp_path, {}, _probe_with([("other", "Other")]), writing=True)
+    assert s.step == 2 and s.backend == "trilium" and s.library_id == "lib1" and s.etapi_url == "http://x/etapi"
+    assert s.root == tmp_path
+
+
+def test_step_1_trilium_flag_still_needs_a_library(tmp_path):
+    _marker(tmp_path)
+    s = select(Flags(trilium=True), tmp_path, {}, _probe_with([]), writing=True)
+    assert s.step == 1 and s.library_id == "lib1"
+
+
+def test_step_3_single_candidate_for_read_only(tmp_path):
+    env = {"TINKERTUNE_ETAPI_TOKEN": "t"}
+    s = select(Flags(), tmp_path, env, _probe_with([("lib9", "Lib Nine")]), writing=False)
+    assert s.step == 3 and s.library_id == "lib9" and s.root is None and s.etapi_url == DEFAULT_ETAPI_URL
+
+
+def test_step_3_several_candidates_lists_them(tmp_path):
+    env = {"TINKERTUNE_ETAPI_TOKEN": "t"}
+    with pytest.raises(NoLibraryError) as e:
+        select(Flags(), tmp_path, env, _probe_with([("a", "Lib A"), ("b", "Lib B")]), writing=False)
+    assert e.value.choices == ("a: Lib A", "b: Lib B")
+
+
+def test_step_3_token_file_fallback(tmp_path, monkeypatch):
+    tok = tmp_path / "etapi-token"
+    tok.write_text("secret\n")
+    monkeypatch.setattr("tinkertune.config.selection.DEFAULT_TOKEN_FILE", tok)
+    seen = {}
+    def probe(url, token):
+        seen["token"] = token
+        return [("lib9", "L")]
+    select(Flags(), tmp_path, {}, probe, writing=False)
+    assert seen["token"] == "secret"
+
+
+def test_writing_command_without_marker_exits_3_with_exact_message(tmp_path):
+    env = {"TINKERTUNE_ETAPI_TOKEN": "t"}
+    with pytest.raises(NoLibraryError) as e:
+        select(Flags(), tmp_path, env, _probe_with([("lib9", "L")]), writing=True)
+    assert str(e.value) == "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+
+
+def test_step_4_nothing(tmp_path):
+    with pytest.raises(NoLibraryError) as e:
+        select(Flags(), tmp_path, {}, _probe_with([]), writing=False)
+    assert "set up Trilium" in str(e.value) and "Obsidian" in str(e.value)
+
+
+def test_step_3_unreachable_is_nothing_not_exit_6(tmp_path):
+    def probe(url, token):
+        raise BackendUnreachable("down")
+    with pytest.raises(NoLibraryError):
+        select(Flags(), tmp_path, {"TINKERTUNE_ETAPI_TOKEN": "t"}, probe, writing=False)
+
+
+def test_setup_counts_as_read_only_for_selection(tmp_path):
+    s = select(Flags(), tmp_path, {"TINKERTUNE_ETAPI_TOKEN": "t"}, _probe_with([("lib9", "L")]), writing=False, allow_none=True)
+    assert s.step == 3
+    s = select(Flags(), tmp_path, {}, _probe_with([]), writing=False, allow_none=True)
+    assert s.step == 4 and s.backend is None

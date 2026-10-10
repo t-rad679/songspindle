@@ -1,0 +1,80 @@
+"""Backend selection, §3: flags → marker → default Trilium probe → nothing. First match wins."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping
+
+from tinkertune.config.marker import Marker, find_marker, read_marker
+from tinkertune.errors import BackendUnreachable, CapabilityUnsupported, NoLibraryError, UsageError
+
+DEFAULT_ETAPI_URL = "http://localhost:8080/etapi"
+DEFAULT_TOKEN_FILE = Path("~/.config/tinkertune/etapi-token").expanduser()
+TOKEN_ENV = "TINKERTUNE_ETAPI_TOKEN"
+NO_MARKER_MESSAGE = "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+
+Probe = Callable[[str, str], list[tuple[str, str]]]
+
+
+@dataclass(frozen=True)
+class Flags:
+    trilium: bool = False
+    obsidian: bool = False
+
+
+@dataclass(frozen=True)
+class Selection:
+    step: int                      # 1..4
+    backend: str | None            # trilium | fake | None (step 4 with allow_none)
+    root: Path | None              # directory holding TINKERTUNE.md, None at step 3/4
+    marker: Marker | None
+    library_id: str | None
+    etapi_url: str | None
+    etapi_token_file: str | None   # path; None when the token came from the environment
+    etapi_token: str | None        # only set at step 3 (from env or default file)
+
+
+def default_token(env: Mapping[str, str]) -> str | None:
+    if env.get(TOKEN_ENV):
+        return env[TOKEN_ENV].strip()
+    if DEFAULT_TOKEN_FILE.is_file():
+        return DEFAULT_TOKEN_FILE.read_text(encoding="utf-8").strip() or None
+    return None
+
+
+def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writing: bool, allow_none: bool = False) -> Selection:
+    if flags.trilium and flags.obsidian:
+        raise UsageError("--trilium and --obsidian are mutually exclusive")
+    if flags.obsidian:
+        raise CapabilityUnsupported("backend.obsidian", "obsidian backend (deferred to a later cycle)")
+    step = 1 if flags.trilium else 2
+    marker_path = find_marker(cwd)
+    if marker_path is not None:
+        m = read_marker(marker_path)
+        if flags.trilium and m.backend not in ("trilium", "fake"):
+            raise UsageError(f"--trilium given but {marker_path} names backend {m.backend!r}")
+        return Selection(step, m.backend, marker_path.parent, m, m.library, m.etapi_url, m.etapi_token_file, None)
+    # step 3: the default Trilium
+    token = default_token(env)
+    candidates: list[tuple[str, str]] = []
+    if token:
+        try:
+            candidates = probe(DEFAULT_ETAPI_URL, token)
+        except BackendUnreachable:
+            candidates = []
+    if candidates:
+        if writing:
+            raise NoLibraryError(NO_MARKER_MESSAGE)
+        if len(candidates) > 1:
+            raise NoLibraryError("several TinkerTune libraries are labelled #tinkertuneLibrary; pass one with `setup --write-marker`:",
+                                 choices=tuple(f"{nid}: {title}" for nid, title in candidates))
+        nid, _ = candidates[0]
+        return Selection(3, "trilium", None, None, nid, DEFAULT_ETAPI_URL, str(DEFAULT_TOKEN_FILE) if not env.get(TOKEN_ENV) else None, token)
+    if allow_none:
+        return Selection(4, None, None, None, None, None, None, token)
+    if writing and token:
+        raise NoLibraryError(NO_MARKER_MESSAGE)
+    raise NoLibraryError("no TinkerTune library found: no TINKERTUNE.md here and no #tinkertuneLibrary note reachable at "
+                         f"{DEFAULT_ETAPI_URL}; set up Trilium or an Obsidian vault with `tinkertune setup`",
+                         choices=("set up Trilium", "set up an Obsidian vault"))
