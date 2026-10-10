@@ -1,25 +1,19 @@
 import json
-from pathlib import Path
 
 import pytest
 
 from tinkertune.core.bindings import BindingRule, BindingSet
 from tinkertune.core.match import collapse_source, compute_diff, group_library
 
-# Reference fixtures live read-only at TuneTracker's real path (CONTEXT.md); Task 5 has
-# not yet copied them into this worktree's (currently empty) tests/fixtures/, and that
-# directory is out of this task's file list, so we read the reference copies directly.
-FIXTURES = Path.home() / "src" / "tunetracker" / "tests" / "fixtures"
+
+@pytest.fixture
+def source(fixtures):
+    return json.loads((fixtures / "spotify" / "playlist.json").read_text())["records"]
 
 
 @pytest.fixture
-def source():
-    return json.loads((FIXTURES / "spotify" / "playlist.json").read_text())["records"]
-
-
-@pytest.fixture
-def library():
-    return json.loads((FIXTURES / "mixxx/crate.json").read_text())["records"]
+def library(fixtures):
+    return json.loads((fixtures / "mixxx" / "crate.json").read_text())["records"]
 
 
 def test_collapse_source_groups_duplicate_releases_by_isrc(source):

@@ -1,0 +1,383 @@
+{
+  "_meta": {
+    "container_name": "World Bass",
+    "container_noun": "crate",
+    "content_hash": "sha256:b5d9ed200788fdee04a80048f6403b27c33e98d99647b971242b0e055f7939f9",
+    "fetched_at": "2026-09-24T12:00:00Z",
+    "fs_deleted_trusted": false,
+    "mixxx_deleted_skipped": 0,
+    "paths_missing": 0,
+    "paths_verified": 16,
+    "record_count": 16,
+    "role": "library",
+    "row_count": 16,
+    "schema": 1,
+    "source": "mixxx:crate:1"
+  },
+  "records": [
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "Feel",
+        "provider_album_id": null,
+        "release_date": "2025-06-27"
+      },
+      "artists": [
+        {
+          "name": "ASHEZ",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/ASHEZ/Bloom.aiff",
+      "position": 1,
+      "provider": "mixxx",
+      "provider_item_id": "551",
+      "title": "Bloom"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF",
+        "provider_album_id": null,
+        "release_date": "2023"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.aiff",
+      "position": 2,
+      "provider": "mixxx",
+      "provider_item_id": "783",
+      "title": "Places Long Forgotten"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF Remixes",
+        "provider_album_id": null,
+        "release_date": "2024"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten (Bronze Sun remix).aiff",
+      "position": 3,
+      "provider": "mixxx",
+      "provider_item_id": "803",
+      "title": "Places Long Forgotten (Bronze Sun remix)"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF Remixes",
+        "provider_album_id": null,
+        "release_date": "2024"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity/Places Long Forgotten (Swomp remix).aiff",
+      "position": 4,
+      "provider": "mixxx",
+      "provider_item_id": "808",
+      "title": "Places Long Forgotten (Swomp remix)"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF Remixes",
+        "provider_album_id": null,
+        "release_date": "2024"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten (Arboreal remix).aiff",
+      "position": 5,
+      "provider": "mixxx",
+      "provider_item_id": "813",
+      "title": "Places Long Forgotten (Arboreal remix)"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF",
+        "provider_album_id": null,
+        "release_date": "2023"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "mp3",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.mp3",
+      "position": 6,
+      "provider": "mixxx",
+      "provider_item_id": "817",
+      "title": "Places Long Forgotten"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": null,
+      "artists": [
+        {
+          "name": "SWOMP",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/SWOMP/Dimension Hopping.aiff",
+      "position": 7,
+      "provider": "mixxx",
+      "provider_item_id": "887",
+      "title": "Dimension Hopping"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": null,
+      "artists": [
+        {
+          "name": "Swomp",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 200000,
+      "filetype": "mp3",
+      "isrc": null,
+      "key": null,
+      "local_path": "/home/it/merzik/master/Swomp/Dimension Hopping (Original Mix).mp3",
+      "position": 8,
+      "provider": "mixxx",
+      "provider_item_id": "914",
+      "title": "Dimension Hopping (Original Mix)"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "Evasion",
+        "provider_album_id": null,
+        "release_date": "2018-10-05"
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/CloZee/Koto.aiff",
+      "position": 9,
+      "provider": "mixxx",
+      "provider_item_id": "601",
+      "title": "Koto"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "Evasion",
+        "provider_album_id": null,
+        "release_date": "2018-10-05"
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/CloZee/Secret Place.aiff",
+      "position": 10,
+      "provider": "mixxx",
+      "provider_item_id": "602",
+      "title": "Secret Place"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "LSZEE",
+        "provider_album_id": null,
+        "release_date": "2024-09-27"
+      },
+      "artists": [
+        {
+          "name": "CloZee, LSDREAM",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/CloZee, LSDREAM/EMPYRE, Pt. 1.aiff",
+      "position": 11,
+      "provider": "mixxx",
+      "provider_item_id": "603",
+      "title": "EMPYRE, Pt. 1"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "Majesty (CloZee Remix)",
+        "provider_album_id": null,
+        "release_date": "2018-11-29"
+      },
+      "artists": [
+        {
+          "name": "Apashe, Wasiu, CloZee",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Apashe, Wasiu, CloZee/Majesty (CloZee Remix).aiff",
+      "position": 12,
+      "provider": "mixxx",
+      "provider_item_id": "700",
+      "title": "Majesty (CloZee Remix)"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": null,
+      "artists": [
+        {
+          "name": "Random",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Random/Hustle.aiff",
+      "position": 13,
+      "provider": "mixxx",
+      "provider_item_id": "701",
+      "title": "Hustle"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": null,
+      "artists": [
+        {
+          "name": "Somebody Else",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Somebody Else/Hold On.aiff",
+      "position": 14,
+      "provider": "mixxx",
+      "provider_item_id": "702",
+      "title": "Hold On"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": {
+        "name": "PLF",
+        "provider_album_id": null,
+        "release_date": "2023"
+      },
+      "artists": [
+        {
+          "name": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.aiff",
+      "position": 15,
+      "provider": "mixxx",
+      "provider_item_id": "981",
+      "title": "Places Long Forgotten"
+    },
+    {
+      "added_at": "2026-09-23T12:28:23Z",
+      "album": null,
+      "artists": [
+        {
+          "name": "Tripp St.",
+          "provider_artist_id": null
+        }
+      ],
+      "bpm": 140.0,
+      "duration_ms": 200000,
+      "filetype": "aiff",
+      "isrc": null,
+      "key": "Am",
+      "local_path": "/home/it/merzik/master/Tripp St./Zenith.aiff",
+      "position": 16,
+      "provider": "mixxx",
+      "provider_item_id": "703",
+      "title": "Zenith"
+    }
+  ]
+}

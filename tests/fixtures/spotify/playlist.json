@@ -1,0 +1,419 @@
+{
+  "_meta": {
+    "container_name": "World Bass Extended",
+    "container_noun": "playlist",
+    "content_hash": "sha256:eb76ef1a3db5614780fe1b918df26fe4a19d43c24ef2fab4cf84f96b4d6f7081",
+    "episodes_skipped": 1,
+    "fetched_at": "2026-09-24T12:00:00Z",
+    "item_count": 12,
+    "local_files_skipped": 1,
+    "record_count": 10,
+    "role": "source",
+    "schema": 1,
+    "source": "spotify:playlist:3QxQjPKOLDbjtJRUEe7VLi"
+  },
+  "records": [
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Apashe",
+            "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+          },
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b27311895cf9694f4b00d4dc8ed3",
+        "name": "Majesty (CloZee Remix)",
+        "provider_album_id": "3t5eXGLNG3FuB3kwf8PEOf",
+        "release_date": "2018-11-29",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Apashe",
+          "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+        },
+        {
+          "name": "Wasiu",
+          "provider_artist_id": "5U1eJDpMKZiQustw16e0g2"
+        },
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 264031,
+      "filetype": null,
+      "isrc": "CA5KR1841691",
+      "key": null,
+      "local_path": null,
+      "position": 1,
+      "provider": "spotify",
+      "provider_item_id": "5smzwOCtNpDrH9Fn4DaqiZ",
+      "title": "Majesty - CloZee Remix"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          },
+          {
+            "name": "LSDREAM",
+            "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b2737b0827f29adb76eea0e6556f",
+        "name": "LSZEE",
+        "provider_album_id": "3hzUq786dmch2KTVixU9Tb",
+        "release_date": "2024-09-27",
+        "total_tracks": 13
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        },
+        {
+          "name": "LSDREAM",
+          "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 99310,
+      "filetype": null,
+      "isrc": "QZWV32471141",
+      "key": null,
+      "local_path": null,
+      "position": 2,
+      "provider": "spotify",
+      "provider_item_id": "6sTEkhekaS742jCTjCLTd4",
+      "title": "EMPYRE, Pt. 1"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          },
+          {
+            "name": "LSDREAM",
+            "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b273dac400ef70feb67e0e8ea11b",
+        "name": "LSZEE (Remixes)",
+        "provider_album_id": "7t8OhY2enDdsTUZ4wx3DE1",
+        "release_date": "2025-04-04",
+        "total_tracks": 8
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        },
+        {
+          "name": "LSDREAM",
+          "provider_artist_id": "3Hrqjumb6WHg2aAUHJHLND"
+        },
+        {
+          "name": "Skysia",
+          "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 290837,
+      "filetype": null,
+      "isrc": "USLZJ2586638",
+      "key": null,
+      "local_path": null,
+      "position": 3,
+      "provider": "spotify",
+      "provider_item_id": "6WJVQov8diroEg5Esd9Tie",
+      "title": "CHRYSALIS - Skysia Remix"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "album",
+        "artists": [
+          {
+            "name": "Skysia",
+            "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b2737f394b0777537a28bfb863fb",
+        "name": "Overture (Remixes)",
+        "provider_album_id": "5AKG5ykim44hcghaNND7TZ",
+        "release_date": "2024-11-15",
+        "total_tracks": 7
+      },
+      "artists": [
+        {
+          "name": "Skysia",
+          "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
+        },
+        {
+          "name": "Seeker",
+          "provider_artist_id": "3zc3Gn5MLUeV2T9DiDiT2G"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 223295,
+      "filetype": null,
+      "isrc": "QZZ8A2432980",
+      "key": null,
+      "local_path": null,
+      "position": 4,
+      "provider": "spotify",
+      "provider_item_id": "5o6HGLSmnfmlmRdJAF9Qav",
+      "title": "Aperture (Seeker Remix)"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Jaenga",
+            "provider_artist_id": "6eANYjiwIF3p73lhirhxGI"
+          },
+          {
+            "name": "Skysia",
+            "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b27347f174611d587c3fcafad0bc",
+        "name": "Rocketship (Skysia Remix)",
+        "provider_album_id": "4N9aGfSoUjYgoN5VFlSozl",
+        "release_date": "2026-01-09",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Jaenga",
+          "provider_artist_id": "6eANYjiwIF3p73lhirhxGI"
+        },
+        {
+          "name": "Skysia",
+          "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 198428,
+      "filetype": null,
+      "isrc": "QZZEB2531151",
+      "key": null,
+      "local_path": null,
+      "position": 5,
+      "provider": "spotify",
+      "provider_item_id": "1qccayZ2HfQ4sGYIDK1rIu",
+      "title": "Rocketship - Skysia Remix"
+    },
+    {
+      "added_at": "2026-08-26T19:20:02Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b2739b2f6c14917c7cc6a40d3b66",
+        "name": "Nouvelle Era",
+        "provider_album_id": "7JUaI4fPBllpWW8Dv2JU2R",
+        "release_date": "2021-08-13",
+        "total_tracks": 6
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        },
+        {
+          "name": "MOONZz",
+          "provider_artist_id": "7cTaYwNT1P49mASgKULKab"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 276000,
+      "filetype": null,
+      "isrc": "USA2P2130496",
+      "key": null,
+      "local_path": null,
+      "position": 6,
+      "provider": "spotify",
+      "provider_item_id": "79LhYccGOOkg6bSgWdH8d5",
+      "title": "Hold On (Feat. MOONZz)"
+    },
+    {
+      "added_at": "2026-09-01T00:00:00Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Apashe",
+            "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+          },
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          }
+        ],
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b27311895cf9694f4b00d4dc8ed3",
+        "name": "Majesty (Remixes)",
+        "provider_album_id": "dupAlbum0000000000000",
+        "release_date": "2018-11-29",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Apashe",
+          "provider_artist_id": "1fd3fmwlhrDl2U5wbbPQYN"
+        },
+        {
+          "name": "Wasiu",
+          "provider_artist_id": "5U1eJDpMKZiQustw16e0g2"
+        },
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 264031,
+      "filetype": null,
+      "isrc": "CA5KR1841691",
+      "key": null,
+      "local_path": null,
+      "position": 7,
+      "provider": "spotify",
+      "provider_item_id": "2ZfL9kPQrX1mNb4cVe8Tyu",
+      "title": "Majesty - CloZee Remix"
+    },
+    {
+      "added_at": "2024-02-02T00:00:00Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "Josh Teed",
+            "provider_artist_id": "jt1"
+          }
+        ],
+        "cover_url": null,
+        "name": "Places Long Forgotten",
+        "provider_album_id": "alb_plfSpotify000000000001",
+        "release_date": "2023-05-01",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "Josh Teed",
+          "provider_artist_id": "jt1"
+        },
+        {
+          "name": "Chmura",
+          "provider_artist_id": "ch1"
+        },
+        {
+          "name": "Mfinity",
+          "provider_artist_id": "mf1"
+        },
+        {
+          "name": "Blvck Svm",
+          "provider_artist_id": "bs1"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 200000,
+      "filetype": null,
+      "isrc": "USPLF2300001",
+      "key": null,
+      "local_path": null,
+      "position": 8,
+      "provider": "spotify",
+      "provider_item_id": "plfSpotify000000000001",
+      "title": "Places Long Forgotten"
+    },
+    {
+      "added_at": "2026-09-20T00:00:00Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "NoIsrc Artist",
+            "provider_artist_id": "ni1"
+          }
+        ],
+        "cover_url": null,
+        "name": "Untagged",
+        "provider_album_id": "alb_noIsrc00000000000000001",
+        "release_date": "2026-01-01",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "NoIsrc Artist",
+          "provider_artist_id": "ni1"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 200000,
+      "filetype": null,
+      "isrc": null,
+      "key": null,
+      "local_path": null,
+      "position": 9,
+      "provider": "spotify",
+      "provider_item_id": "noIsrc00000000000000001",
+      "title": "Untagged Tune"
+    },
+    {
+      "added_at": "2023-04-11T08:02:55Z",
+      "album": {
+        "album_type": "single",
+        "artists": [
+          {
+            "name": "CloZee",
+            "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+          }
+        ],
+        "cover_url": null,
+        "name": "Evasion",
+        "provider_album_id": "alb_kotoSpotify00000000001",
+        "release_date": "2018-10-05",
+        "total_tracks": 1
+      },
+      "artists": [
+        {
+          "name": "CloZee",
+          "provider_artist_id": "1496XxkytEk26FUJLfpVZr"
+        }
+      ],
+      "bpm": null,
+      "duration_ms": 200000,
+      "filetype": null,
+      "isrc": "FRKOTO1800001",
+      "key": null,
+      "local_path": null,
+      "position": 10,
+      "provider": "spotify",
+      "provider_item_id": "kotoSpotify00000000001",
+      "title": "Koto"
+    }
+  ]
+}
