@@ -66,3 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 — anything else is a bug and exit 1
         print(f"tinkertune: internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+
+from tinkertune.cli.backend_cmd import backend as _backend_cmd   # noqa: E402
+from tinkertune.cli.unlock import unlock as _unlock_cmd           # noqa: E402
+app.command("backend")(_backend_cmd)
+app.command("unlock")(_unlock_cmd)
