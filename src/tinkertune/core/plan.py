@@ -184,6 +184,29 @@ INVALID_TAG = "tinkertune/invalid"
 _CREATE_ORDER = ("artist", "album", "source_container", "library_container", "song")
 
 
+def _identity_rung(identity: str) -> int:
+    """Precedence for picking the winning identity within a norm_key group
+    (Finding 1): lower wins. Checked every identity form a song diff entry can
+    carry before writing this — `core.match.identity_of` produces only `isrc:`
+    and `key:<norm_key>`; `core.diff.py`'s `lib_entry` (library-only rows no
+    source track claimed) produces a third, bare `<provider>:<item id>` form
+    that never goes through `identity_of` at all and carries no matching
+    provenance of its own. There is no literal "binding:"-prefixed identity
+    anywhere in the codebase — `via` (binding/isrc/fresh, MATCHING.md's ladder)
+    records *how* a source track matched a library row, but never changes the
+    identity STRING, which is always the source track's own `isrc:`/`key:`
+    (or, for an unmatched library row, the bare provider:id form). So the
+    highest-information, most stable form (`isrc:`) outranks the
+    normalised-key form (`key:`), which outranks the bare library-row id
+    (least stable: an arbitrary library item id, not even norm_key-derived).
+    """
+    if identity.startswith("isrc:"):
+        return 0
+    if identity.startswith("key:"):
+        return 1
+    return 2
+
+
 @dataclass
 class Desired:
     ref: Ref
@@ -362,19 +385,52 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         desired[ref] = Desired(ref, r["name"], f"<h1>{r['name']}</h1><p>This note's body is yours.</p>", attrs, Memberships())
 
     # ── songs (merged across pairs by identity) ──
+    # Finding 1 (task-19-review.md): without this pre-pass, two diffs in the SAME
+    # build_plan() call that report the SAME recording under different identities —
+    # one provider supplies an ISRC (`isrc:X`), another reports `key:<norm_key>` (or,
+    # for a library row no source track claimed, `diff.py::lib_entry`'s bare
+    # `<provider>:<item id>` — checked: `core.match.identity_of` only ever produces
+    # `isrc:`/`key:`, but that third form also reaches `song_acc` and must not be
+    # assumed away) — used to key `song_acc` separately and create TWO permanent
+    # notes on a first sync, because the identity-promotion branch below only ever
+    # consults `current` (empty on a first sync), never the OTHER diffs in this same
+    # call. Seed a norm_key → winning-identity map from every diff's own songs before
+    # accumulating, exactly like the `albums_by_norm_name` pass above, so a same-call
+    # collision collapses onto one ref before anything is accumulated. `norm_key`
+    # equality is the matching ladder's own normalised rung (identical normalised
+    # title AND shared artist, already computed upstream by `compute_diff`) — not a
+    # new comparison. The complementary `current`-based promotion a few lines below
+    # still handles the separate case of a note already written under a superseded
+    # identity from a PREVIOUS sync.
+    song_identity_by_norm_key: dict[str, str] = {}
+    for d in inp.diffs:
+        for e in d["songs"]:
+            nk = e["norm_key"]
+            best = song_identity_by_norm_key.get(nk)
+            if best is None or (_identity_rung(e["identity"]), e["identity"]) < (_identity_rung(best), best):
+                song_identity_by_norm_key[nk] = e["identity"]
+
     song_acc: dict[Ref, dict[str, Any]] = {}
     for d in inp.diffs:
         pair_id = d["_meta"]["pair"]
         lib_provider = d["_meta"]["containers"][d["_meta"]["library"]]["provider"]
         src_hash = {cid: c["snapshot_hash"] for cid, c in d["_meta"]["containers"].items()}
         for e in d["songs"]:
-            ref = Ref("song", e["identity"])
+            ref = Ref("song", song_identity_by_norm_key.get(e["norm_key"], e["identity"]))
             acc = song_acc.setdefault(ref, {"entry": e, "pairs": set(), "wanted": [], "playable": [], "tags": set(), "lib_provider": lib_provider, "hash": None})
             acc["pairs"].add(pair_id)
             acc["wanted"] += [c for c in e["wanted_in"] if c not in acc["wanted"]]
             acc["playable"] += [c for c in e["playable_in"] if c not in acc["playable"]]
             acc["tags"] |= set(e["tags"])
-            if e.get("score") and (acc["entry"].get("score") is None or e["score"]["score"] > acc["entry"]["score"]["score"]):
+            # Pick the representative entry (`acc["entry"]`, source of `attrs["isrc"]`,
+            # `e["provider_item_ids"]`, etc.) by identity rung FIRST, so it always
+            # agrees with the winning `ref` above (an isrc: entry must win over a
+            # key: entry regardless of score, or `attrs["isrc"]` would end up null
+            # while `ref.identity` says `isrc:...`), then by score within the same
+            # rung — this is exactly the original single-rung tie-break, unchanged
+            # whenever every merged entry already shares one identity.
+            cur_rung, new_rung = _identity_rung(acc["entry"]["identity"]), _identity_rung(e["identity"])
+            if new_rung < cur_rung or (new_rung == cur_rung and e.get("score") and (acc["entry"].get("score") is None or e["score"]["score"] > acc["entry"]["score"]["score"])):
                 acc["entry"] = e
             acc["hash"] = src_hash.get(e["wanted_in"][0]) if e["wanted_in"] else src_hash.get(d["_meta"]["library"])
     for ref, acc in song_acc.items():
@@ -486,9 +542,17 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         want = V.canonical_attributes(ref.type, V.system_attributes(ref.type, dz.attributes))
         have = V.canonical_attributes(ref.type, V.system_attributes(ref.type, cur.attributes))
         entry = inp.index.get(ref) or {}
+        # Finding 2 (task-19-review.md): `system_hash` hashes attributes AND
+        # memberships together (design spec §4.2, confirmed in `values.system_hash`),
+        # so this mismatch check must gate BOTH kinds of hand-edit detection, not just
+        # the attribute one below — computed once, outside `if want != have:`, so a
+        # membership-only hand edit (e.g. an owner detaching a song's `~album`
+        # relation, with every system attribute untouched) is still caught even
+        # though it would never enter that block.
+        hash_mismatch = bool(entry.get("hash")) and entry["hash"] != V.system_hash(ref.type, cur.attributes, cur.memberships)
         if want != have:
             hand: list[tuple[str, Any, Any]] = []
-            if entry.get("hash") and entry["hash"] != V.system_hash(ref.type, cur.attributes, cur.memberships):
+            if hash_mismatch:
                 for k in sorted(set(want) | set(have)):
                     if have.get(k) != want.get(k):
                         hand.append((k, cur.attributes.get(k), dz.attributes.get(k)))
@@ -498,6 +562,20 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
                 stats.tag_changes.append((ref, sorted(cur.attributes.get("tag") or []), list(dz.tags)))
         if dz.memberships != cur.memberships:
             ops.append(SetMemberships(ref, dz.memberships))
+            if hash_mismatch:
+                # `PlanStats.hand_edits`'s shape (`(ref, key, old, new)`) has no
+                # accommodation for a relation name (task-19-review.md's note on this
+                # gap in the brief's own interface) — use a conventionally-named key,
+                # `"membership:<relation>"`, with old/new as the sorted target `Ref`
+                # keys for that one relation, so the report shows exactly which
+                # memberships were removed or added before the overwrite, same shape
+                # the attribute entries already use.
+                cur_rel, want_rel = cur.memberships.by_relation(), dz.memberships.by_relation()
+                for rel in sorted(set(cur_rel) | set(want_rel)):
+                    old_targets = sorted(r.key() for r in cur_rel.get(rel, ()))
+                    new_targets = sorted(r.key() for r in want_rel.get(rel, ()))
+                    if old_targets != new_targets:
+                        stats.hand_edits.append((ref, f"membership:{rel}", old_targets, new_targets))
         if ref.type == "song":
             if dz.details is not None and entry.get("details_hash") != _details_hash(dz.details):
                 ops.append(SetSystemNote(ref, "Sync details", dz.details))

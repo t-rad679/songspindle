@@ -206,3 +206,65 @@ def test_song_identity_promotion_updates_the_existing_note_without_duplicating_i
     assert len(after) == len(before), "promotion must not leave a duplicate note behind"
     promoted = next(s for s in after if s.note_id == untagged.note_id)
     assert promoted.identity == "isrc:USNEW0000001"
+
+
+def test_two_pairs_reporting_the_same_recording_under_different_identities_collapse_to_one_note(world, tmp_path):
+    """Finding 1 (task-19-review.md, CRITICAL): on a first sync, `song_acc` used to be
+    keyed by each diff entry's OWN reported identity, never reconciled against the
+    OTHER diffs in the same `build_plan()` call. `run_sync` hands build_plan one diff
+    per enabled pair in a single list, so a second pair whose source provider doesn't
+    supply ISRCs for a recording that a first pair's provider DOES supply an ISRC for
+    — same recording, same `norm_key`, two different identities — used to create TWO
+    permanent song notes: the identity-promotion branch only ever consults `current`
+    (empty on a first sync), never this run's own other diffs. Confirmed failing before
+    the fix (two `Create` ops, two notes in the backend, and a third build_plan() call
+    over the same unchanged inputs returning `ops == []` — the duplicate made
+    permanently invisible)."""
+    root, b, doc = world
+    doc2 = json.loads(json.dumps(doc))
+    doc2["_meta"]["pair"] = "world-bass-2"
+    song = next(e for e in doc2["songs"] if e["isrc"] == "CA5KR1841691")
+    norm_key = song["norm_key"]
+    song["identity"] = "key:" + norm_key
+    song["isrc"] = None
+
+    inputs, idx = _inputs(tmp_path, b, [doc, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    song_creates = [op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == norm_key]
+    assert len(song_creates) == 1, "two diffs reporting the same recording under different identities must create exactly one song note"
+    assert song_creates[0].ref.identity == "isrc:CA5KR1841691", "the winning identity must be the ISRC one, not the key: one"
+
+    _apply(b, idx, ops, desired)
+    notes = [s for s in b.list("song") if s.attributes.get("normKey") == norm_key]
+    assert len(notes) == 1 and notes[0].identity == "isrc:CA5KR1841691"
+
+    inputs2, _ = _inputs(tmp_path, b, [doc, doc2])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged two-pair diffs must apply zero operations"
+
+
+def test_hand_removed_album_membership_is_detected_and_reported(world, tmp_path):
+    """Finding 2 (task-19-review.md, HIGH): `system_hash` hashes attributes AND
+    memberships together, so a hand-edited membership IS correctly detected as a hash
+    mismatch — but the hand-edit walk that populates `stats.hand_edits` used to run
+    only inside `if want != have:`, gated on ATTRIBUTE differences alone, while
+    `SetMemberships` fires from a separate, unconditional check that never touched
+    `stats.hand_edits`. An owner who hand-detaches a song's `~album` relation (no
+    attribute changed) had that edit silently reverted with zero record anywhere.
+    Confirmed failing before the fix (`stats2.hand_edits == []` while `SetMemberships`
+    still fired to restore the membership)."""
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    song = next(s for s in b.list("song") if s.memberships.album is not None)
+    album_ref = song.memberships.album
+    n = b.notes[song.note_id]
+    n.relations = [r for r in n.relations if r[0] != "album"]
+
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    restore = next(op for op in ops2 if isinstance(op, P.SetMemberships) and op.ref == song.ref)
+    assert restore.memberships.album == album_ref, "the system zone is still rewritten to the canonical value (spec line 87: report, then overwrite)"
+    assert (song.ref, "membership:album", [], [album_ref.key()]) in stats2.hand_edits, \
+        "the hand-removed membership must be recorded in stats.hand_edits so the report can show it before the overwrite"
