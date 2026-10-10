@@ -1,0 +1,174 @@
+import json
+import pytest
+from tinkertune.backends.fake import FakeBackend
+from tinkertune.core.features import Capability
+from tests.helpers import fake_project, run
+
+pytest_plugins = ["tests.fixtures.providers"]
+
+
+@pytest.fixture
+def synced(tmp_path):
+    root = fake_project(tmp_path)
+    assert run(["fetch"], root)[0] == 0 and run(["sync"], root)[0] == 0
+    return root
+
+
+def _b(root):
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open(); return b
+
+
+def _checks(root):
+    code, out, err = run(["validate", "--json"], root)
+    return code, [f["check"] for f in json.loads(out)["findings"]], out
+
+
+def test_clean_library_has_no_findings(synced):
+    code, checks, out = _checks(synced)
+    assert code == 0 and checks == []
+
+
+def test_owner_breakage_is_reported_never_repaired(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "status"] + [("status", "purchased", False)]
+    n.labels.append(("exclude", "true", False))
+    other = next(s for s in b.list("song") if s.attributes["status"] == "playable")
+    b.notes[other.note_id].labels = [l for l in b.notes[other.note_id].labels if l[0] != "status"] + [("status", "unavailable", False)]
+    b._save()
+    code, checks, out = _checks(synced)
+    assert code == 4 and "enum-value" in checks and "state-invariant" in checks
+    assert "illegal-status-edit" in checks, "playable → unavailable without statusNote is also an illegal edit"
+    b2 = _b(synced)
+    assert b2.find("song", song.identity).attributes["status"] == "purchased", "validate never writes"
+
+
+def test_links_rules(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    b.notes[song.system_children["Links"]].content = json.dumps({"links": [{"url": "https://x.example/a.mp3", "link_kind": "page", "status": "candidate",
+                                                                            "trust": 9, "quality": 5, "formats": [], "price": "", "release_scope": "track",
+                                                                            "source_type": "other", "found_at": "2026-10-09"}]})
+    other = next(s for s in b.list("song") if s.attributes["status"] == "missing" and s.identity != song.identity)
+    b.notes[other.system_children["Links"]].content = "{nope"
+    b._save()
+    code, checks, _ = _checks(synced)
+    assert code == 4 and "link-malformed" in checks and "links-unparseable" in checks
+
+
+def test_structure_checks(synced):
+    b = _b(synced)
+    song = b.list("song")[0]
+    n = b.notes[song.note_id]
+    n.relations = [r for r in n.relations if r[0] != "template"]
+    n.labels.append(("myLabel", "x", True))
+    dup = b.list("song")[1]
+    b.notes[dup.note_id].labels = [l for l in b.notes[dup.note_id].labels if l[0] != "isrc"] + [("isrc", song.attributes.get("isrc") or "ZZ", False)]
+    b.notes[song.note_id].labels = [l for l in b.notes[song.note_id].labels if l[0] != "isrc"] + [("isrc", song.attributes.get("isrc") or "ZZ", False)]
+    songs_note = b.notes[b.open().roles["songs"]]
+    songs_note.labels = [l for l in songs_note.labels if l[0] != "viewType"]
+    b._save()
+    code, checks, _ = _checks(synced)
+    assert {"no-template", "inheritable-label", "duplicate-isrc", "view-label-missing"} <= set(checks)
+
+
+def test_clone_versus_relation(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.memberships.album)
+    album_id = b.find("album", song.memberships.album.identity).note_id
+    b.notes[song.note_id].parents.remove(album_id)
+    b._save()
+    code, checks, _ = _checks(synced)
+    assert "relation-without-clone" in checks
+
+
+def test_without_multi_parent_no_clone_checks(tmp_path):
+    root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.MULTI_PARENT})
+    run(["fetch"], root); run(["sync"], root)
+    code, checks, _ = _checks(root)
+    assert code == 0 and checks == []
+
+
+def test_config_findings(synced):
+    b = _b(synced)
+    sp = next(p for p in b.list("provider") if p.attributes["providerName"] == "spotify")
+    b.create_config("pair", "wrong", {"pairId": "wrong", "enabled": False, "sourceNoun": "playlist", "sourceContainerId": "x", "libraryNoun": "crate",
+                                      "libraryContainerId": "1"}, {"sourceProvider": sp.note_id, "libraryProvider": sp.note_id})
+    b.create_config("tag_mapping", "orphan", {"tagValue": "x", "enabled": True}, {})
+    code, checks, _ = _checks(synced)
+    assert "pair-role" in checks and "config-problem" in checks
+
+
+def test_version_drift(synced):
+    (synced / "TINKERTUNE.md").write_text((synced / "TINKERTUNE.md").read_text().replace("---\n", "---\ntrilium_version: fake-0\n", 1))
+    code, checks, _ = _checks(synced)
+    assert "version-drift" in checks
+
+
+def test_flagged_songs_get_the_invalid_tag_on_the_next_sync(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    n = b.notes[song.note_id]
+    # Brief defect: the sample test appended `("exclude", "true", False)` without
+    # removing the existing `exclude: false` label the initial sync wrote — but
+    # `_record()` reads `label_values(name)[0]` for a non-multi attribute (the
+    # FIRST entry, creation order), so the append was silently ignored and the
+    # song's effective `exclude` stayed False, and this test asserted exit 4 over
+    # a scenario that produced zero findings. Replace, the same way every other
+    # mutation in this file replaces a label (`[l for l in ... if l[0] != name] + [...]`).
+    n.labels = [l for l in n.labels if l[0] != "exclude"] + [("exclude", "true", False)]
+    b._save()
+    assert run(["validate"], synced)[0] == 4
+    run(["sync"], synced)
+    assert "tinkertune/invalid" in _b(synced).find("song", song.identity).attributes["tag"]
+
+
+def test_stale_tag_from_disabled_tag_mapping_is_reported(synced):
+    """The accepted build_plan gap (see core/validate.py's module docstring): a song
+    wanted only via a tag-mapping container, after that mapping is disabled, keeps
+    its mapped tag and its wantedIn membership forever — build_plan never revisits
+    it. validate is the mitigation; this exercises both findings end to end."""
+    b = _b(synced)
+    sp = next(p for p in b.list("provider") if p.attributes["providerName"] == "spotify")
+    pair = next(p for p in b.list("pair") if p.attributes["pairId"] == "world-bass")
+    src_container = next(c for c in b.list("source_container") if c.attributes["providerRole"] == "source")
+    b.create_config("tag_mapping", "loved", {"tagValue": "loved", "enabled": True},
+                    {"container": src_container.note_id, "pair": pair.note_id})
+    song = b.list("song")[0]
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "tag"] + [("tag", "loved", False)]
+    n.relations.append(("wantedIn", src_container.note_id))
+    b._save()
+
+    # While the mapping is enabled, neither finding fires: "loved" is produced by
+    # an enabled mapping, and the container it names is still wanted.
+    code, checks, _ = _checks(synced)
+    assert "stale-mapped-tag" not in checks and "stale-wanted-membership" not in checks
+
+    mapping = next(m for m in b.list("tag_mapping") if m.attributes.get("tagValue") == "loved")
+    b.notes[mapping.note_id].labels = [l for l in b.notes[mapping.note_id].labels if l[0] != "enabled"] + [("enabled", "false", False)]
+    b._save()
+    code, checks, out = _checks(synced)
+    assert code == 4
+    assert "stale-mapped-tag" in checks
+    assert "stale-wanted-membership" not in checks, "the song is still wanted via the pair's own source container"
+
+
+def test_stale_wanted_membership_to_a_container_no_pair_wants(synced):
+    b = _b(synced)
+    song = b.list("song")[1]
+    n = b.notes[song.note_id]
+    n.relations.append(("wantedIn", b.list("source_container")[0].note_id))
+    # Give that same container a bogus second identity so the song's extra
+    # wantedIn relation resolves to a *different* source_container record than
+    # any container any enabled pair currently wants.
+    ghost = b._new("Ghost Playlist", b.roles["sourceContainers"])
+    ghost.relations.append(("template", b.roles["template:source_container"]))
+    b._write_attrs(ghost, "source_container", {"identity": "spotify:ghost", "provider": "spotify", "providerRole": "source",
+                                               "containerNoun": "playlist", "containerId": "ghost", "containerName": "Ghost"}, None)
+    b._identity_index[("source_container", "spotify:ghost")] = ghost.note_id
+    n.relations = [r for r in n.relations if r[0] != "wantedIn"] + [("wantedIn", ghost.note_id)]
+    b._save()
+    code, checks, _ = _checks(synced)
+    assert code == 4 and "stale-wanted-membership" in checks

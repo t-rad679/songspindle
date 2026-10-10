@@ -210,8 +210,23 @@ class FakeBackend(StorageBackend):
         # note store here is the right trade — `find`/`_child_by_title` keep the index
         # because they ARE in the hot, once-per-item path.
         tmpl = self.roles.get(f"template:{type_}")
+        # `validate`'s `no-template` check (§9.5) needs a note that lost its `~template`
+        # relation to still be discoverable as its type, or `has_template` (computed from
+        # that very relation, on the very same note) could never be False for anything
+        # `list()` ever returns. On Trilium this falls out for free: `list()` searches the
+        # INHERITED `#tinkertuneType` label, decoupled from the `~template` RELATION's
+        # current existence (the "Things carried to you" empirical note on this plan: the
+        # inherited type label persists independently of the relation). The Fake has no
+        # inheritance to decouple, so fall back to direct membership under the type's own
+        # home/collection role note — every tool-created note of a type keeps that branch
+        # for its whole life (the plan API never removes the canonical home branch; see
+        # `_render_memberships`'s `removable` filter), so this fallback only ever ADDS a
+        # note that lost its template relation while still being parented by its own
+        # collection, never a note that was never ours.
+        home = self.roles.get(TYPE_ROLES.get(type_, ""))
         ids = [n.note_id for n in self.notes.values()
-               if tmpl in n.relation_targets("template") and n.note_id not in self._hidden_from_find]
+               if n.note_id not in self._hidden_from_find
+               and (tmpl in n.relation_targets("template") or (home and home in n.parents))]
         return sorted((self._record(self.notes[nid], type_) for nid in ids), key=lambda r: (r.identity, r.note_id))
 
     def find(self, type_: str, identity: str) -> Record | None:
@@ -259,6 +274,10 @@ class FakeBackend(StorageBackend):
         owner = self._resolve(ref, {})
         self._set_label(self.notes[owner], name, raw_value)
         self._save()
+
+    def tool_note_labels(self) -> dict[str, dict[str, str]]:
+        return {role: {name: value for name, value, _ in self.notes[nid].labels}
+                for role, nid in self.roles.items() if not role.startswith("template:")}
 
     def remove_branch(self, note_id: str, parent_id: str) -> None:
         n = self.notes[note_id]

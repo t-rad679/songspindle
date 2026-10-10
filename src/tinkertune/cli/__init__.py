@@ -77,3 +77,11 @@ from tinkertune.cli.status import status as _status_cmd   # noqa: E402
 app.command("status")(_status_cmd)
 from tinkertune.cli.sync import sync as _sync_cmd   # noqa: E402
 app.command("sync")(_sync_cmd)
+from tinkertune.cli.validate import validate as _validate_cmd   # noqa: E402
+app.command("validate")(_validate_cmd)
+from tinkertune.cli.setup import setup as _setup_cmd   # noqa: E402
+app.command("setup", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(_setup_cmd)
+from tinkertune.cli.index_cmd import index_app as _index_app   # noqa: E402
+app.add_typer(_index_app, name="index")
+from tinkertune.cli.test_cmd import test as _test_cmd   # noqa: E402
+app.command("test", context_settings={"ignore_unknown_options": True})(_test_cmd)

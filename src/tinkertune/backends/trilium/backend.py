@@ -449,6 +449,18 @@ class TriliumBackend(StorageBackend):
         else:
             self.c.create_attribute(nid, "label", name, raw_value)
 
+    def tool_note_labels(self) -> dict[str, dict[str, str]]:
+        """Role → {label name: value}, from one `#tinkertuneRole` search (never the
+        structural tree walk `_load_roles` uses — `validate` only needs the labels
+        themselves, not note ids, and has no duplicate-role-detection obligation)."""
+        out: dict[str, dict[str, str]] = {}
+        for n in self._search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
+            role = next((a["value"] for a in self._owned(n) if a["name"] == S.ROLE_LABEL and a["type"] == "label"), None)
+            if role is None:
+                continue
+            out[role] = {a["name"]: a["value"] for a in self._owned(n) if a["type"] == "label"}
+        return out
+
     def remove_branch(self, note_id: str, parent_id: str) -> None:
         branches = self.c.get_note(note_id)["parentBranchIds"]
         if len(branches) <= 1:

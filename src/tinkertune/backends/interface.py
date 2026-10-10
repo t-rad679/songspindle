@@ -139,6 +139,15 @@ class StorageBackend(ABC):
     @abstractmethod
     def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str: ...
 
+    def tool_note_labels(self) -> dict[str, dict[str, str]]:
+        """Role (songs, pipeline, albums, …) → {label name: value} for every tool-owned
+        note, for `validate`'s `view-label-missing` check (§9.5) — whether a view note's
+        labels still match what `setup --refresh-views` would write. Not abstract: a
+        backend with no notion of labelled roles need not override it, and the default
+        of "nothing" means validate simply skips the check for that backend rather than
+        raising."""
+        return {}
+
     # ── conformance-suite hooks (§14) ──
     # Every backend must provide these so tests/conformance/suite.py can exercise it;
     # they are test-only windows into backend state, not part of the write-plan API.

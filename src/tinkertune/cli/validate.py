@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+import json
+
+import typer
+
+from tinkertune.cli._context import open_session
+from tinkertune.core import validate as VAL
+from tinkertune.errors import ValidationFindings
+
+
+def validate(ctx: typer.Context, json_out: bool = typer.Option(False, "--json")) -> None:
+    """Check every note, view and configuration for schema and state violations. Reports; never repairs. Exit 4 on findings."""
+    s = open_session(ctx, writing=False)
+    findings = VAL.run_checks(VAL.context_from_session(s))
+    if s.paths:
+        VAL.write_findings(s.paths, findings)
+    if json_out:
+        typer.echo(json.dumps({"findings": [f.as_dict() for f in findings]}, indent=2))
+    else:
+        for f in findings:
+            typer.echo(f"{f.ref}: [{f.check}] {f.message}")
+        typer.echo(f"{len(findings)} finding(s)")
+    if findings:
+        raise ValidationFindings(f"{len(findings)} finding(s)") if not json_out else typer.Exit(4)
