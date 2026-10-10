@@ -95,7 +95,21 @@ CORE = PKG / "core"
 # caught `core/validate.py:72` (see module docstring, "Fix round 2" section below).
 PROVIDER_WORDS = re.compile(r"\b(spotify|mixxx|rekordbox)", re.IGNORECASE)
 BACKEND_PRODUCT_WORDS = re.compile(r"\b(trilium|obsidian|etapi)", re.IGNORECASE)
-BACKEND_REPR_WORDS = re.compile(r"\b(branch|clone)\b", re.IGNORECASE)   # core/-only; see module docstring
+BACKEND_REPR_WORDS = re.compile(r"\b(branch|clone)", re.IGNORECASE)      # core/-only; see module docstring
+# Controller fix, Ruling 135: the TRAILING `\b` is dropped here for the same reason it was
+# dropped from the two regexes above — it is exactly the hole that hid
+# `session.marker.trilium_version` from this gate for the whole plan. `\bclone\b` cannot
+# see `clone_parents`, `cloneOf` or `branch_id`, which are precisely the names a real
+# representation leak into `core/` would carry. Dropping it is strictly stronger and
+# introduces no false positive: every English word with these as a PREFIX ("cloned",
+# "clones", "branching") would itself be a violation inside `core/`.
+# Closing it costs exactly one narrow strip, below: the §4.4 feature identifier
+# "tree.clones", which is a spec-defined FEATURE NAME, not a backend representation
+# detail leaking into logic. Verified before changing this: the only two matches the
+# tightened pattern adds across all of `core/` are that literal, in `features.py`'s
+# FEATURES table and `validate.py`'s `F.enabled("tree.clones", …)` gate — and §2.5
+# already confines capability checks to those two files, so scoping the strip to them
+# is tighter than a global one and consistent with the constraint already in force.
 
 # Directories where a provider name is legitimate by design.
 # Fix round 2, Finding 4: `config/`/`cli/` dropped from here (kept below, for BACKEND
@@ -126,6 +140,8 @@ BACKEND_NAME_OK_FILES = (PKG / "errors.py", PKG / "backends" / "registry.py")
 # three times above, now a fourth. `cli/` needed no equivalent addition: removing it from
 # this list produced no failure at all.
 _RECORDS_PY = PKG / "config" / "records.py"
+FEATURE_TREE_CLONES = "tree.clones"              # §4.4 feature name (Ruling 135)
+_FEATURE_NAME_FILES = (CORE / "features.py", CORE / "validate.py")
 
 # The two mandatory single-identifier exemptions (see module docstring). Stripped out
 # of the text before matching, by exact substring, scoped to the one file each lives in
@@ -244,6 +260,8 @@ def _strip(p: Path) -> str:
         text = text.replace("relation-without-clone", "").replace("clone-without-relation", "")
         text = text.replace("relation to note {p} has no clone branch", "")
         text = text.replace("clone under note {p} has no relation", "")
+    if p in _FEATURE_NAME_FILES:
+        text = text.replace(FEATURE_TREE_CLONES, "")   # §4.4 feature identifier (Ruling 135)
     return text
 
 
