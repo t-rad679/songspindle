@@ -1,15 +1,18 @@
 """Backend-neutral records (§4.1) and the memberships record (§4.2).
 
-The core never mentions branches, clones or parents: a song's memberships are
-its album, its artists, the containers it is wanted in and the containers it
-is playable in, named by `Ref` (type + identity), never by a backend id.
+A song's memberships are its album, its artists and the containers it is
+wanted in and playable in, named by `Ref` (type + identity), never by a
+backend id.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
-from tinkertune.core.normalize import normalize_artists, normalize_title
+# `_FEAT` is reused (not re-typed) to discriminate a feat. composite from a
+# band name in `artist_identity` below; the normalize module itself is a
+# verbatim port and must not change.
+from tinkertune.core.normalize import _FEAT, normalize_artists, normalize_title
 
 WHOLE_LIBRARY_ID = "*"
 
@@ -68,19 +71,19 @@ class Memberships:
         out.extend(self.paired)
         return tuple(dict.fromkeys(out))
 
-    # Relation name per field, in the order the §6 tables list them.
+    # Relation name per field, in the order the §6 tables list them. The sole
+    # source of truth for the field → relation-name mapping; `by_relation()`
+    # is derived from it below so the two cannot drift apart.
     FIELDS = (("album", "album"), ("artists", "artist"), ("wanted_in", "wantedIn"), ("playable_in", "playableIn"),
               ("paired", "pairedContainer"))
 
     def by_relation(self) -> dict[str, tuple[Ref, ...]]:
-        """Relation name → targets, for backends to render."""
-        return {
-            "album": (self.album,) if self.album else (),
-            "artist": self.artists,
-            "wantedIn": self.wanted_in,
-            "playableIn": self.playable_in,
-            "pairedContainer": self.paired,
-        }
+        """Relation name → targets, for backends to render. Derived from FIELDS."""
+        out: dict[str, tuple[Ref, ...]] = {}
+        for attr_name, relation_name in self.FIELDS:
+            value = getattr(self, attr_name)
+            out[relation_name] = value if isinstance(value, tuple) else ((value,) if value else ())
+        return out
 
 
 @dataclass
@@ -117,6 +120,17 @@ def album_identity(provider: str, album_id: str | None, name: str) -> str:
 def artist_identity(provider: str, artist_id: str | None, name: str) -> str:
     if artist_id:
         return f"{provider}:{artist_id}"
+    if _FEAT.search(name):
+        # A feat. clause means the caller handed us a composite of distinct
+        # artists (spec §6.1: "feat. splitter applied at creation so one
+        # artist is one note") — unlike a comma/&/x/and band name, which must
+        # collapse to one identity. Collapsing a feat. composite here would
+        # silently drop an artist, so refuse instead: the caller must split
+        # the name first.
+        raise ValueError(
+            f"artist_identity got a feat. composite {name!r}; split it into separate artist "
+            "names before calling artist_identity — one artist, one note"
+        )
     parts = sorted(normalize_artists(name))
     return "name:" + ("".join(parts) if len(parts) == 1 else _norm_name(name))
 

@@ -1,3 +1,5 @@
+import pytest
+
 from tinkertune.core.records import (Memberships, Record, Ref, album_identity, artist_identity,
                                      container_identity, song_identity)
 
@@ -27,3 +29,27 @@ def test_memberships_are_hashable_and_serialisable():
 def test_record_defaults():
     r = Record(type="song", identity="isrc:X", note_id=None, title="A - B", attributes={"status": "missing"})
     assert r.memberships == Memberships() and r.relations == {} and r.system_children == {} and r.has_template is True
+
+
+def test_artist_identity_raises_on_feat_composite():
+    for name in ("A feat. B", "A feat B", "A featuring B"):
+        with pytest.raises(ValueError):
+            artist_identity("mixxx", None, name)
+
+
+def test_artist_identity_keeps_band_name_whole():
+    # Comma/&/x/and separators denote one band name, never a feat. composite,
+    # so the full name collapses to a single identity instead of raising.
+    assert artist_identity("mixxx", None, "Earth, Wind & Fire") == "name:earthwindandfire"
+
+
+def test_memberships_without_album():
+    m = Memberships(artists=(Ref("artist", "x"),), wanted_in=(Ref("source_container", "y"),))
+    assert m.as_dict()["album"] is None
+    assert m.targets() == (Ref("artist", "x"), Ref("source_container", "y"))
+
+
+def test_targets_deduplicates_overlapping_refs():
+    shared = Ref("artist", "x")
+    m = Memberships(artists=(shared, shared), wanted_in=(shared,), playable_in=(shared,))
+    assert m.targets() == (shared,)
