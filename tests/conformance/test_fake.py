@@ -1,6 +1,8 @@
 import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core.features import Capability
+from tinkertune.core.plan import Create, SetMemberships
+from tinkertune.core.records import Memberships, Ref
 from tinkertune.errors import NoLibraryError
 from tests.conformance import suite
 
@@ -54,3 +56,52 @@ def test_open_before_setup_raises_no_library_error_not_runtimeerror():
     # §10: no-library is exit 3. A bare RuntimeError would surface as exit 1.
     with pytest.raises(NoLibraryError):
         FakeBackend().open()
+
+
+def test_capabilities_off_actually_change_what_setup_creates():
+    # §4.4: a backend could declare both capabilities off while still creating
+    # `render` widgets and `viewType` views anyway — the shared suite can't catch
+    # that because `Record` exposes neither note type nor labels, only the parsed
+    # schema attributes. This is Fake-internal (`b.notes`), so it belongs here, not
+    # in tests/conformance/suite.py.
+    b = FakeBackend(capabilities=frozenset())      # neither INTERACTIVE_WIDGETS nor COLLECTION_VIEWS (nor MULTI_PARENT)
+    lib = b.setup(suite.SPEC)
+    for role in ("widget:burnDown", "widget:nextUp", "widget:bundles"):
+        assert b.notes[lib.roles[role]].type != "render", f"{role} must not be a live render widget without INTERACTIVE_WIDGETS"
+    for role in ("songs", "albums", "artists", "sourceContainers", "libraryContainers", "pipeline"):
+        assert b.notes[lib.roles[role]].label_values("viewType") == [], f"{role} must carry no viewType without COLLECTION_VIEWS"
+    assert b.notes[lib.roles["pipeline"]].type != "search", "Pipeline must not be a search/board definition without COLLECTION_VIEWS"
+
+
+def test_fake_reports_additions_before_removals_in_detail():
+    # Fake-only: `OpResult.detail`'s change-name ordering happens to reflect the order
+    # `_render_memberships` mutates things in, for this implementation specifically.
+    # It does not actually prove add-before-remove cross-backend (a backend that
+    # removes first and merely *reports* "branch+" before "branch-" would pass it
+    # too), and `OpResult.detail` has no documented format, so this assertion was
+    # moved out of tests/conformance/suite.py's check_memberships_add_before_remove
+    # in round 3 — kept here only as a regression pin on the Fake's own reporting.
+    b = _make()
+    b.apply(suite._seed_plan(), {}, None)
+    other = Ref("source_container", "spotify:pl2")
+    b.apply([Create(other, "White", "<p/>", {"identity": other.identity, "provider": "spotify", "providerRole": "source",
+                                              "containerNoun": "playlist", "containerId": "pl2", "containerName": "White"}, Memberships())],
+            {}, None)
+    m = Memberships(album=suite.ALBUM, artists=(suite.ARTIST,), wanted_in=(other,), playable_in=(suite.LIB,))
+    rep = b.apply([SetMemberships(suite.SONG, m)], {}, None)
+    assert "branch-" in rep[0].detail
+    assert rep[0].detail.index("branch+") < rep[0].detail.index("branch-")
+
+
+def test_create_json_body_gets_code_type_matching_mime():
+    # Fix 12.2: Create.mime was referenced only at the note-creation call and never
+    # mirrored the application/json -> type="code" mapping already applied to
+    # op.children, so a JSON-bodied Create landed as type="text" with a JSON mime.
+    b = _make()
+    b.apply(suite._seed_plan(), {}, None)
+    ref = Ref("source_container", "spotify:pljson")
+    rep = b.apply([Create(ref, "JSON body", "{}", {"identity": ref.identity, "provider": "spotify", "providerRole": "source",
+                                                    "containerNoun": "playlist", "containerId": "pljson", "containerName": "JSON body"},
+                          Memberships(), mime="application/json")], {}, None)
+    note = b.notes[rep[0].note_id]
+    assert note.mime == "application/json" and note.type == "code"

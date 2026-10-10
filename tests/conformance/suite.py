@@ -113,12 +113,20 @@ def check_describe_never_writes_any_op_type(b: StorageBackend):
     ]
     rep = b.describe(plan, {})
     assert len(rep) == len(plan)
+    # Not just the count: a describe returning the right number of garbage actions
+    # would pass `len(rep) == len(plan)` alone.
+    assert [r.action for r in rep] == ["created", "updated", "updated", "updated", "updated", "updated", "refused", "unchanged"]
     assert b.find("source_container", other.identity) is None, "describe must not create"
     after = b.find("song", SONG.identity)
     assert after.attributes == before.attributes, "describe must not write attributes"
     assert after.memberships == before.memberships, "describe must not write memberships"
     assert b.read_system_note(SONG, SYNC_DETAILS) == before_sync_note, "describe must not write a system note"
     assert b.read_links(after) == before_links, "describe must not write links"
+    # The `SetView` op's zone has no backend-neutral way to inspect directly (the Fake
+    # has no views at all); but if describe had actually written a view definition,
+    # `refresh_views()` would find something to repair, so its being a no-op is
+    # indirect evidence describe did not write there either.
+    assert b.refresh_views() == [], "describe must not have left anything for refresh_views() to repair"
 
 
 def check_system_attributes_and_hand_edit_overwrite(b: StorageBackend):
@@ -136,36 +144,43 @@ def check_system_attributes_and_hand_edit_overwrite(b: StorageBackend):
 
 
 def check_memberships_add_before_remove(b: StorageBackend):
+    """§4.2: additions precede removals specifically because the opposite order can
+    cost a note its last branch — which on a real backend deletes the note *and its
+    children*. Pin the note id and system children across the membership change and
+    assert they survive; that catches the actual failure mode (the note coming back
+    as a different note, or missing its children, because it was deleted and
+    recreated) for *any* reporting order, unlike asserting a report-string format.
+    (An earlier version of this check asserted `OpResult.detail`'s `"branch+"`/
+    `"branch-"` substring order instead; that was reverted — a backend that genuinely
+    removes first and adds second but *reports* "branch+" before "branch-" passes it,
+    and `OpResult.detail` has no documented cross-backend format to begin with. See
+    `tests/conformance/test_fake.py` for that assertion kept as Fake-only.)"""
     lib = b.open()
     b.apply(_seed_plan(), {}, None)
     other = Ref("source_container", "spotify:pl2")
     b.apply([Create(other, "White", "<p/>", {"identity": other.identity, "provider": "spotify", "providerRole": "source",
                                               "containerNoun": "playlist", "containerId": "pl2", "containerName": "White"}, Memberships())], {}, None)
+    before = b.find("song", SONG.identity)
     m = Memberships(album=ALBUM, artists=(ARTIST,), wanted_in=(other,), playable_in=(LIB,))
     rep = b.apply([SetMemberships(SONG, m)], {}, None)
     assert rep[0].action == "updated"
-    assert b.find("song", SONG.identity).memberships == m
+    after = b.find("song", SONG.identity)
+    assert after.note_id == before.note_id, "the note must survive a membership change under its own id"
+    assert after.system_children == before.system_children, "the note's system children must survive a membership change"
+    assert after.memberships == m
     if Capability.MULTI_PARENT in lib.capabilities:
-        parents = b.parents_of(b.find("song", SONG.identity).note_id)     # test hook, every backend provides it
+        parents = b.parents_of(after.note_id)     # test hook, every backend provides it
         assert parents == {lib.roles["songs"], b.find("album", ALBUM.identity).note_id, b.find("artist", ARTIST.identity).note_id,
                            b.find("source_container", other.identity).note_id, b.find("library_container", LIB.identity).note_id}
-        # §4.2: additions precede removals within one op. This op both adds (`other`,
-        # `LIB`) and removes (`SRC`) a branch, so a backend that reports what it
-        # changed in the order it changed it will show every addition before any
-        # removal — today `OpResult.detail`'s change-name ordering is the only
-        # evidence of that; Task 19/24 may redesign `detail`'s format, at which point
-        # this assertion needs a new signal, but it is what exists to check today.
-        if "branch-" in rep[0].detail:
-            assert rep[0].detail.index("branch+") < rep[0].detail.index("branch-")
     rep = b.apply([SetMemberships(SONG, m)], {}, None)
     assert rep[0].action == "unchanged"
-    # the canonical home branch survives an empty memberships record — and is the
-    # *only* survivor, not merely "the note still exists" (which a backend that drops
-    # every branch including home, then recreates the note under a new one, would
-    # also satisfy).
+    # the canonical home branch survives an empty memberships record — pinning
+    # note_id/system_children (not just "the note still exists") catches a backend
+    # that drops every branch including home and recreates the note under a new id.
+    before2 = b.find("song", SONG.identity)
     b.apply([SetMemberships(SONG, Memberships())], {}, None)
     song = b.find("song", SONG.identity)
-    assert song is not None
+    assert song is not None and song.note_id == before2.note_id and song.system_children == before2.system_children
     if Capability.MULTI_PARENT in lib.capabilities:
         assert b.parents_of(song.note_id) == {lib.roles["songs"]}, "the canonical home branch must be the only survivor"
 
@@ -262,17 +277,21 @@ def check_lock(b: StorageBackend):
 
 def check_views_and_refresh(b: StorageBackend):
     """`refresh_views()` must actually repair a broken view, not merely return
-    something list-shaped — `isinstance(touched, list)` alone passes a `refresh_views`
-    that does nothing and returns `[]`."""
+    something list-shaped and name a role — a `refresh_views` that lies (always
+    reports `"pipeline"` touched, whether or not anything was actually broken) passed
+    the previous version of this check, which never looked before corrupting. Bracket
+    the corruption: nothing broken → nothing touched; corrupt → exactly that one role
+    touched; repaired → nothing touched again. A lying implementation fails the first
+    and third."""
     lib = b.open()
     b.apply(_seed_plan(), {}, None)
     if Capability.COLLECTION_VIEWS in lib.capabilities:
+        assert b.refresh_views() == [], "nothing is broken yet; refresh must not report a repair it didn't make"
         b.corrupt_view("pipeline")                                     # test hook: break a view definition
-        touched = b.refresh_views()
-        assert isinstance(touched, list) and "pipeline" in touched, "refresh must actually repair a broken view"
+        assert b.refresh_views() == ["pipeline"], "refresh must actually repair exactly the broken view"
+        assert b.refresh_views() == [], "once repaired, refresh must have nothing left to do"
     else:
-        touched = b.refresh_views()
-        assert touched == [], "nothing to repair: this backend has no view mechanism to switch off"
+        assert b.refresh_views() == [], "nothing to repair: this backend has no view mechanism to switch off"
     assert b.open().roles == lib.roles, "refresh recreates labels, never notes the owner may have arranged"
     assert b.find("song", SONG.identity) is not None, "refresh must never disturb real content notes"
 
@@ -316,25 +335,29 @@ def check_observer_fires_during_apply_in_plan_order(b: StorageBackend):
     can do that. A backend that collects results and fires the observer only at the
     end (rather than synchronously, mid-apply) breaks that guarantee silently, since
     every other check in this suite calls `apply(plan, {}, None)` and never exercises
-    an observer at all."""
+    an observer at all.
+
+    Checked by making the observer self-referential rather than by inferring
+    batching from whether a later ref is already `find()`-able: that inference is
+    defeated by a backend that batches calls to the end *and* has `find()` lag — the
+    Trilium condition this suite's own `hide_from_find` documents — so it would never
+    fire for exactly the backend most likely to batch. Instead: `created()` for the
+    k-th create must observe exactly k-1 prior `applied()` calls, which holds
+    regardless of `find()`'s behaviour."""
     b.open()
 
     class _Recorder:
         def __init__(self):
             self.created_refs: list[Ref] = []
             self.children_for_song: dict[str, str] | None = None
-            self.batched = False
+            self.applied_before_each_create: list[int] = []
             self.applied_actions: list[str] = []
 
         def created(self, op, note_id, children):
             self.created_refs.append(op.ref)
+            self.applied_before_each_create.append(len(self.applied_actions))
             if op.ref == SONG:
                 self.children_for_song = dict(children)
-            elif b.find("song", SONG.identity) is not None:
-                # SONG is created last in _seed_plan(); if it is already findable while
-                # we are still being told about an earlier create, every create ran
-                # before any observer call — i.e. the observer was batched at the end.
-                self.batched = True
 
         def applied(self, result):
             self.applied_actions.append(result.action)
@@ -342,7 +365,8 @@ def check_observer_fires_during_apply_in_plan_order(b: StorageBackend):
     rec = _Recorder()
     rep = b.apply(_seed_plan(), {}, rec)
     assert rec.created_refs == [ALBUM, ARTIST, SRC, LIB, SONG], "created() must fire once per create, in plan order"
-    assert not rec.batched, "created() must fire synchronously, not batched at the end"
+    assert rec.applied_before_each_create == [0, 1, 2, 3, 4], \
+        "created() for the k-th create must fire after exactly k-1 applied() calls, not batched at the end"
     assert rec.children_for_song is not None and set(rec.children_for_song) == {SYNC_DETAILS, LINKS}
     assert rec.applied_actions == [r.action for r in rep] == ["created"] * 5
 
@@ -372,9 +396,56 @@ def check_known_map_resumes_without_find(b: StorageBackend):
     assert rep3[0].action == "refused"
 
 
+def check_create_resumes_via_known_without_find(b: StorageBackend):
+    """§2.11/§8: a resumed sync must not duplicate a note. The previous version of
+    `check_known_map_resumes_without_find` exercised `known` only through
+    `SetSystemAttributes`; `Create` is the op that actually matters here, and a
+    backend whose `_create` consults `find()` without ever checking `known` first
+    will duplicate the note on resume — `known` names a note `find()` cannot
+    currently see (the documented search-lag condition), so `Create` sees nothing via
+    `find()`, falls through, and creates a second note under the same identity.
+    Exercises both `apply` and `describe`, since `describe`'s own docstring makes the
+    identical promise about `known`."""
+    b.open()
+    rep = b.apply(_seed_plan(), {}, None)
+    note_id = rep[-1].note_id                                            # SONG's note id
+    song_create = _seed_plan()[-1]
+    b.hide_from_find(note_id)                                            # test hook: simulate search lag
+    baseline = len(b.list("song"))                                       # the hidden note is excluded from list() too
+
+    describe_rep = b.describe([song_create], {SONG: note_id})
+    assert describe_rep[0].action == "existing" and describe_rep[0].note_id == note_id, \
+        "describe must consult known before find(), exactly like apply"
+    assert len(b.list("song")) == baseline, "describe must not create either"
+
+    rep2 = b.apply([song_create], {SONG: note_id}, None)
+    assert rep2[0].action == "existing" and rep2[0].note_id == note_id, \
+        "a Create for a ref known already exists must never fall through to find()"
+    assert len(b.list("song")) == baseline, "a resumed create must never duplicate the note"
+
+
+def check_unknown_attribute_is_refused_not_crashed(b: StorageBackend):
+    """An attribute name absent from SCHEMA (a stale key from a diff, a typo) must
+    refuse the op cleanly — never crash the whole sync, and never silently vanish."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    other = Ref("source_container", "spotify:pl4")
+    rep = b.apply([Create(other, "Bogus", "<p/>", {"identity": other.identity, "provider": "spotify", "providerRole": "source",
+                                                     "containerNoun": "playlist", "containerId": "pl4", "containerName": "Bogus",
+                                                     "notARealAttribute": "x"}, Memberships())], {}, None)
+    assert rep[0].action == "refused" and "notARealAttribute" in rep[0].detail
+    assert b.find("source_container", other.identity) is None, "a refused create must write nothing"
+    rep2 = b.apply([SetSystemAttributes(SONG, {"identity": SONG.identity, "notARealAttribute": "x"})], {}, None)
+    assert rep2[0].action == "refused" and "notARealAttribute" in rep2[0].detail
+    rep3 = b.apply([SetStatus(SONG, "sourced", "agent", {"notARealAttribute": "x"}, "boom")], {}, None)
+    assert rep3[0].action == "refused" and "notARealAttribute" in rep3[0].detail
+
+
 ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_observer_fires_during_apply_in_plan_order,
-              check_known_map_resumes_without_find, check_describe_never_writes, check_describe_never_writes_any_op_type,
+              check_known_map_resumes_without_find, check_create_resumes_via_known_without_find,
+              check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone, check_lock,
-              check_views_and_refresh, check_config_create_and_list, check_list_is_sorted_by_identity]
+              check_views_and_refresh, check_config_create_and_list, check_list_is_sorted_by_identity,
+              check_unknown_attribute_is_refused_not_crashed]

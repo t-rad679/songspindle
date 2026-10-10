@@ -181,8 +181,17 @@ class FakeBackend(StorageBackend):
                       has_template=bool(n.relation_targets("template")))
 
     def list(self, type_: str) -> list[Record]:
-        ids = [note_id for (t, _), note_id in self._identity_index.items()
-               if t == type_ and note_id not in self._hidden_from_find]
+        # Deliberately NOT derived from `_identity_index`: that index is keyed
+        # (type, identity) and so holds at most one note per identity by construction
+        # — it would silently collapse two real notes sharing an identity (a duplicate,
+        # exactly the bug `check_create_find_and_list`'s `len(...) == 1` and
+        # `check_config_create_and_list`'s `len(...) == 2` exist to catch) into one.
+        # `list()` is called once per sync, not once per item, so an O(N) scan over the
+        # note store here is the right trade — `find`/`_child_by_title` keep the index
+        # because they ARE in the hot, once-per-item path.
+        tmpl = self.roles.get(f"template:{type_}")
+        ids = [n.note_id for n in self.notes.values()
+               if tmpl in n.relation_targets("template") and n.note_id not in self._hidden_from_find]
         return sorted((self._record(self.notes[nid], type_) for nid in ids), key=lambda r: (r.identity, r.note_id))
 
     def find(self, type_: str, identity: str) -> Record | None:
@@ -304,10 +313,33 @@ class FakeBackend(StorageBackend):
                 self.op_count += 1
         return changed
 
+    def _unknown_attribute(self, type_: str, attrs: dict[str, Any]) -> str | None:
+        """Return the first name in `attrs` that `attr_def` cannot resolve for `type_`,
+        or `None` if every name is known. A stale key (a typo, a diff carrying a field
+        the current schema dropped) must refuse the op, never crash the sync
+        (`V.canonical_attributes` raises `ValueError` on exactly this) and never
+        silently vanish (a wrong-*zone* but otherwise known name, e.g. a system
+        attribute hit by `_set_status`'s owner-only filter, is NOT this — that is a
+        deliberate, documented drop, not an unknown name)."""
+        for name in attrs:
+            if V.attr_def(type_, name) is None:
+                return name
+        return None
+
     def _create(self, op: Create, known: dict[Ref, str]) -> OpResult:
+        # §2.11/§8: a resumed run must not duplicate a note. `known` is the caller's
+        # own record that this ref was already created — possibly moments ago, by an
+        # earlier op in the same plan, before the backend's own search has caught up
+        # (§4.2) — and must be consulted directly, never only as a fallback behind
+        # `find()`.
+        if op.ref in known and known[op.ref] in self.notes:
+            return OpResult(op, "existing", known[op.ref], "known names this ref; nothing created")
         existing = self.find(op.ref.type, op.ref.identity)
         if existing:
             return OpResult(op, "existing", existing.note_id, "find() returned a note; nothing created")
+        bad_attr = self._unknown_attribute(op.ref.type, op.attributes)
+        if bad_attr is not None:
+            return OpResult(op, "refused", None, f"{op.ref.type} has no attribute {bad_attr!r}")
         bad = self._unresolvable_membership_target(op.ref.type, op.memberships, known)
         if bad is not None:
             # Refuse the whole create and write nothing: a note that exists with its
@@ -317,7 +349,7 @@ class FakeBackend(StorageBackend):
             # properly once the target exists.
             return OpResult(op, "refused", None, f"memberships: no {bad.type} with identity {bad.identity}")
         home = self.roles[TYPE_ROLES[op.ref.type]]
-        n = self._new(op.title, home, mime=op.mime, content=op.body)
+        n = self._new(op.title, home, type_="code" if op.mime == "application/json" else "text", mime=op.mime, content=op.body)
         n.relations.append(("template", self.roles[f"template:{op.ref.type}"]))
         self._write_attrs(n, op.ref.type, {**op.attributes, V.IDENTITY_LABEL: op.ref.identity}, None)
         self._identity_index[(op.ref.type, op.ref.identity)] = n.note_id
@@ -334,6 +366,9 @@ class FakeBackend(StorageBackend):
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        bad_attr = self._unknown_attribute(op.ref.type, op.attributes)
+        if bad_attr is not None:
+            return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
         changed = self._write_attrs(self.notes[nid], op.ref.type, op.attributes, zone)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
 
@@ -430,13 +465,18 @@ class FakeBackend(StorageBackend):
         """Zone `transition` (§4.2/§9.4): the only owner-attribute write after creation.
         Filter to `Zone.OWNER` exactly as `_set_attributes` filters to `Zone.SYSTEM` — the
         two zones must stay disjoint, so a system key handed to `extra` (by mistake, or by
-        a future caller) is silently ignored rather than clobbering a system attribute."""
+        a future caller) is silently ignored rather than clobbering a system attribute.
+        A name `attr_def` cannot resolve *at all* is a different problem (a stale key,
+        not a wrong-zone key) and refuses the op instead — see `_unknown_attribute`."""
         nid = self._resolve(op.ref, known)
         if nid is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        n = self.notes[nid]
         attrs = {"status": op.status, **op.extra}
-        owner_attrs = {k: v for k, v in attrs.items() if (d := V.attr_def(op.ref.type, k)) and d.zone is V.Zone.OWNER}
+        bad_attr = self._unknown_attribute(op.ref.type, attrs)
+        if bad_attr is not None:
+            return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
+        n = self.notes[nid]
+        owner_attrs = {k: v for k, v in attrs.items() if V.attr_def(op.ref.type, k).zone is V.Zone.OWNER}
         changed = []
         for k, v in V.canonical_attributes(op.ref.type, owner_attrs).items():
             # `v` may be a list (a multi-valued owner attribute, e.g. `ownerTag`); write

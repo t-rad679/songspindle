@@ -93,7 +93,10 @@ class OpResult:
     op: Op
     action: str
     note_id: str | None = None
-    detail: str = ""
+    detail: str = ""        # free-form, backend-specific context for describe_line() and
+                             # human-facing reports; no cross-backend format is guaranteed
+                             # for its contents (e.g. no stable change-name vocabulary), so
+                             # nothing should parse it to prove a behavioural invariant
 
 
 PlanReport = list[OpResult]
