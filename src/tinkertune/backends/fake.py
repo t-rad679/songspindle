@@ -1,0 +1,482 @@
+"""In-memory Storage Backend (§4.3): declares every capability, lets tests switch any off,
+optionally persists to a JSON file so CLI tests can run commands as separate invocations."""
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, Library, LibrarySpec, LinksDoc,
+                                           LockInfo, PlanObserver, StorageBackend)
+from tinkertune.core import values as V
+from tinkertune.core.features import Capability
+from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships,
+                                  SetStatus, SetSystemAttributes, SetSystemNote, SetView)
+from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
+from tinkertune.errors import LockedError
+
+ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceContainers": "source_container",
+              "libraryContainers": "library_container", "providers": "provider", "pairs": "pair", "tagMappings": "tag_mapping",
+              "crateRules": "crate_rule", "bindings": "binding"}
+TYPE_ROLES = {v: k for k, v in ROLE_TYPES.items()}
+LINK_KEY_URL = "url"
+
+
+@dataclass
+class FakeNote:
+    note_id: str
+    title: str
+    type: str = "text"
+    mime: str = "text/html"
+    content: str = ""
+    labels: list[tuple[str, str, bool]] = field(default_factory=list)      # (name, value, inheritable)
+    relations: list[tuple[str, str]] = field(default_factory=list)         # (name, target note id)
+    parents: list[str] = field(default_factory=list)                        # branch order = creation order
+    collapsed: bool = False
+
+    def label_values(self, name: str) -> list[str]:
+        return [v for n, v, _ in self.labels if n == name]
+
+    def relation_targets(self, name: str) -> tuple[str, ...]:
+        return tuple(t for n, t in self.relations if n == name)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class FakeBackend(StorageBackend):
+    name = "fake"
+
+    def __init__(self, path: Path | None = None, capabilities: frozenset[Capability] = frozenset(Capability), version: str = "fake-1"):
+        self.path = Path(path) if path else None
+        self.caps = frozenset(capabilities)
+        self.version = version
+        self.notes: dict[str, FakeNote] = {}
+        self.library_id: str | None = None
+        self.roles: dict[str, str] = {}
+        self.op_count = 0                      # for the timing test
+        if self.path and self.path.exists():
+            self._load()
+
+    # ── persistence ──
+    def _save(self) -> None:
+        if not self.path:
+            return
+        data = {"library_id": self.library_id, "roles": self.roles, "caps": sorted(c.value for c in self.caps),
+                "notes": {k: asdict(n) for k, n in self.notes.items()}}
+        self.path.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+
+    def _load(self) -> None:
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        self.library_id, self.roles = data["library_id"], data["roles"]
+        self.caps = frozenset(Capability(c) for c in data["caps"])
+        self.notes = {k: FakeNote(**{**n, "labels": [tuple(x) for x in n["labels"]], "relations": [tuple(x) for x in n["relations"]]})
+                      for k, n in data["notes"].items()}
+
+    # ── primitives ──
+    def _new(self, title: str, parent: str | None, type_: str = "text", mime: str = "text/html", content: str = "",
+             collapsed: bool = False) -> FakeNote:
+        n = FakeNote(uuid.uuid4().hex[:12], title, type_, mime, content, parents=[parent] if parent else [], collapsed=collapsed)
+        self.notes[n.note_id] = n
+        self.op_count += 1
+        return n
+
+    def _set_label(self, n: FakeNote, name: str, value: str) -> None:
+        n.labels = [l for l in n.labels if l[0] != name] + [(name, value, False)]
+
+    def _descendants(self, root: str) -> list[FakeNote]:
+        out, stack = [], [root]
+        while stack:
+            pid = stack.pop()
+            for n in self.notes.values():
+                if pid in n.parents and n not in out:
+                    out.append(n)
+                    stack.append(n.note_id)
+        return out
+
+    def _of_type(self, type_: str) -> list[FakeNote]:
+        tmpl = self.roles.get(f"template:{type_}")
+        return [n for n in self._descendants(self.library_id) if tmpl in n.relation_targets("template")]
+
+    def _child_by_title(self, parent: str, title: str) -> FakeNote | None:
+        for n in self.notes.values():
+            if parent in n.parents and n.title == title and n.label_values(V.SYSTEM_LABEL) != []:
+                return n
+        return None
+
+    # ── interface: open / read ──
+    def open(self) -> Library:
+        if not self.library_id:
+            raise RuntimeError("fake backend has no library; call setup()")
+        return Library("fake", self.library_id, self.notes[self.library_id].title, self.caps, self.version, dict(self.roles))
+
+    def _record(self, n: FakeNote, type_: str) -> Record:
+        attrs: dict[str, Any] = {}
+        for name in dict.fromkeys(l[0] for l in n.labels):
+            d = V.attr_def(type_, name)
+            if d is None:
+                continue
+            vals = n.label_values(name)
+            attrs[name] = V.parse(d, vals if d.multi else vals[0])
+        rel_names = V.RELATIONS[type_]
+        rels = {name: n.relation_targets(name) for name in rel_names}
+        mem = Memberships()
+        if type_ in V.CONTENT_TYPES:
+            def refs(name: str, t: str | tuple[str, ...]) -> tuple[Ref, ...]:
+                out = []
+                for tid in rels.get(name, ()):
+                    tn = self.notes.get(tid)
+                    if tn is None:
+                        continue
+                    for tt in ((t,) if isinstance(t, str) else t):
+                        if self.roles.get(f"template:{tt}") in tn.relation_targets("template"):
+                            out.append(Ref(tt, tn.label_values(V.IDENTITY_LABEL)[0]))
+                return tuple(out)
+            album = refs("album", "album")
+            mem = Memberships(album=album[0] if album else None, artists=refs("artist", "artist"),
+                              wanted_in=refs("wantedIn", "source_container"), playable_in=refs("playableIn", "library_container"),
+                              paired=refs("pairedContainer", ("source_container", "library_container")) + refs("albumArtist", "artist"))
+            if type_ == "album":
+                mem = Memberships(artists=refs("albumArtist", "artist"))
+        children = {c.title: c.note_id for c in self.notes.values() if n.note_id in c.parents and c.label_values(V.SYSTEM_LABEL)}
+        return Record(type=type_, identity=attrs.get(V.IDENTITY_LABEL, n.title), note_id=n.note_id, title=n.title, attributes=attrs,
+                      memberships=mem, relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
+                      system_children=children, inheritable_labels=tuple(l[0] for l in n.labels if l[2]),
+                      has_template=bool(n.relation_targets("template")))
+
+    def list(self, type_: str) -> list[Record]:
+        return sorted((self._record(n, type_) for n in self._of_type(type_)), key=lambda r: (r.identity, r.note_id))
+
+    def find(self, type_: str, identity: str) -> Record | None:
+        for n in self._of_type(type_):
+            if n.label_values(V.IDENTITY_LABEL) == [identity]:
+                return self._record(n, type_)
+        return None
+
+    def read_links(self, record: Record) -> LinksDoc:
+        cid = record.system_children.get("Links")
+        if cid is None:
+            return LinksDoc(False, [], "no Links note")
+        try:
+            data = json.loads(self.notes[cid].content)
+            return LinksDoc(True, list(data["links"]))
+        except (ValueError, KeyError, TypeError) as exc:
+            return LinksDoc(False, [], f"Links note does not parse as JSON: {exc}")
+
+    # ── test hooks (every backend provides them for the conformance suite) ──
+    def parents_of(self, note_id: str) -> set[str]:
+        return set(self.notes[note_id].parents)
+
+    def read_system_note(self, ref: Ref, title: str) -> str | None:
+        owner = self._resolve(ref, {})
+        c = self._child_by_title(owner, title) if owner else None
+        return c.content if c else None
+
+    def corrupt_links(self, ref: Ref) -> None:
+        c = self._child_by_title(self._resolve(ref, {}), "Links")
+        c.content = "{not json"
+        self._save()
+
+    # ── interface: write plan ──
+    def _resolve(self, ref: Ref, known: dict[Ref, str]) -> str | None:
+        if ref == LIBRARY_REF:
+            return self.library_id
+        if ref in known and known[ref] in self.notes:
+            return known[ref]
+        r = self.find(ref.type, ref.identity)
+        return r.note_id if r else None
+
+    def describe(self, plan: list[Op]) -> PlanReport:
+        snapshot = (json.dumps({k: asdict(n) for k, n in self.notes.items()}, sort_keys=True), self.op_count)
+        try:
+            return self._run(plan, {}, None, dry=True)
+        finally:
+            self.notes = {k: FakeNote(**{**n, "labels": [tuple(x) for x in n["labels"]], "relations": [tuple(x) for x in n["relations"]]})
+                          for k, n in json.loads(snapshot[0]).items()}
+            self.op_count = snapshot[1]
+
+    def apply(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None = None) -> PlanReport:
+        try:
+            return self._run(plan, dict(known), observer, dry=False)
+        finally:
+            self._save()
+
+    def _run(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None, dry: bool) -> PlanReport:
+        report: PlanReport = []
+        for op in plan:
+            if isinstance(op, Create):
+                r = self._create(op, known)
+                if r.action == "created":
+                    known[op.ref] = r.note_id
+                    if observer and not dry:
+                        observer.created(op, r.note_id, {c.title: c.note_id for c in self.notes.values()
+                                                         if r.note_id in c.parents and c.label_values(V.SYSTEM_LABEL)})
+            elif isinstance(op, SetSystemAttributes):
+                r = self._set_attributes(op, known, zone=V.Zone.SYSTEM)
+            elif isinstance(op, SetMemberships):
+                r = self._set_memberships(op, known)
+            elif isinstance(op, SetSystemNote):
+                r = self._set_system_note(op, known)
+            elif isinstance(op, SetStatus):
+                r = self._set_status(op, known)
+            elif isinstance(op, AppendLink):
+                r = self._append_link(op, known)
+            elif isinstance(op, RejectLink):
+                r = self._reject_link(op, known)
+            elif isinstance(op, SetView):
+                r = OpResult(op, "unchanged", None, "fake has no views")
+            else:  # pragma: no cover
+                raise TypeError(op)
+            report.append(r)
+            if observer and not dry:
+                observer.applied(r)
+        return report
+
+    def _write_attrs(self, n: FakeNote, type_: str, attrs: dict[str, Any], zone: V.Zone | None) -> list[str]:
+        """Rewrite the labels of `zone` (None = both) to exactly `attrs`; return changed names."""
+        desired = V.canonical_attributes(type_, {k: v for k, v in attrs.items() if zone is None or V.attr_def(type_, k).zone is zone})
+        changed = []
+        names = {l[0] for l in n.labels if (d := V.attr_def(type_, l[0])) and (zone is None or d.zone is zone)} | set(desired)
+        for name in sorted(names):
+            d = V.attr_def(type_, name)
+            want = desired.get(name)
+            want_list = want if isinstance(want, list) else ([want] if want is not None else [])
+            if n.label_values(name) != want_list:
+                changed.append(name)
+                n.labels = [l for l in n.labels if l[0] != name] + [(name, v, False) for v in want_list]
+                self.op_count += 1
+        return changed
+
+    def _create(self, op: Create, known: dict[Ref, str]) -> OpResult:
+        existing = self.find(op.ref.type, op.ref.identity)
+        if existing:
+            return OpResult(op, "existing", existing.note_id, "find() returned a note; nothing created")
+        home = self.roles[TYPE_ROLES[op.ref.type]]
+        n = self._new(op.title, home, content=op.body)
+        n.relations.append(("template", self.roles[f"template:{op.ref.type}"]))
+        self._write_attrs(n, op.ref.type, {**op.attributes, V.IDENTITY_LABEL: op.ref.identity}, None)
+        for child in op.children:
+            c = self._new(child.title, n.note_id, "code" if child.mime == "application/json" else "text", child.mime, child.content)
+            self._set_label(c, V.SYSTEM_LABEL, "")
+            self._set_label(c, "archived", "")
+        known[op.ref] = n.note_id
+        self._render_memberships(n, op.ref.type, op.memberships, known)
+        return OpResult(op, "created", n.note_id, "")
+
+    def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], zone: V.Zone) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        changed = self._write_attrs(self.notes[nid], op.ref.type, op.attributes, zone)
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
+
+    def _render_memberships(self, n: FakeNote, type_: str, m: Memberships, known: dict[Ref, str]) -> list[str]:
+        changed: list[str] = []
+        home = self.roles[TYPE_ROLES[type_]]
+        by_rel = m.by_relation()
+        if type_ == "album":
+            by_rel = {"albumArtist": m.artists}
+        for rel, refs in by_rel.items():
+            if rel not in V.RELATIONS[type_]:
+                continue
+            want = tuple(t for t in (self._resolve(r, known) for r in refs) if t)
+            if n.relation_targets(rel) != want:
+                changed.append(rel)
+                n.relations = [x for x in n.relations if x[0] != rel] + [(rel, t) for t in want]
+                self.op_count += 1
+        if Capability.MULTI_PARENT in self.caps and type_ == "song":
+            want_parents = [home] + [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in n.relation_targets(rel)]
+            for p in want_parents:                          # additions first
+                if p not in n.parents:
+                    n.parents.append(p)
+                    changed.append("branch+")
+                    self.op_count += 1
+            for p in list(n.parents):                       # then removals; the home branch is never removed
+                if p not in want_parents and p != home:
+                    if len(n.parents) == 1:
+                        raise RuntimeError("refusing to remove the last branch")
+                    n.parents.remove(p)
+                    changed.append("branch-")
+                    self.op_count += 1
+        return changed
+
+    def _set_memberships(self, op: SetMemberships, known: dict[Ref, str]) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        changed = self._render_memberships(self.notes[nid], op.ref.type, op.memberships, known)
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
+
+    def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str]) -> OpResult:
+        owner = self._resolve(op.ref, known)
+        if owner is None:
+            return OpResult(op, "refused", None, f"no owner note for {op.ref}")
+        c = self._child_by_title(owner, op.title)
+        if c is None:
+            c = self._new(op.title, owner, "code" if op.mime == "application/json" else "text", op.mime, op.content)
+            self._set_label(c, V.SYSTEM_LABEL, "")
+            if op.ref != LIBRARY_REF:
+                self._set_label(c, "archived", "")
+            return OpResult(op, "created", c.note_id, "")
+        if c.content == op.content:
+            return OpResult(op, "unchanged", c.note_id, "")
+        c.content = op.content
+        self.op_count += 1
+        return OpResult(op, "updated", c.note_id, "")
+
+    def _set_status(self, op: SetStatus, known: dict[Ref, str]) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        n = self.notes[nid]
+        attrs = {"status": op.status, **op.extra}
+        changed = []
+        for k, v in V.canonical_attributes(op.ref.type, attrs).items():
+            if n.label_values(k) != [v]:
+                self._set_label(n, k, v)
+                changed.append(k)
+                self.op_count += 1
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
+
+    def _links_note(self, ref: Ref, known: dict[Ref, str]) -> tuple[FakeNote | None, dict | None, str]:
+        owner = self._resolve(ref, known)
+        if owner is None:
+            return None, None, f"no {ref.type} with identity {ref.identity}"
+        c = self._child_by_title(owner, "Links")
+        if c is None:
+            return None, None, "no Links note"
+        try:
+            data = json.loads(c.content)
+            data["links"]
+        except (ValueError, KeyError, TypeError) as exc:
+            return c, None, f"Links note does not parse as JSON ({exc}); refusing to overwrite it"
+        return c, data, ""
+
+    def _append_link(self, op: AppendLink, known: dict[Ref, str]) -> OpResult:
+        from tinkertune.core.links import normalize_url
+        c, data, err = self._links_note(op.ref, known)
+        if data is None:
+            return OpResult(op, "refused", c.note_id if c else None, err)
+        key = normalize_url(op.link["url"])
+        if any(normalize_url(l.get("url", "")) == key for l in data["links"]):
+            return OpResult(op, "unchanged", c.note_id, "already recorded")
+        data["links"].append(dict(op.link))
+        c.content = json.dumps(data, indent=2, ensure_ascii=False)
+        self.op_count += 1
+        return OpResult(op, "updated", c.note_id, "")
+
+    def _reject_link(self, op: RejectLink, known: dict[Ref, str]) -> OpResult:
+        from tinkertune.core.links import normalize_url
+        c, data, err = self._links_note(op.ref, known)
+        if data is None:
+            return OpResult(op, "refused", c.note_id if c else None, err)
+        key = normalize_url(op.url)
+        hits = [l for l in data["links"] if normalize_url(l.get("url", "")) == key]
+        if not hits:
+            return OpResult(op, "refused", c.note_id, f"no link with url {op.url}")
+        if all(l.get("status") == "rejected" and l.get("rejected_reason") == op.reason for l in hits):
+            return OpResult(op, "unchanged", c.note_id, "already rejected")
+        for l in hits:
+            l["status"], l["rejected_reason"] = "rejected", op.reason
+        c.content = json.dumps(data, indent=2, ensure_ascii=False)
+        self.op_count += 1
+        return OpResult(op, "updated", c.note_id, "")
+
+    # ── interface: setup / views / lock / config ──
+    def setup(self, spec: LibrarySpec) -> Library:
+        lib = self._new(spec.title, spec.parent_id)
+        self.library_id = lib.note_id
+        self._set_label(lib, "tinkertuneLibrary", "")
+        self._set_label(lib, "viewType", "dashboard")
+        cfg = self._new("TINKERTUNE", lib.note_id)
+        self.roles["config"] = cfg.note_id
+        tmpl = self._new("Templates", cfg.note_id)
+        self.roles["templates"] = tmpl.note_id
+        for t in V.CONTENT_TYPES + V.CONFIG_TYPES:
+            n = self._new(t.replace("_", " ").title(), tmpl.note_id)
+            self._set_label(n, "template", "")
+            self._set_label(n, V.TYPE_LABEL, t)
+            self.roles[f"template:{t}"] = n.note_id
+        for role, title in (("providers", "Providers"), ("pairs", "Pairs"), ("tagMappings", "Tag Mappings"),
+                            ("crateRules", "Crate Rules"), ("bindings", "Bindings")):
+            n = self._new(title, cfg.note_id)
+            self._set_label(n, "viewType", "table")
+            self.roles[role] = n.note_id
+        for role, title in (("songs", "Songs"), ("albums", "Albums"), ("artists", "Artists"),
+                            ("sourceContainers", "Source Containers"), ("libraryContainers", "Library Containers")):
+            n = self._new(title, lib.note_id, collapsed=True)
+            self._set_label(n, "viewType", "table")
+            self.roles[role] = n.note_id
+        p = self._new("Pipeline", lib.note_id, type_="search")
+        self._set_label(p, "searchString", f"#{V.TYPE_LABEL}=song")
+        self._set_label(p, "viewType", "board")
+        self._set_label(p, "board:groupBy", "status")
+        self.roles["pipeline"] = p.note_id
+        for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles")):
+            n = self._new(title, lib.note_id, type_="render")
+            self._set_label(n, V.SYSTEM_LABEL, "")
+            self.roles[role] = n.note_id
+        for role, title in (("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links")):
+            n = self._new(title, lib.note_id, content="<p>not yet</p>")
+            self._set_label(n, V.SYSTEM_LABEL, "")
+            self.roles[role] = n.note_id
+        for role in REQUIRED_ROLES:
+            assert role in self.roles, role
+        self._save()
+        return self.open()
+
+    def refresh_views(self) -> list[str]:
+        touched = []
+        for role, want in (("songs", "table"), ("albums", "table"), ("artists", "table"), ("pipeline", "board")):
+            n = self.notes[self.roles[role]]
+            if n.label_values("viewType") != [want]:
+                self._set_label(n, "viewType", want)
+                touched.append(role)
+        self._save()
+        return touched
+
+    def _lock_label(self) -> LockInfo | None:
+        vals = self.notes[self.library_id].label_values("tinkertuneLock")
+        if not vals:
+            return None
+        holder, _, exp = vals[0].partition("|")
+        return LockInfo(holder, exp)
+
+    def lock(self, holder: str, ttl_seconds: int) -> LockInfo:
+        cur = self._lock_label()
+        if cur and cur.holder != holder and cur.expires_at > _iso(_now()):
+            raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; `tinkertune unlock --force` clears a stale lock")
+        info = LockInfo(holder, _iso(_now() + timedelta(seconds=ttl_seconds)))
+        self._set_label(self.notes[self.library_id], "tinkertuneLock", f"{info.holder}|{info.expires_at}")
+        self._save()
+        return info
+
+    def unlock(self, holder: str, force: bool = False) -> None:
+        cur = self._lock_label()
+        if cur is None:
+            return
+        if cur.holder != holder and not force:
+            raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}")
+        n = self.notes[self.library_id]
+        n.labels = [l for l in n.labels if l[0] != "tinkertuneLock"]
+        self._save()
+
+    def lock_status(self) -> LockInfo | None:
+        return self._lock_label()
+
+    def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        n = self._new(title, self.roles[TYPE_ROLES[type_]])
+        n.relations.append(("template", self.roles[f"template:{type_}"]))
+        self._write_attrs(n, type_, attributes, None)
+        for rel, target in relations.items():
+            n.relations.append((rel, target))
+        self._save()
+        return n.note_id
