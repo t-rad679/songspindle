@@ -21,6 +21,11 @@ Weights renormalise over the signals the adapters declare: `scale = 100 / sum(we
 `container_recency` against a library with `artist_affinity` scores affinity 83.3 and recency 16.7. Every song records
 `scoreBasis` = `{provider, signals_available, weight_scale}`; scores with different bases are never compared, by the tool or by the owner.
 
+All four source-declared signals, including `container_recency`, are **opt-in**: a signal counts only when the source
+adapter's capabilities explicitly name it. (TuneTracker's reference scorer treated `container_recency` as opt-out —
+available unless a provider disabled it. Every adapter today, including the real Spotify adapter, declares it, so this
+changes nothing yet; it would matter the day a source adapter is added that cannot supply an `addedAt`.)
+
 ## Stability
 
 Signals refresh only on `fetch --signals` (saved tracks are cached seven days); `sync --freeze-scores` reuses the previous

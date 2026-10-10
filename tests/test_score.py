@@ -66,6 +66,24 @@ def test_tiers_and_order():
     assert [k[2] for k in keys] == ["MMM", "BBB", "AAA", "ZZZ"]
 
 
+def test_order_key_is_total_even_when_isrc_ties_or_is_missing():
+    """§2.3 requires a total order. `identity` used to be consulted only as a
+    substitute for a missing ISRC, so two records sharing an ISRC — or two that
+    both lack one — tied all the way through and fell back to sort stability.
+    `identity` is now an unconditional final element, reachable in both cases."""
+    same_isrc = sorted([
+        order_key(50, "B", "SAME00000001", "isrc:SAME00000001#second"),
+        order_key(50, "B", "SAME00000001", "isrc:SAME00000001#first"),
+    ])
+    assert [k[-1] for k in same_isrc] == ["isrc:SAME00000001#first", "isrc:SAME00000001#second"]
+
+    no_isrc = sorted([
+        order_key(50, "B", None, "key:zzz::tune"),
+        order_key(50, "B", None, "key:aaa::tune"),
+    ])
+    assert [k[-1] for k in no_isrc] == ["key:aaa::tune", "key:zzz::tune"]
+
+
 def test_score_is_pure_and_matches_hand_computation(world):
     tracks, groups, index = world
     affinity = artist_affinity_table([g.retained for g in groups.values()])

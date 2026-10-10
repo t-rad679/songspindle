@@ -63,7 +63,7 @@ def weight_scale(available: Iterable[Signal]) -> float:
     return 100.0 / total if total else 0.0
 
 
-# ── signal index built from state/<provider>/signals/*.json ──
+# ── signal index built from state/providers/<provider>/signals/*.json ──
 
 def _keys(rec: dict[str, Any]) -> set[str]:
     keys = {f"id:{rec.get('provider_item_id')}"}
@@ -146,7 +146,7 @@ def artist_affinity_table(library_records: list[dict[str, Any]], dedup_keys: Ite
 
 # §6.4: the period is part of the separator, not of the guest artist — `\bfeat\.?\b`
 # could never match it (no word boundary follows a dot), so `feat. X` split to `. X`,
-# which both duplicated X's artist note and made the file a dotfile Obsidian ignores.
+# which duplicated X's artist note under a leading-period key.
 _DISPLAY_SPLIT = re.compile(r",|&|/|\bx\b|\band\b|\b(?:feat|ft|featuring)\b\.?", re.IGNORECASE)
 
 
@@ -261,5 +261,11 @@ def score_track(
 
 
 def order_key(points: int, tier_name: str, isrc: str | None, identity: str) -> tuple:
-    """Deterministic queue order: tier, score desc, ISRC asc (§9.3)."""
-    return (["A", "B", "C", "D"].index(tier_name), -points, isrc or "~" + identity)
+    """Deterministic total order: tier, score desc, ISRC asc, then identity asc (§9.3).
+
+    `identity` is consulted unconditionally as the final element, not only as a
+    substitute when ISRC is missing, so two records that share an ISRC — or two
+    that both lack one — still resolve to a single order instead of falling
+    through to sort stability.
+    """
+    return (["A", "B", "C", "D"].index(tier_name), -points, isrc or "~", identity)
