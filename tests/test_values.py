@@ -135,24 +135,23 @@ def test_unreadable_enabled_is_excluded_from_attributes_and_reported(tmp_path):
     assert "enabled" not in r.attributes, "must not be coerced into a fabricated True/False"
 
 
-def test_unreadable_enabled_is_still_read_as_disabled_by_config_records_not_fixed_here(tmp_path):
-    """Bounds the guarantee honestly. `values.py` now never silently misreads an
-    `enabled` spelling as False (see the two tests above) — that is this task's fix,
-    and it is what makes every spelling the auditor actually reproduced (`''`, `'yes'`,
-    `'1'`, `'True'`, `'TRUE'`) parse correctly as True from now on, which is the destructive
-    case §brief actually hit.
+def test_unreadable_enabled_is_now_read_as_still_enabled_by_config_records(tmp_path):
+    """Defect A, closed (task-31): `values.py` never silently misreads an `enabled`
+    spelling as False (see the two tests above) — that was Task 30's fix, and it is
+    what makes every spelling the auditor actually reproduced (`''`, `'yes'`, `'1'`,
+    `'True'`, `'TRUE'`) parse correctly as True, closing the destructive case the
+    brief actually hit.
 
-    But for a spelling this reader cannot place in either accepted set (e.g. `'maybe'`),
-    the attribute is excluded from `Record.attributes` entirely (proven above) — and
-    `config/records.py` (owned by another agent right now; out of this task's file list:
-    `core/values.py`, `core/report.py` only) reads a MISSING `enabled` key the same as an
-    explicit False, at both `_pair` (line 135) and the `tag_mapping` loader (line 205):
-    `bool(a.get("enabled", False))`. So an unrecognised `enabled` IS reported (via
-    `_report_unreadable` → `cfg.problems`, asserted below) but is STILL treated as
-    disabled by `wanted_containers`/`enabled_pairs` — the full "cannot strip tags"
-    guarantee needs `config/records.py` to treat a `r.unreadable` `enabled` as "unknown,
-    do not disable" rather than defaulting it to False. Reported, not silently
-    worked around, per this task's brief."""
+    But for a spelling this reader cannot place in either accepted set (e.g.
+    `'maybe'`), the attribute is excluded from `Record.attributes` entirely (proven
+    above) — and `config/records.py`'s `_enabled()` (Task 31) now treats a
+    `r.unreadable` `enabled` as "still enabled" rather than defaulting it to False:
+    a flag gating destructive action (sync removing this mapping's tag values) has
+    no sane default, and silently choosing False is exactly the misread this task
+    closes. The owner is still told via `tinkertune validate` — `_report_unreadable`
+    already puts this note+attribute in `cfg.problems` regardless of which way the
+    flag reads — so this is "reported AND no longer disabling", not a silent
+    swallow either way."""
     b = FakeBackend(path=tmp_path / "fake.json")
     b.setup(LibrarySpec("Test Library", None))
     b.open()
@@ -161,40 +160,85 @@ def test_unreadable_enabled_is_still_read_as_disabled_by_config_records_not_fixe
 
     cfg = load_config(b)
     assert len(cfg.tag_mappings) == 1
-    assert cfg.tag_mappings[0].enabled is False, (
-        "documents the residual gap: config/records.py defaults a missing/unreadable "
-        "`enabled` to False, which this task cannot fix without touching that file"
+    assert cfg.tag_mappings[0].enabled is True, (
+        "an unreadable `enabled` must not be treated as disabled — there is no sane "
+        "default for a flag that gates a destructive action"
     )
     assert any("enabled" in p and "TM1" in p for p in cfg.problems), (
-        "the owner is at least told via `tinkertune validate`, even though the mapping "
-        "is still (silently, to `wanted_containers`) treated as disabled"
+        "the owner must still be told via `tinkertune validate`, even though the "
+        "mapping is no longer silently treated as disabled"
     )
 
 
-# ── Defect 3 (ownership-zone audit, F4) — reported, not fixed here. The provider-id
-# shape regex (`^[a-z][a-z0-9]*(TrackId|AlbumId|ArtistId|Path)$`) cannot distinguish a
-# genuine adapter id (`spotifyTrackId`) from a hand-added owner label that happens to
-# share the shape (`myPath`, `setPath`, `coverPath`, `x7Path`) without knowing which
-# adapter ids are actually configured — and that set is runtime config data
-# (`ProviderConfig.adapter`, read in `config/records.py`, itself an arbitrary owner-typed
-# string, not a fixed two-item set `values.py` could hardcode even if naming a provider
-# in `core/` were allowed, which it is not). `attr_def(type_, name)` has no parameter
-# for it, and every caller that could supply it (`backends/fake.py`, `backends/trilium/
-# backend.py`, `cli/setup.py`, `cli/index_cmd.py`, `core/plan.py`) is outside this task's
-# file list. These two tests record the CURRENT (unfixed) behaviour so the gap is visible
-# and tracked, rather than silently narrowing the pattern to make a test pass while the
-# defect survives.
+def test_never_written_enabled_still_defaults_to_disabled(tmp_path):
+    """Distinguishes the two input cases Defect A's fix must tell apart: an `enabled`
+    that was NEVER WRITTEN AT ALL is not the same as one written in a way this tool
+    cannot parse. A mapping/pair the owner never flipped on has nothing to misread —
+    defaulting the absent OPTIONAL field to False is an ordinary default, not a guess
+    about a value anyone actually wrote, and `r.unreadable` is correctly empty (no
+    attribute was written, so none failed to parse; nothing to report either)."""
+    b = FakeBackend(path=tmp_path / "fake.json")
+    b.setup(LibrarySpec("Test Library", None))
+    b.open()
+    b.create_config("tag_mapping", "TM2", {"tagValue": "color/blue"}, {"container": "placeholder-note-id"})
+
+    records = b.list("tag_mapping")
+    assert records[0].unreadable == (), "nothing was written, so nothing failed to parse"
+    cfg = load_config(b)
+    assert len(cfg.tag_mappings) == 1
+    assert cfg.tag_mappings[0].enabled is False, "a mapping never flipped on stays off by default"
+    assert not any("TM2" in p for p in cfg.problems), "a field nobody wrote is not a problem to report"
+
+
+# ── Defect C / ownership-zone audit F4 — fixed at task-31, at the CALLER, not here.
+# The provider-id shape regex (`^[a-z][a-z0-9]*(TrackId|AlbumId|ArtistId|Path)$`) cannot
+# by itself distinguish a genuine adapter id (`spotifyTrackId`) from a hand-added owner
+# label that happens to share the shape (`myPath`, `setPath`, `coverPath`, `x7Path`) —
+# only the caller, which alone knows which adapters are actually configured, can.
+# `attr_def(type_, name, known_adapters=None)` gained exactly one optional parameter:
+# `known_adapters` given (even an empty set) restricts the shape match to a prefix that
+# is one of those adapters; `None` (the default, used below with no third argument) is
+# the caller-agnostic shape-only fallback kept for callers with no such set to give
+# (`core/plan.py`, `cli/setup.py`, `backends/trilium/schema.py` — none of which classify
+# a note's EXISTING, possibly hand-added labels, so this fallback cannot misclassify
+# anything real there; read-only for this task). The two tests below still call bare
+# `attr_def(type_, name)` with no known-adapter set, so they correctly still show shape-
+# only classification for BOTH names — that is the documented, intentional fallback, not
+# the defect. The actual fix is end-to-end, at the two callers that classify a note's
+# real labels (`backends/fake.py`'s `_record`/`_write_attrs`, `backends/trilium/
+# backend.py`'s `_record`/`_set_attributes`), which now derive the real adapter set from
+# their own `provider` notes — see the tests further below that exercise `attr_def` WITH
+# a `known_adapters` set, and `tests/test_cli_sync.py`'s end-to-end sync test.
 def test_defect3_genuine_provider_id_shape_still_classifies_system():
     d = v.attr_def("song", "spotifyTrackId")
     assert d is not None and d.zone is v.Zone.SYSTEM
 
 
-def test_defect3_owner_label_sharing_the_provider_id_shape_is_still_misclassified_system():
+def test_bare_attr_def_with_no_known_adapters_still_falls_back_to_shape_only():
     for name in ("myPath", "setPath", "coverPath", "x7Path", "bandcampTrackId", "myTrackId"):
         d = v.attr_def("song", name)
         assert d is not None and d.zone is v.Zone.SYSTEM, (
-            f"{name!r}: documents Defect 3 surviving — a hand-added label matching the "
-            "provider-id SHAPE is still classified system (and so removed by rewrite-to-"
-            "exact) even though no provider named this; see this task's report for why a "
-            "real fix needs call-site changes outside core/values.py"
+            f"{name!r}: the caller-agnostic fallback (no known_adapters given) must keep "
+            "matching by shape alone, for the out-of-scope callers that have no "
+            "known-adapter set to give"
         )
+
+
+def test_attr_def_with_known_adapters_rejects_an_owner_label_sharing_the_shape():
+    """Defect C, the actual fix: given the real configured-adapter set, a name sharing
+    the provider-id SHAPE with no configured adapter must resolve to `None` — unclassified,
+    i.e. the owner's, exactly like any other name the schema does not know — never
+    guessed system from shape alone."""
+    known = frozenset({"spotify", "mixxx"})
+    for name in ("myPath", "setPath", "coverPath", "x7Path", "bandcampTrackId"):
+        assert v.attr_def("song", name, known) is None, f"{name!r} must not be classified system with no matching configured adapter"
+    # A genuine configured adapter's id label is still recognised and still SYSTEM.
+    d = v.attr_def("song", "spotifyTrackId", known)
+    assert d is not None and d.zone is v.Zone.SYSTEM
+    d2 = v.attr_def("song", "mixxxPath", known)
+    assert d2 is not None and d2.zone is v.Zone.SYSTEM
+    # An EMPTY known-adapter set (no providers configured at all) must reject every
+    # shape match, not fall back to "accept everything" — `known_adapters is not None`
+    # is the switch, not its truthiness.
+    for name in ("spotifyTrackId", "myPath"):
+        assert v.attr_def("song", name, frozenset()) is None

@@ -58,6 +58,7 @@ class TriliumBackend(StorageBackend):
         self._identity: dict[str, tuple[str, str] | None] = {}     # note id → (type, identity), or None if confirmed unresolvable
         self._children: dict[str, dict[str, str]] | None = None   # parent id → {title: child id}; None until a real bulk search has run
         self._pending_children: dict[str, dict[str, str]] = {}    # parent id → {title: child id}; this process's own creates, search-lag-proof
+        self._known_adapters_cache: frozenset[str] | None = None  # Defect C: memoised like `self._children`; see `_known_adapters`
 
     # ── open ──
     def open(self) -> Library:
@@ -319,12 +320,49 @@ class TriliumBackend(StorageBackend):
             self._identity[note_id] = (t, ident[0]["value"]) if (t and ident) else None
         return self._identity[note_id]
 
+    def _known_adapters(self) -> frozenset[str]:
+        """Defect C: the accepted prefix set for the provider-id SHAPE match
+        (`spotifyTrackId`, `mixxxPath`, …) — never a hardcoded guess, see
+        `values.attr_def`'s docstring. Derived from this backend's own `provider`
+        notes (their `adapter` label) over a live search, mirroring
+        `FakeBackend._known_adapters`; no caller outside this file needs to supply
+        it, so `core/plan.py`/`cli/setup.py` need no change for this fix to take
+        effect at the one place it matters: classifying a note's EXISTING,
+        possibly hand-added labels (`_record`, `_set_attributes`).
+
+        Memoised for the life of this backend instance, the same way
+        `self._children`/`self._identity` are — this gate's own
+        `test_system_children_are_archived_and_bulk_loaded` caps the ETAPI calls
+        a bulk `list()` may issue, and providers are configured before a sync
+        starts, never mid-sync, so a one-shot read per process is correct, not
+        a cache-invalidation risk. `create_config` clears it when it actually
+        adds a provider note, so `setup --add-provider` still sees its own
+        write without a process restart."""
+        if self._known_adapters_cache is None:
+            out = set()
+            for n in self._search(f"#{S.TYPE_LABEL}=provider", ancestor=self.library_id, fast=True):
+                if self._owns_template_label(n):
+                    continue
+                vals = self._labels(n, "adapter")
+                if vals:
+                    out.add(vals[0]["value"].strip().lower())
+            self._known_adapters_cache = frozenset(out)
+        return self._known_adapters_cache
+
     def _record(self, note: dict, type_: str) -> Record:
         attrs: dict[str, Any] = {}
         owned = self._owned(note)
         unreadable: list[str] = []
-        for name in dict.fromkeys(a["name"] for a in owned if a["type"] == "label"):
-            d = V.attr_def(type_, name)
+        names = list(dict.fromkeys(a["name"] for a in owned if a["type"] == "label"))
+        # Defect C: only pay for `_known_adapters()` (a real search) when this note
+        # actually has a label that could NEED it — `is_provider_id_shape` is a
+        # pure regex/SCHEMA check, no ETAPI call, so a note with none costs nothing
+        # extra. Keeps `test_system_children_are_archived_and_bulk_loaded`'s ETAPI
+        # call budget intact for a note (like that test's seed song) that carries
+        # no provider-id-shaped label at all.
+        known_adapters = self._known_adapters() if any(V.is_provider_id_shape(type_, name) for name in names) else frozenset()
+        for name in names:
+            d = V.attr_def(type_, name, known_adapters)
             if d is None:
                 continue
             vals = [a["value"] for a in owned if a["type"] == "label" and a["name"] == name]
@@ -684,8 +722,17 @@ class TriliumBackend(StorageBackend):
         note = self._note_or_placeholder(nid, dry, op.ref.type)
         if note is None:
             return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
-        desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k).zone is zone})
-        current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"])) and d.zone is zone}
+        # Defect C: `current_names` is built from the note's EXISTING owned labels, which
+        # can carry anything the owner hand-typed (`coverPath`, `myPath`) — unlike
+        # `desired`, which only ever carries names this backend's own caller computed.
+        # `known_adapters` is what lets `V.attr_def` tell a genuine configured adapter's
+        # id label apart from an owner label that merely shares its shape; fetched lazily
+        # (see `_record`) so this still costs nothing extra when neither side has a
+        # provider-id-shaped name in play.
+        candidates = set(op.attributes) | {a["name"] for a in self._owned(note) if a["type"] == "label"}
+        known_adapters = self._known_adapters() if any(V.is_provider_id_shape(op.ref.type, c) for c in candidates) else frozenset()
+        desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k, known_adapters).zone is zone})
+        current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"], known_adapters)) and d.zone is zone}
         changed = []
         for name in sorted(current_names | set(desired)):
             want = desired.get(name)
@@ -998,6 +1045,8 @@ class TriliumBackend(StorageBackend):
                 pos += 10
         for rel, target in relations.items():
             self.c.create_attribute(nid, "relation", rel, target)
+        if type_ == "provider":
+            self._known_adapters_cache = None  # Defect C: a freshly configured adapter must be seen, not stale-cached
         return nid
 
     # setup() and refresh_views() live in views.py (Task 11)

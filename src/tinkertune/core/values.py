@@ -131,12 +131,55 @@ def provider_id_labels(adapter: str) -> tuple[str, ...]:
     return tuple(f"{adapter}{suffix}" for suffix in ("TrackId", "AlbumId", "ArtistId", "Path"))
 
 
-def attr_def(type_: str, name: str) -> AttrDef | None:
+def is_provider_id_shape(type_: str, name: str) -> bool:
+    """A cheap, no-I/O pre-check for a caller that must classify a note's EXISTING
+    labels (`backends/fake.py`, `backends/trilium/backend.py`): true iff `name`
+    matches the provider-id SHAPE for `type_`, regardless of whether any adapter
+    is actually configured. A backend's own `known_adapters` set (Defect C) can
+    cost a real read (a live Trilium search, in the Trilium backend's case) —
+    this lets a caller skip that read entirely for the overwhelmingly common case
+    of a note with no provider-id-shaped label at all, and fetch the real set only
+    when a name that might need it is actually present. Never itself consults
+    `known_adapters` — a `True` here only means "ask", not "it is system"."""
+    if any(d.name == name for d in SCHEMA.get(type_, ())):
+        return False
+    m = _PROVIDER_ID.match(name)
+    return bool(m and m.group(2) in _PROVIDER_ID_TYPES.get(type_, ()))
+
+
+def attr_def(type_: str, name: str, known_adapters: Iterable[str] | None = None) -> AttrDef | None:
+    """Defect C (ownership-zone-audit F4 / task-30 report): the provider-id SHAPE
+    match below (`^[a-z][a-z0-9]*(TrackId|AlbumId|ArtistId|Path)$`) cannot by itself
+    tell a genuine adapter id (`spotifyTrackId`) from a hand-added owner label that
+    merely shares the shape (`myPath`, `coverPath`, `setPath`) — only the caller,
+    which alone knows which adapters are actually configured, can. `core/values.py`
+    must not learn a provider name itself (the independence gate matches plain
+    case-insensitive substrings in both directions — a literal `spotify`/`mixxx`
+    here would fail it, correctly), so the accepted set is never hardcoded; it is
+    passed in by whoever is classifying a REAL note's labels.
+
+    `known_adapters`, when given (even an empty set), restricts the shape match to
+    a prefix that is one of those adapters — a name sharing the shape with no
+    configured adapter resolves to `None` (unclassified, i.e. the owner's, same as
+    any other name the schema does not know) rather than being guessed system.
+
+    `None` (the default) is the caller-agnostic fallback: it matches by shape
+    alone, exactly as before this fix, for every call site that has no
+    known-adapter set to give and is out of this task's file scope
+    (`core/plan.py`, `cli/setup.py`, `backends/trilium/schema.py` — none of these
+    read or remove a note's EXISTING hand-added labels, so the shape-only fallback
+    cannot misclassify anything real there). The actual fix lives at the two call
+    sites that classify a note's existing, possibly hand-added labels —
+    `backends/fake.py`'s `_record`/`_write_attrs` and
+    `backends/trilium/backend.py`'s `_record`/`_set_attributes` — which now derive
+    the real adapter set from their own `provider` notes and pass it in here."""
     for d in SCHEMA.get(type_, ()):
         if d.name == name:
             return d
     m = _PROVIDER_ID.match(name)
     if m and m.group(2) in _PROVIDER_ID_TYPES.get(type_, ()):
+        if known_adapters is not None and m.group(1) not in known_adapters:
+            return None
         return AttrDef(name, T, S, multi=_PROVIDER_ID_MULTI[m.group(2)])
     return None
 

@@ -410,6 +410,62 @@ def check_unreadable_attribute_is_reported_not_raised(b: StorageBackend):
     assert found is not None and found.unreadable == ("rateLimitPerMinute",) and "rateLimitPerMinute" not in found.attributes
 
 
+def _owned_label_values(b: StorageBackend, note_id: str, name: str) -> list[str]:
+    """Test-only: read `name`'s raw OWNED label values straight off the note, the
+    same backend-reaching-in pattern `_drop_owned_relation` already uses — needed
+    because a hand-added label sharing the provider-id SHAPE with no configured
+    adapter (Defect C) is, by design, excluded from `Record.attributes` entirely
+    (unclassified, exactly like any other name the schema does not know), so there
+    is no way to observe its survival through the public `find()`/`list()` return
+    value alone."""
+    if hasattr(b, "notes"):                                   # FakeBackend
+        return b.notes[note_id].label_values(name)
+    note = b.c.get_note(note_id)                              # TriliumBackend (FakeEtapi or live)
+    return [a["value"] for a in note.get("attributes", [])
+            if a.get("noteId") == note_id and a["type"] == "label" and a["name"] == name]
+
+
+def check_hand_added_label_sharing_provider_id_shape_survives_system_rewrite(b: StorageBackend):
+    """Defect C (ownership-zone-audit F4 / task-30/31): a hand-added label matching
+    the provider-id SHAPE (`^[a-z][a-z0-9]*(TrackId|AlbumId|ArtistId|Path)$`) but
+    naming no configured adapter — `coverPath`, `myPath` — must survive the system
+    zone's rewrite-to-exact untouched, the same as any other name the schema does
+    not know. Before this task, `values.attr_def` recognised ANY name matching the
+    shape as SYSTEM zone regardless of whether a configured adapter used that
+    prefix, so both backends' rewrite-to-exact removal loop (scoped to "owned names
+    whose `attr_def` resolves AND whose zone matches") swept a hand-added `coverPath`
+    away on the very next `SetSystemAttributes`, with nothing to report (unclassified
+    is not unreadable).
+
+    A GENUINE configured adapter's id label (`spotifyTrackId`, here written by the
+    very same `SetSystemAttributes` this check exercises) must still classify system
+    and still be rewritten to exact — the fix must stop GUESSING at an unconfigured
+    prefix without stopping recognition of a real one."""
+    b.open()
+    b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+                                            "nouns": ["playlist"]}, {})
+    b.apply(_seed_plan(), {}, None)
+    song = b.find("song", SONG.identity)
+    b.corrupt_attribute(SONG, "coverPath", "/home/it/my-own-cover.jpg")
+    b.corrupt_attribute(SONG, "myPath", "/home/it/notes.txt")
+    # `SetSystemAttributes.attributes` is "the complete desired system set; absent
+    # means remove" — `identity` (system-zone) must be included or this rewrite
+    # would remove it along with everything else real sync code always supplies.
+    b.apply([SetSystemAttributes(SONG, {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "Majesty - CloZee Remix",
+                                        "artistNames": ["Apashe", "CloZee"], "score": 86, "tier": "A",
+                                        "spotifyTrackId": ["5smzWF1G7w8qbaK3Sv2Qzk"]})], {}, None)
+
+    after = b.find("song", SONG.identity)
+    assert after.attributes.get("spotifyTrackId") == ["5smzWF1G7w8qbaK3Sv2Qzk"], (
+        "a genuine configured adapter id must still classify system and be rewritten to exact"
+    )
+    assert _owned_label_values(b, song.note_id, "coverPath") == ["/home/it/my-own-cover.jpg"], (
+        "a hand-added label sharing the provider-id SHAPE with no configured adapter must "
+        "survive the system zone's rewrite-to-exact untouched"
+    )
+    assert _owned_label_values(b, song.note_id, "myPath") == ["/home/it/notes.txt"]
+
+
 def check_list_is_sorted_by_identity(b: StorageBackend):
     """`list()` is deterministic (§2.3): sorted by identity, not creation order."""
     b.open()
@@ -595,5 +651,6 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,
               check_unreadable_attribute_is_reported_not_raised,
+              check_hand_added_label_sharing_provider_id_shape_survives_system_rewrite,
               check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed,
               check_list_includes_note_that_lost_template_relation]

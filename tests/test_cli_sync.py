@@ -204,3 +204,70 @@ def test_sync_refuses_an_unavailable_library_root(project):
     assert "library_root_unavailable" in err
     assert "mount" in err.lower() and "fetch" in err.lower()
     assert _backend(project).list("song") == [], "no diff may be computed or applied from the refused snapshot"
+
+
+def test_sync_stdout_reports_an_existing_only_outcome_not_all_zero_counters(project):
+    """Defect B (task-30/31 residual): `core/sync.py`'s stdout counts line used to
+    hardcode exactly `created`/`updated`/`unchanged`/`refused`, omitting `"existing"` —
+    the action `core/plan.py`'s `Create` handler reports when a ref the index already
+    `known`s is absent from `current` (the F1 hand-edited-identity repro: the owner
+    edits a song's `identity` label by hand, so the next sync's diff can no longer find
+    it under its real identity, `build_plan` emits a `Create` for what looks like a new
+    note, and the backend's `_create` sees the ref is already `known` and returns
+    `"existing"`, writing nothing). The report FILE already rendered this (fixed in
+    Task 30); this is the terminal line the ownership-zone-audit actually quoted as
+    looking like nothing happened — `created: 0  updated: 0  unchanged: 0  refused: 0`
+    — even though a real operation occurred.
+    """
+    run(["sync"], project)
+    b = _backend(project)
+    song = next(s for s in b.list("song") if s.identity.startswith("isrc:"))
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "identity"] + [("identity", song.identity + "-TYPO", False)]
+    b._save()
+    code, out, err = run(["sync"], project)
+    assert code == 0, err
+    assert "existing: 1" in out, (
+        "the stdout counts line must name `existing` with its real count, not silently "
+        f"omit it while a real operation occurred: {out!r}"
+    )
+
+
+def test_hand_added_cover_path_survives_sync_while_a_real_provider_id_is_rewritten(project):
+    """Defect C (ownership-zone-audit F4 / task-30/31 residual): a hand-added label
+    matching the provider-id SHAPE (`^[a-z][a-z0-9]*(TrackId|AlbumId|ArtistId|Path)$`)
+    but naming no configured adapter — `coverPath`, `myPath` — must survive a sync
+    untouched, the same as any other name the schema does not know (`ownerThing`,
+    `notes`, …). Before this task, `core/values.py`'s `attr_def` recognised ANY name
+    matching the shape as SYSTEM zone regardless of whether a configured adapter used
+    that prefix, so both backends' system rewrite-to-exact loop swept a hand-added
+    `coverPath`/`myPath` away with no report at all (they are unknown-to-the-schema
+    once unclassified, exactly like `ownerThing`, so there is nothing TO report — the
+    point is that nothing removes them either).
+
+    A GENUINE configured adapter's id label (`spotifyTrackId`, written by `sync` itself
+    from the real `pair.source.provider.adapter == "spotify"`) must still classify
+    system and still be rewritten to exact — the fix must not stop recognising real
+    provider ids, only stop guessing at ones that were never configured."""
+    run(["sync"], project)
+    b = _backend(project)
+    song = next(s for s in b.list("song") if s.identity.startswith("isrc:"))
+    real_track_id = song.attributes["spotifyTrackId"]
+    assert real_track_id
+    n = b.notes[song.note_id]
+    n.labels = n.labels + [("coverPath", "/home/it/my-own-cover.jpg", False), ("myPath", "/home/it/notes.txt", False)]
+    b._save()
+
+    code, out, err = run(["sync"], project)
+    assert code == 0, err
+
+    b2 = _backend(project)
+    after = b2.find("song", song.identity)
+    assert after.attributes.get("spotifyTrackId") == real_track_id, (
+        "a genuine configured adapter id must still classify system and be rewritten to exact"
+    )
+    raw_note = b2.notes[after.note_id]
+    assert raw_note.label_values("coverPath") == ["/home/it/my-own-cover.jpg"], (
+        "a hand-added label sharing the provider-id SHAPE with no configured adapter must survive a sync untouched"
+    )
+    assert raw_note.label_values("myPath") == ["/home/it/notes.txt"]

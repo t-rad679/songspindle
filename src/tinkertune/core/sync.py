@@ -113,8 +113,18 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
         session.backend.apply(widgets, {}, None)
         out(f"report: {path.relative_to(session.paths.root)}")
     counts = summary(applied)
-    out(f"created: {counts['created']}  updated: {counts['updated']}  unchanged: {counts['unchanged']}  refused: {counts['refused']}"
-        f"  validate findings: {len(findings)}" + ("   [DRY RUN]" if dry_run else ""))
+    # Defect B (task-30/31): this line used to hardcode exactly `created`/`updated`/
+    # `unchanged`/`refused`, so a sync whose only operation hit `"existing"` (a `Create`
+    # whose ref the index already `known`s but which is absent from `current` — the F1
+    # hand-edited-identity repro) printed all-zero counters, looking like nothing had
+    # happened even though a real operation occurred and the report FILE already showed
+    # it. Deriving the line from `summary()`'s own keys — `core/plan.py`'s `ACTIONS`,
+    # the one place action names are enumerated — means no action `summary()` ever
+    # reports can be silently dropped from this line again, the second time this exact
+    # "hardcoded list omits an action" shape has bitten this plan (the first was
+    # `report.py`'s Operations filter).
+    counts_line = "  ".join(f"{name}: {count}" for name, count in counts.items())
+    out(f"{counts_line}  validate findings: {len(findings)}" + ("   [DRY RUN]" if dry_run else ""))
     # Task 20 fix: the brief's own sample code printed each op's `describe_line()` only in
     # the dry-run branch above (now removed) and never in a real sync, so `--dry-run`'s
     # "CREATE   song"/"CREATE   album" lines and a real sync's `[hand edit: score 1 → …]`

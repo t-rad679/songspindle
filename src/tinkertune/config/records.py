@@ -84,6 +84,39 @@ class LibraryConfig:
         return [p for p in self.pairs.values() if p.enabled]
 
 
+def _enabled(r: Record) -> bool:
+    """Defect A (task-30/31 residual, HIGH): `enabled` gates a destructive action —
+    `wanted_containers()` drops a disabled mapping's container, and `sync` then
+    rewrites the mapped `tag` values away; `enabled_pairs()` drops a disabled pair
+    from the sync entirely. `core/values.py` already refuses to guess a hand-written
+    boolean it cannot place in `{"", true, yes, 1, on}`/`{false, no, 0, off}`: it
+    raises, and both backends route that into `Record.unreadable`, excluding the
+    attribute from `r.attributes` — reported via `_report_unreadable` below, so the
+    owner is told via `tinkertune validate` either way.
+
+    This project settled, at its seventh trust boundary, that a flag gating
+    destructive action has no sane default — silently choosing `False` is exactly
+    what turns a parse failure into data loss. `bool(r.attributes.get("enabled",
+    False))` conflated two different input shapes under that one default:
+
+    - NEVER WRITTEN AT ALL (`"enabled" not in r.attributes` and not in
+      `r.unreadable`): the owner never flipped this mapping/pair on. Defaulting an
+      absent OPTIONAL field to `False` is an ordinary default, not a guess about a
+      value anyone actually wrote — there is nothing to misread. Kept as `False`.
+    - WRITTEN BUT UNPARSEABLE (`"enabled" in r.unreadable`): the owner DID write
+      something here (hand-typed `#enabled=maybe`, say) and this tool could not
+      read it. Treating that as `False` would strip the mapped tags / disable the
+      pair on the strength of a value never actually understood — the exact
+      destructive misread this task closes. Chosen reading: still enabled (nothing
+      is removed on the strength of a value we could not read), reported as a
+      problem so it surfaces via `tinkertune validate` rather than failing silently.
+      This is "refuse to disable", not "refuse to run" — a specific exit code
+      naming the note was the other option the brief offered, but it would make
+      every OTHER enabled pair/mapping's sync fail too for one unrelated note's
+      typo, which is worse than proceeding with this one mapping/pair left on."""
+    return True if "enabled" in r.unreadable else bool(r.attributes.get("enabled", False))
+
+
 def _provider(r: Record, problems: list[str]) -> ProviderConfig:
     a = r.attributes
     name = a.get("providerName") or r.title
@@ -132,7 +165,7 @@ def _pair(r: Record, by_note: dict[str, ProviderConfig]) -> PairConfig:
             raise ValueError(f"pair {pid!r}: {role}Noun and {role}ContainerId are required")
         return ContainerRef(by_note[targets[0]], str(noun), str(cid))
 
-    return PairConfig(note_id=r.note_id, pair_id=pid, enabled=bool(a.get("enabled", False)), source=ref("source"),
+    return PairConfig(note_id=r.note_id, pair_id=pid, enabled=_enabled(r), source=ref("source"),
                       library=ref("library"), note=a.get("note") or "")
 
 
@@ -218,7 +251,7 @@ def load_config(backend: StorageBackend) -> LibraryConfig:
             cfg.problems.append(f"tag mapping note {r.note_id} ({r.title}): needs ~container and tagValue")
             continue
         pair = r.relations.get("pair", ())
-        cfg.tag_mappings.append(TagMappingConfig(r.note_id, container[0], str(a["tagValue"]), bool(a.get("enabled", False)),
+        cfg.tag_mappings.append(TagMappingConfig(r.note_id, container[0], str(a["tagValue"]), _enabled(r),
                                                  pair[0] if pair else None))
     cfg.crate_rules = _list_or_problem(backend, "crate_rule", cfg.problems)
     for r in cfg.crate_rules:

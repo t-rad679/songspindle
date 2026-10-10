@@ -72,6 +72,7 @@ class FakeBackend(StorageBackend):
         self._identity_index: dict[tuple[str, str], str] = {}     # (type, identity) -> note_id
         self._children: dict[str, set[str]] = {}                  # parent note_id -> child note_ids
         self._hidden_from_find: set[str] = set()                  # test hook state (hide_from_find)
+        self._known_adapters_cache: frozenset[str] | None = None  # Defect C: memoised; see `_known_adapters`
         if self.path and self.path.exists():
             self._load()
 
@@ -142,11 +143,45 @@ class FakeBackend(StorageBackend):
             raise NoLibraryError("fake backend has no library; call setup()")
         return Library("fake", self.library_id, self.notes[self.library_id].title, self.caps, self.version, dict(self.roles))
 
+    def _known_adapters(self) -> frozenset[str]:
+        """Defect C: the accepted prefix set for the provider-id SHAPE match
+        (`spotifyTrackId`, `mixxxPath`, …) — never a hardcoded guess, see
+        `values.attr_def`'s docstring. Derived from this backend's own `provider`
+        notes (their `adapter` label), which it already stores; no caller outside
+        this file needs to supply it, so `core/plan.py`/`cli/setup.py` need no
+        change for this fix to take effect at the one place it matters: classifying
+        a note's EXISTING, possibly hand-added labels (`_record`, `_write_attrs`),
+        never a value this backend computed itself.
+
+        Memoised: this class's own `__init__` comment already flags an O(N) scan
+        per `find`/`list` call as the thing that compounds into O(N³) over a sync
+        (why `_identity_index`/`_children` exist at all) — an unmemoised full
+        `self.notes.values()` scan called from inside `_record`/`_write_attrs`,
+        themselves called once per note, would reintroduce exactly that shape.
+        `create_config` clears it when it actually adds a provider note."""
+        if self._known_adapters_cache is None:
+            tmpl = self.roles.get("template:provider")
+            out = set()
+            if tmpl is not None:
+                for n in self.notes.values():
+                    if tmpl in n.relation_targets("template"):
+                        vals = n.label_values("adapter")
+                        if vals:
+                            out.add(vals[0].strip().lower())
+            self._known_adapters_cache = frozenset(out)
+        return self._known_adapters_cache
+
     def _record(self, n: FakeNote, type_: str) -> Record:
         attrs: dict[str, Any] = {}
         unreadable: list[str] = []
-        for name in dict.fromkeys(l[0] for l in n.labels):
-            d = V.attr_def(type_, name)
+        names = list(dict.fromkeys(l[0] for l in n.labels))
+        # Defect C: only pay for `_known_adapters()` when this note actually has a
+        # label that could NEED it — `is_provider_id_shape` is a pure regex/SCHEMA
+        # check, no backend read, so a note with none (the common case for every
+        # type but song/album/artist, and even many of those) costs nothing extra.
+        known_adapters = self._known_adapters() if any(V.is_provider_id_shape(type_, name) for name in names) else frozenset()
+        for name in names:
+            d = V.attr_def(type_, name, known_adapters)
             if d is None:
                 continue
             vals = n.label_values(name)
@@ -360,12 +395,23 @@ class FakeBackend(StorageBackend):
         return report
 
     def _write_attrs(self, n: FakeNote, type_: str, attrs: dict[str, Any], zone: V.Zone | None) -> list[str]:
-        """Rewrite the labels of `zone` (None = both) to exactly `attrs`; return changed names."""
-        desired = V.canonical_attributes(type_, {k: v for k, v in attrs.items() if zone is None or V.attr_def(type_, k).zone is zone})
+        """Rewrite the labels of `zone` (None = both) to exactly `attrs`; return changed names.
+
+        Defect C: `names` below is exactly where a hand-added `coverPath`/`myPath` used to
+        be swept into the system rewrite-to-exact removal — it is built from the note's
+        EXISTING labels, which can carry anything the owner hand-typed, unlike `attrs`
+        (`desired`), which only ever carries names this backend's own caller computed.
+        `known_adapters` is what lets `V.attr_def` tell a genuine configured adapter's id
+        label apart from an owner label that merely shares its shape; fetched lazily (see
+        `_record`) so a note with no provider-id-shaped name anywhere in play costs nothing
+        extra."""
+        candidates = set(attrs) | {l[0] for l in n.labels}
+        known_adapters = self._known_adapters() if any(V.is_provider_id_shape(type_, c) for c in candidates) else frozenset()
+        desired = V.canonical_attributes(type_, {k: v for k, v in attrs.items() if zone is None or V.attr_def(type_, k, known_adapters).zone is zone})
         changed = []
-        names = {l[0] for l in n.labels if (d := V.attr_def(type_, l[0])) and (zone is None or d.zone is zone)} | set(desired)
+        names = {l[0] for l in n.labels if (d := V.attr_def(type_, l[0], known_adapters)) and (zone is None or d.zone is zone)} | set(desired)
         for name in sorted(names):
-            d = V.attr_def(type_, name)
+            d = V.attr_def(type_, name, known_adapters)
             want = desired.get(name)
             want_list = want if isinstance(want, list) else ([want] if want is not None else [])
             if n.label_values(name) != want_list:
@@ -748,5 +794,7 @@ class FakeBackend(StorageBackend):
         self._identity_index[(type_, title)] = n.note_id
         for rel, target in relations.items():
             n.relations.append((rel, target))
+        if type_ == "provider":
+            self._known_adapters_cache = None  # Defect C: a freshly configured adapter must be seen, not stale-cached
         self._save()
         return n.note_id

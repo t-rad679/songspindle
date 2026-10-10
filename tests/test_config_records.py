@@ -80,6 +80,55 @@ def test_tag_mappings_and_wanted_containers(backend):
     assert [(w.ref.container_id, w.is_pair_source, w.tag_values) for w in wc] == [("pl1", True, ()), ("white", False, ("color/white",))]
 
 
+# ── Defect A (task-31): an `enabled` the owner wrote in a way `core/values.py`
+# cannot parse must not be treated as disabled. `bool(a.get("enabled", False))`
+# could not tell "never written" apart from "written but unreadable" and defaulted
+# both to False — `config/records.py`'s `_enabled()` now reads `r.unreadable` first:
+# a flag gating destructive action (sync removing a mapping's tag values, or
+# dropping a pair from the sync entirely) has no sane default, so an unparseable
+# spelling is read as still-enabled (and still reported, via `_report_unreadable`).
+
+def test_unreadable_tag_mapping_enabled_is_not_dropped_from_wanted_containers(backend):
+    cfg = load_config(backend)
+    pair = cfg.pairs["world-bass"]
+    white = Ref("source_container", "spotify:white")
+    backend.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source",
+                                                   "containerNoun": "playlist", "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
+    wnote = backend.find("source_container", white.identity).note_id
+    backend.create_config("tag_mapping", "white → color/white", {"tagValue": "color/white", "enabled": True},
+                          {"container": wnote, "pair": pair.note_id})
+    backend.corrupt_attribute(Ref("tag_mapping", "white → color/white"), "enabled", "maybe")
+
+    cfg = load_config(backend)
+    assert len(cfg.tag_mappings) == 1
+    assert cfg.tag_mappings[0].enabled is True, "an unreadable `enabled` must not be read as disabled"
+    wc = wanted_containers(cfg, pair, backend.list("source_container"))
+    assert any(w.ref.container_id == "white" and w.tag_values == ("color/white",) for w in wc), (
+        "the mapping's container must still be wanted — an unreadable `enabled` must not strip the mapped tag"
+    )
+    assert any("enabled" in p and "white" in p for p in cfg.problems), "still reported, via tinkertune validate"
+
+
+def test_unreadable_pair_enabled_is_not_dropped_from_enabled_pairs(backend):
+    backend.corrupt_attribute(Ref("pair", "world-bass"), "enabled", "maybe")
+    cfg = load_config(backend)
+    pair = cfg.pairs["world-bass"]
+    assert pair.enabled is True, "an unreadable `enabled` must not be read as disabled"
+    assert pair in cfg.enabled_pairs()
+    assert any("enabled" in p and "world-bass" in p for p in cfg.problems), "still reported, via tinkertune validate"
+
+
+def test_never_written_pair_enabled_still_defaults_to_disabled(backend):
+    # Distinguishes the two input cases: never written (no sane default violated —
+    # there is nothing to misread) stays disabled, unlike written-but-unreadable above.
+    backend.create_config("pair", "never-flipped-on", {"pairId": "never-flipped-on", "sourceNoun": "playlist", "sourceContainerId": "pl9",
+                                                        "libraryNoun": "library", "libraryContainerId": "*"},
+                          {"sourceProvider": backend.find("provider", "Spotify").note_id, "libraryProvider": backend.find("provider", "Mixxx").note_id})
+    cfg = load_config(backend)
+    assert cfg.pairs["never-flipped-on"].enabled is False
+    assert not any("never-flipped-on" in p for p in cfg.problems), "a field nobody wrote is not a problem to report"
+
+
 def test_tag_mapping_pair_defaults_to_the_only_enabled_pair(backend):
     cfg = load_config(backend)
     assert cfg.tag_mappings == []
