@@ -1,0 +1,1023 @@
+{
+ "ok": true,
+ "command": "crate show",
+ "data": {
+  "crate": {
+   "id": 1,
+   "name": "World Bass",
+   "parent_id": null,
+   "locked": false,
+   "show": true,
+   "autodj_source": false,
+   "track_count": 16
+  },
+  "tracks": [
+   {
+    "id": 551,
+    "location": {
+     "id": 551,
+     "path": "/home/it/merzik/master/ASHEZ/Bloom.aiff",
+     "filename": "Bloom.aiff",
+     "directory": "/home/it/merzik/master/ASHEZ",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "ASHEZ",
+     "title": "Bloom",
+     "album": "Feel",
+     "album_artist": null,
+     "year": "2025",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 783,
+    "location": {
+     "id": 783,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.aiff",
+     "filename": "Places Long Forgotten.aiff",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "title": "Places Long Forgotten",
+     "album": "PLF",
+     "album_artist": null,
+     "year": "2023",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 803,
+    "location": {
+     "id": 803,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten (Bronze Sun remix).aiff",
+     "filename": "Places Long Forgotten (Bronze Sun remix).aiff",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "title": "Places Long Forgotten (Bronze Sun remix)",
+     "album": "PLF Remixes",
+     "album_artist": null,
+     "year": "2024",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 808,
+    "location": {
+     "id": 808,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity/Places Long Forgotten (Swomp remix).aiff",
+     "filename": "Places Long Forgotten (Swomp remix).aiff",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity",
+     "title": "Places Long Forgotten (Swomp remix)",
+     "album": "PLF Remixes",
+     "album_artist": null,
+     "year": "2024",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 813,
+    "location": {
+     "id": 813,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten (Arboreal remix).aiff",
+     "filename": "Places Long Forgotten (Arboreal remix).aiff",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "title": "Places Long Forgotten (Arboreal remix)",
+     "album": "PLF Remixes",
+     "album_artist": null,
+     "year": "2024",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 817,
+    "location": {
+     "id": 817,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.mp3",
+     "filename": "Places Long Forgotten.mp3",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "title": "Places Long Forgotten",
+     "album": "PLF",
+     "album_artist": null,
+     "year": "2023",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "mp3",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 887,
+    "location": {
+     "id": 887,
+     "path": "/home/it/merzik/master/SWOMP/Dimension Hopping.aiff",
+     "filename": "Dimension Hopping.aiff",
+     "directory": "/home/it/merzik/master/SWOMP",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "SWOMP",
+     "title": "Dimension Hopping",
+     "album": null,
+     "album_artist": null,
+     "year": null,
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 914,
+    "location": {
+     "id": 914,
+     "path": "/home/it/merzik/master/Swomp/Dimension Hopping (Original Mix).mp3",
+     "filename": "Dimension Hopping (Original Mix).mp3",
+     "directory": "/home/it/merzik/master/Swomp",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Swomp",
+     "title": "Dimension Hopping (Original Mix)",
+     "album": null,
+     "album_artist": null,
+     "year": null,
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": null,
+     "key": null
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "mp3",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": null,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 601,
+    "location": {
+     "id": 601,
+     "path": "/home/it/merzik/master/CloZee/Koto.aiff",
+     "filename": "Koto.aiff",
+     "directory": "/home/it/merzik/master/CloZee",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "CloZee",
+     "title": "Koto",
+     "album": "Evasion",
+     "album_artist": null,
+     "year": "2018",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 602,
+    "location": {
+     "id": 602,
+     "path": "/home/it/merzik/master/CloZee/Secret Place.aiff",
+     "filename": "Secret Place.aiff",
+     "directory": "/home/it/merzik/master/CloZee",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "CloZee",
+     "title": "Secret Place",
+     "album": "Evasion",
+     "album_artist": null,
+     "year": "2018",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 603,
+    "location": {
+     "id": 603,
+     "path": "/home/it/merzik/master/CloZee, LSDREAM/EMPYRE, Pt. 1.aiff",
+     "filename": "EMPYRE, Pt. 1.aiff",
+     "directory": "/home/it/merzik/master/CloZee, LSDREAM",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "CloZee, LSDREAM",
+     "title": "EMPYRE, Pt. 1",
+     "album": "LSZEE",
+     "album_artist": null,
+     "year": "2024",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 700,
+    "location": {
+     "id": 700,
+     "path": "/home/it/merzik/master/Apashe, Wasiu, CloZee/Majesty (CloZee Remix).aiff",
+     "filename": "Majesty (CloZee Remix).aiff",
+     "directory": "/home/it/merzik/master/Apashe, Wasiu, CloZee",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Apashe, Wasiu, CloZee",
+     "title": "Majesty (CloZee Remix)",
+     "album": "Majesty (CloZee Remix)",
+     "album_artist": null,
+     "year": "2018",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 701,
+    "location": {
+     "id": 701,
+     "path": "/home/it/merzik/master/Random/Hustle.aiff",
+     "filename": "Hustle.aiff",
+     "directory": "/home/it/merzik/master/Random",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Random",
+     "title": "Hustle",
+     "album": null,
+     "album_artist": null,
+     "year": null,
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 702,
+    "location": {
+     "id": 702,
+     "path": "/home/it/merzik/master/Somebody Else/Hold On.aiff",
+     "filename": "Hold On.aiff",
+     "directory": "/home/it/merzik/master/Somebody Else",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Somebody Else",
+     "title": "Hold On",
+     "album": null,
+     "album_artist": null,
+     "year": null,
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 981,
+    "location": {
+     "id": 981,
+     "path": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm/Places Long Forgotten.aiff",
+     "filename": "Places Long Forgotten.aiff",
+     "directory": "/home/it/merzik/master/Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Josh Teed, Chmura & Mfinity feat. Blvck Svm",
+     "title": "Places Long Forgotten",
+     "album": "PLF",
+     "album_artist": null,
+     "year": "2023",
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   },
+   {
+    "id": 703,
+    "location": {
+     "id": 703,
+     "path": "/home/it/merzik/master/Tripp St./Zenith.aiff",
+     "filename": "Zenith.aiff",
+     "directory": "/home/it/merzik/master/Tripp St.",
+     "filesize": 1000000,
+     "fs_deleted": false
+    },
+    "metadata": {
+     "artist": "Tripp St.",
+     "title": "Zenith",
+     "album": null,
+     "album_artist": null,
+     "year": null,
+     "genre": null,
+     "tracknumber": null,
+     "tracktotal": "//",
+     "composer": null,
+     "grouping": null,
+     "comment": null,
+     "rating": 0,
+     "color": null,
+     "url": null,
+     "bpm_lock": false,
+     "bpm": 140.0,
+     "key": {
+      "id": 0,
+      "text": "Am"
+     }
+    },
+    "audio": {
+     "duration": 200.0,
+     "bitrate": 1411,
+     "samplerate": 44100,
+     "channels": 2,
+     "filetype": "aiff",
+     "replaygain": 0.0,
+     "replaygain_peak": 0.0
+    },
+    "bookkeeping": {
+     "datetime_added": "2026-09-23T12:28:23",
+     "played": false,
+     "timesplayed": 0,
+     "last_played_at": null,
+     "mixxx_deleted": false,
+     "header_parsed": true,
+     "source_synchronized_ms": 0
+    },
+    "analysis": {
+     "beats_version": "BeatGrid-2.0",
+     "beats_sub_version": "",
+     "keys_version": "KeyMap-1.0",
+     "beatgrid": {
+      "version": "BeatGrid-2.0",
+      "decoded": true,
+      "bpm": 140.0,
+      "first_beat_frame": 0,
+      "first_beat_seconds": 0.0
+     }
+    }
+   }
+  ]
+ },
+ "warnings": []
+}

@@ -1,0 +1,25 @@
+{
+ "ok": true,
+ "command": "crate list",
+ "data": [
+  {
+   "id": 1,
+   "name": "World Bass",
+   "parent_id": null,
+   "locked": false,
+   "show": true,
+   "autodj_source": false,
+   "track_count": 16
+  },
+  {
+   "id": 2,
+   "name": "Warm Up",
+   "parent_id": null,
+   "locked": false,
+   "show": true,
+   "autodj_source": false,
+   "track_count": 0
+  }
+ ],
+ "warnings": []
+}

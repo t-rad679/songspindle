@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Stand-in for the mixxxlib executable: replays fixtures by argv, exit codes by env (§14)."""
+import json, os, sys
+
+raw = sys.argv[1:]
+log = os.environ.get("MIXXXLIB_FAKE_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(raw) + "\n")
+fake_dir = os.environ["MIXXXLIB_FAKE_DIR"]
+# Strip global flags (--json, --settings-path VALUE) so command routing below
+# only ever sees the actual subcommand words, regardless of what global flags
+# the adapter prepended.
+args = []
+skip_next = False
+for a in raw:
+    if skip_next:
+        skip_next = False
+        continue
+    if a == "--json":
+        continue
+    if a == "--settings-path":
+        skip_next = True
+        continue
+    args.append(a)
+forced = os.environ.get("MIXXXLIB_FAKE_EXIT")
+if forced:
+    code = int(forced)
+    names = {3: "not_found", 4: "validation", 5: "mixxx_running", 6: "schema_unsupported", 7: "database"}
+    sys.stderr.write(json.dumps({"ok": False, "error": {"code": names.get(code, "internal"), "exit_code": code,
+                                                        "message": f"forced {names.get(code, 'internal')}", "details": {}}}))
+    sys.exit(code)
+key = {("info",): "info.json", ("crate", "list"): "crate-list.json", ("track", "list"): "track-list.json"}
+cmd = tuple(args[:2]) if args[:1] != ["info"] else ("info",)
+if args[:2] == ["crate", "show"]:
+    name = f"crate-show-{args[2]}.json"
+else:
+    name = key.get(cmd)
+path = os.path.join(fake_dir, name or "")
+if not name or not os.path.exists(path):
+    sys.stderr.write(json.dumps({"ok": False, "error": {"code": "not_found", "exit_code": 3, "message": f"no fixture for {args}", "details": {}}}))
+    sys.exit(3)
+sys.stdout.write(open(path).read())
