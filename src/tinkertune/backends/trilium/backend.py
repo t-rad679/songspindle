@@ -1,0 +1,706 @@
+"""The Trilium Storage Backend (§5) over ETAPI."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from tinkertune.backends.interface import (REQUIRED_ROLES, Library, LibrarySpec, LinksDoc, LockInfo, PlanObserver,
+                                           StorageBackend)
+from tinkertune.backends.trilium import schema as S
+from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token  # noqa: F401 (read_token re-exported)
+from tinkertune.core import values as V
+from tinkertune.core.features import Capability
+from tinkertune.core.links import normalize_url
+from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships, SetStatus,
+                                  SetSystemAttributes, SetSystemNote, SetView)
+from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
+from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError
+
+
+def _q(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class TriliumBackend(StorageBackend):
+    name = "trilium"
+    MIN_VERSION = (0, 104, 0)
+    CAPABILITIES = frozenset(Capability)
+
+    def __init__(self, etapi_url: str, token: str, library_id: str | None, client: Any | None = None):
+        self.c = client or EtapiClient(etapi_url, token)
+        self.library_id = library_id
+        self.version: str | None = None
+        self.roles: dict[str, str] = {}
+        self._identity: dict[str, tuple[str, str]] = {}     # note id → (type, identity)
+        self._children: dict[str, dict[str, str]] | None = None   # parent id → {title: child id}
+
+    # ── open ──
+    def open(self) -> Library:
+        info = self.c.app_info()
+        self.version = info.get("appVersion")
+        if parse_version(self.version) < self.MIN_VERSION:
+            raise BackendUnreachable(f"Trilium {self.version} is below the minimum {'.'.join(map(str, self.MIN_VERSION))} "
+                                     f"(dashboards and Preact render notes)")
+        return self._open_at_current_version()
+
+    def _open_at_current_version(self) -> Library:
+        """The rest of `open()`'s validation, minus the version floor. `setup()` calls
+        this directly (not `open()`) so a brand-new library on an old Trilium still gets
+        built — the version floor is a gate on *using* the library (`open()`), not on
+        creating it; `test_min_version_is_enforced` requires `setup()` to succeed on a
+        too-old backend and only the later explicit `open()` to raise."""
+        if not self.library_id:
+            raise NoLibraryError("no library note id; run `tinkertune setup`")
+        try:
+            lib = self.c.get_note(self.library_id)
+        except EtapiError as exc:
+            raise NoLibraryError(f"library note {self.library_id} not found: {exc}") from exc
+        if not any(a["name"] == S.LIBRARY_LABEL for a in self._owned(lib)):
+            raise NoLibraryError(f"note {self.library_id} ({lib['title']}) is not labelled #{S.LIBRARY_LABEL}")
+        self.roles = self._load_roles()
+        missing = [r for r in REQUIRED_ROLES if r not in self.roles]
+        if missing:
+            raise NoLibraryError(f"library {lib['title']} is missing tool-owned notes {missing}; run `tinkertune setup --refresh-views`")
+        return Library("trilium", self.library_id, lib["title"], self.CAPABILITIES, self.version, dict(self.roles))
+
+    def _load_roles(self) -> dict[str, str]:
+        roles: dict[str, str] = {}
+        for n in self.c.search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
+            for a in self._owned(n):
+                if a["name"] == S.ROLE_LABEL:
+                    roles[a["value"]] = n["noteId"]
+        # Cannot search `#template #{TYPE_LABEL}` and trust the result to BE the
+        # template note: Trilium's template-relation attribute inheritance copies a
+        # template's *owned* labels — not only its inheritable ones — onto every
+        # instance that points a `~template` relation at it (`tests/fake_etapi.py`'s
+        # `_all_attrs` models this deliberately; it is real ETAPI behaviour, not a test
+        # fixture quirk). So every song/album/etc. instance ALSO matches `#template
+        # #tinkertuneType` via inheritance, not just the one real template-definition
+        # note — a positive `#template` search term cannot distinguish "is a template"
+        # from "uses a template". Only ownership can: search broadly, then keep only
+        # the note that OWNS the `template` label itself.
+        for n in self.c.search(f"#{S.TYPE_LABEL}", ancestor=self.library_id, fast=True):
+            if not self._owns_template_label(n):
+                continue
+            for a in self._owned(n):
+                if a["name"] == S.TYPE_LABEL:
+                    roles[f"template:{a['value']}"] = n["noteId"]
+        return roles
+
+    @staticmethod
+    def _owns_template_label(note: dict) -> bool:
+        """True exactly for an actual template-definition note (one that owns the
+        `template` label itself), never for an instance that merely inherits it
+        through a `~template` relation — see `_load_roles`."""
+        return any(a["name"] == "template" and a["type"] == "label" for a in TriliumBackend._owned(note))
+
+    # ── attribute helpers ──
+    @staticmethod
+    def _owned(note: dict) -> list[dict]:
+        return sorted((a for a in note.get("attributes", []) if a.get("noteId") == note["noteId"]), key=lambda a: a.get("position", 0))
+
+    @staticmethod
+    def _labels(note: dict, name: str) -> list[dict]:
+        return [a for a in TriliumBackend._owned(note) if a["type"] == "label" and a["name"] == name]
+
+    @staticmethod
+    def _relations(note: dict, name: str) -> list[dict]:
+        return [a for a in TriliumBackend._owned(note) if a["type"] == "relation" and a["name"] == name]
+
+    def _type_of(self, note: dict) -> str | None:
+        for a in note.get("attributes", []):
+            if a["type"] == "label" and a["name"] == S.TYPE_LABEL:
+                return a["value"]
+        return None
+
+    def _set_label(self, note: dict, name: str, values: list[str]) -> bool:
+        """Make the owned labels `name` exactly `values` (in order). Returns whether anything changed."""
+        cur = self._labels(note, name)
+        if [a["value"] for a in cur] == values:
+            return False
+        if len(cur) == 1 and len(values) == 1:
+            self.c.patch_attribute(cur[0]["attributeId"], value=values[0])
+            return True
+        for a in cur:
+            self.c.delete_attribute(a["attributeId"])
+        for i, v in enumerate(values):
+            self.c.create_attribute(note["noteId"], "label", name, v, position=(i + 1) * 10)
+        return True
+
+    def _set_relation(self, note: dict, name: str, targets: list[str]) -> bool:
+        cur = self._relations(note, name)
+        if [a["value"] for a in cur] == targets:
+            return False
+        for a in cur:                                    # a relation's value cannot be patched (plan decision 1)
+            self.c.delete_attribute(a["attributeId"])
+        for i, t in enumerate(targets):
+            self.c.create_attribute(note["noteId"], "relation", name, t, position=(i + 1) * 10)
+        return True
+
+    def _unknown_attribute(self, type_: str, attrs: dict[str, Any]) -> str | None:
+        """First name in `attrs` that `attr_def` cannot resolve for `type_`, or None if
+        every name is known. Must be checked *before* any zone filter that calls
+        `V.attr_def(...).zone` — that crashes with AttributeError on an unknown name,
+        not the ValueError `V.canonical_attributes` raises, and this needs to be a clean
+        `"refused"`, not a crash (mapping/contract amendment 7)."""
+        for name in attrs:
+            if V.attr_def(type_, name) is None:
+                return name
+        return None
+
+    # ── reads ──
+    def _system_children(self) -> dict[str, dict[str, str]]:
+        if self._children is None:
+            out: dict[str, dict[str, str]] = {}
+            for n in self.c.search(f"#{S.SYSTEM_LABEL}", ancestor=self.library_id, fast=True):
+                for p in n.get("parentNoteIds", []):
+                    out.setdefault(p, {})[n["title"]] = n["noteId"]
+            self._children = out
+        return self._children
+
+    def _get_note_or_none(self, note_id: str) -> dict | None:
+        """`known` is trusted only as far as the note id it names actually exists
+        (mirrors Fake's `known[ref] in self.notes` check) — a caller-supplied `known`
+        that names a note id with nothing behind it (stale, or simply wrong) must make
+        the op refuse cleanly, never crash with an uncaught `EtapiError`."""
+        try:
+            return self.c.get_note(note_id)
+        except EtapiError:
+            return None
+
+    def _identity_of(self, note_id: str) -> tuple[str, str] | None:
+        if note_id not in self._identity:
+            try:
+                n = self.c.get_note(note_id)
+            except EtapiError:
+                return None
+            t = self._type_of(n)
+            ident = self._labels(n, V.IDENTITY_LABEL)
+            if t and ident:
+                self._identity[note_id] = (t, ident[0]["value"])
+            else:
+                return None
+        return self._identity[note_id]
+
+    def _record(self, note: dict, type_: str) -> Record:
+        attrs: dict[str, Any] = {}
+        owned = self._owned(note)
+        unreadable: list[str] = []
+        for name in dict.fromkeys(a["name"] for a in owned if a["type"] == "label"):
+            d = V.attr_def(type_, name)
+            if d is None:
+                continue
+            vals = [a["value"] for a in owned if a["type"] == "label" and a["name"] == name]
+            try:
+                attrs[name] = V.parse(d, vals if d.multi else vals[0])
+            except ValueError:
+                # Contract amendment 14: an owner can hand-type a non-numeric value into
+                # a number label directly in the Trilium UI. One unparseable attribute
+                # must not abort the whole read (and so take every other note of this
+                # type down with it) — omit it from `attributes` and record its name so
+                # the owner's edit is reported, never silently dropped.
+                unreadable.append(name)
+        rels = {name: tuple(a["value"] for a in owned if a["type"] == "relation" and a["name"] == name) for name in V.RELATIONS[type_]}
+        identity = attrs.get(V.IDENTITY_LABEL, note["title"])
+        self._identity[note["noteId"]] = (type_, identity)
+        mem = Memberships()
+        if type_ in V.CONTENT_TYPES:
+            def refs(name: str, allowed: tuple[str, ...]) -> tuple[Ref, ...]:
+                out = []
+                for tid in rels.get(name, ()):
+                    ti = self._identity_of(tid)
+                    if ti and ti[0] in allowed:
+                        out.append(Ref(ti[0], ti[1]))
+                return tuple(out)
+            if type_ == "album":
+                mem = Memberships(artists=refs("albumArtist", ("artist",)))
+            else:
+                album = refs("album", ("album",))
+                mem = Memberships(album=album[0] if album else None, artists=refs("artist", ("artist",)),
+                                  wanted_in=refs("wantedIn", ("source_container",)), playable_in=refs("playableIn", ("library_container",)),
+                                  paired=refs("pairedContainer", ("source_container", "library_container")))
+        return Record(type=type_, identity=identity, note_id=note["noteId"], title=note["title"], attributes=attrs, memberships=mem,
+                      relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
+                      system_children=dict(self._system_children().get(note["noteId"], {})) if type_ == "song" else {},
+                      inheritable_labels=tuple(a["name"] for a in owned if a.get("isInheritable")),
+                      has_template=bool(self._relations(note, "template")),
+                      unreadable=tuple(unreadable))
+
+    def list(self, type_: str) -> list[Record]:
+        # No `#!template` term (see `_load_roles`): it would also exclude every real
+        # instance, since each one inherits the template's own `#template` label.
+        # Exclude the one actual template-definition note by ownership instead.
+        notes = self.c.search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True)
+        notes = [n for n in notes if not self._owns_template_label(n)]
+        if type_ in V.CONTENT_TYPES:
+            # A content note missing its `identity` label is either mid-create-lag that
+            # `hide_from_find` simulates, or genuinely corrupt — either way it must not
+            # show up here (interface.py's `hide_from_find` docstring: invisible to
+            # `find()` *and* `list()`). Config types have no `identity` attr at all
+            # (`_record` falls back to the title for them), so this filter is scoped to
+            # CONTENT_TYPES only — applying it unconditionally would empty every
+            # `list("provider")`/`list("pair")` call.
+            notes = [n for n in notes if self._labels(n, V.IDENTITY_LABEL)]
+        for n in notes:                                   # warm the identity cache before resolving relations
+            ident = self._labels(n, V.IDENTITY_LABEL)
+            if ident:
+                self._identity[n["noteId"]] = (type_, ident[0]["value"])
+        return sorted((self._record(n, type_) for n in notes), key=lambda r: (r.identity, r.note_id))
+
+    def find(self, type_: str, identity: str) -> Record | None:
+        if type_ in V.CONFIG_TYPES:
+            # Config types carry no `identity` attribute in SCHEMA at all (`_record`
+            # falls back to the note's title for them, same as `create_config`'s
+            # idempotency guard) — the `#identity=` search below cannot find them.
+            nid = self._find_config_by_title(type_, identity)
+            return self._record(self.c.get_note(nid), type_) if nid else None
+        # No `#!template` term — see `list()`/`_load_roles`. A template-definition note
+        # never owns an `identity` label at all, so the owned-identity re-check below
+        # already excludes it without needing a separate ownership check here.
+        notes = self.c.search(f"#{S.TYPE_LABEL}={type_} #{V.IDENTITY_LABEL}={_q(identity)}", ancestor=self.library_id, fast=True)
+        notes = [n for n in notes if [a["value"] for a in self._labels(n, V.IDENTITY_LABEL)] == [identity]]
+        if not notes:
+            return None
+        notes.sort(key=lambda n: n["noteId"])
+        return self._record(notes[0], type_)
+
+    def read_links(self, record: Record) -> LinksDoc:
+        cid = record.system_children.get("Links")
+        if cid is None:
+            return LinksDoc(False, [], "no Links note")
+        try:
+            data = json.loads(self.c.get_content(cid))
+            return LinksDoc(True, list(data["links"]))
+        except (ValueError, KeyError, TypeError) as exc:
+            return LinksDoc(False, [], f"Links note does not parse as JSON: {exc}")
+
+    # ── test hooks (§14; abstract on StorageBackend) ──
+    def parents_of(self, note_id: str) -> set[str]:
+        return set(self.c.get_note(note_id)["parentNoteIds"])
+
+    def read_system_note(self, ref: Ref, title: str) -> str | None:
+        cid = self._system_child_id(self._resolve(ref, {}), title)
+        return self.c.get_content(cid) if cid else None
+
+    def corrupt_links(self, ref: Ref) -> None:
+        self.c.put_content(self._system_child_id(self._resolve(ref, {}), "Links"), "{not json")
+
+    def corrupt_view(self, role: str) -> None:
+        note = self.c.get_note(self.roles[role])
+        self._set_label(note, "viewType", ["corrupted-for-test"])
+
+    def hide_from_find(self, note_id: str) -> None:
+        """Drop `note_id`'s owned `identity` label — exactly the label `find()`'s query
+        (and, via the CONTENT_TYPES filter in `list()`) depends on — while the note
+        itself keeps existing, simulating ETAPI search not having caught up with a
+        just-created note yet (§4.2)."""
+        note = self.c.get_note(note_id)
+        for a in self._labels(note, V.IDENTITY_LABEL):
+            self.c.delete_attribute(a["attributeId"])
+
+    def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
+        """Force `ref`'s owner note to carry `raw_value` for label `name`, writing
+        directly through the ETAPI attribute endpoints (never `_set_label`/
+        `V.canonical_attributes`) so the write path's own validation is bypassed —
+        simulating an owner hand-typing something unparseable into a label in the
+        Trilium UI (Ruling 49)."""
+        nid = self._resolve(ref, {})
+        note = self.c.get_note(nid)
+        labels = self._labels(note, name)
+        if labels:
+            self.c.patch_attribute(labels[0]["attributeId"], value=raw_value)
+        else:
+            self.c.create_attribute(nid, "label", name, raw_value)
+
+    # ── plan ──
+    def _resolve(self, ref: Ref, known: dict[Ref, str], created_in_dry: frozenset[Ref] = frozenset()) -> str | None:
+        if ref == LIBRARY_REF:
+            return self.library_id
+        if ref in known:
+            return known[ref]
+        if ref in created_in_dry:
+            # Predicted-but-not-yet-real: an earlier op in this same `describe()` call
+            # created this ref under a dry run, so no real note id exists yet. Return a
+            # placeholder that is never None (so it is not "unresolvable") and never
+            # passed to a real ETAPI call — every caller that might write guards the
+            # write with `if not dry`, and this path only exists while `dry` is true.
+            return f"<dry:{ref.key()}>"
+        r = self.find(ref.type, ref.identity)
+        if r:
+            known[ref] = r.note_id
+        return r.note_id if r else None
+
+    def _system_child_id(self, owner: str | None, title: str) -> str | None:
+        if owner is None:
+            return None
+        if owner == self.library_id:
+            return self.roles.get(S.WIDGET_TITLE_TO_ROLE.get(title, ""))
+        return self._system_children().get(owner, {}).get(title)
+
+    def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
+        return self._run(plan, dict(known), None, dry=True)
+
+    def apply(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None = None) -> PlanReport:
+        return self._run(plan, dict(known), observer, dry=False)
+
+    def _run(self, plan: list[Op], known: dict[Ref, str], observer: PlanObserver | None, dry: bool) -> PlanReport:
+        report: PlanReport = []
+        created_in_dry: set[Ref] = set()
+        for op in plan:
+            if isinstance(op, Create):
+                r = self._do_create(op, known, created_in_dry, observer, dry)
+            elif isinstance(op, SetSystemAttributes):
+                r = self._set_attributes(op, known, dry, zone=V.Zone.SYSTEM)
+            elif isinstance(op, SetMemberships):
+                r = self._set_memberships(op, known, created_in_dry, dry)
+            elif isinstance(op, SetSystemNote):
+                r = self._set_system_note(op, known, dry)
+            elif isinstance(op, SetStatus):
+                r = self._set_status(op, known, dry)
+            elif isinstance(op, (AppendLink, RejectLink)):
+                r = self._link(op, known, dry)
+            elif isinstance(op, SetView):
+                r = OpResult(op, "unchanged", None, "views are refreshed by setup --refresh-views")
+            else:  # pragma: no cover
+                raise TypeError(op)
+            report.append(r)
+            if observer and not dry:
+                observer.applied(r)
+        return report
+
+    def _do_create(self, op: Create, known: dict[Ref, str], created_in_dry: set[Ref], observer: PlanObserver | None,
+                   dry: bool) -> OpResult:
+        # §2.11/§8: `known` names a ref this plan (or an earlier, interrupted run)
+        # already created — possibly moments ago, before the backend's own search has
+        # caught up (§4.2) — and must be consulted directly, for `apply` exactly as for
+        # `describe`, never only as a fallback behind `find()` and never only when `dry`.
+        if op.ref in created_in_dry:
+            return OpResult(op, "existing", known.get(op.ref), "created earlier in this plan")
+        if op.ref in known:
+            return OpResult(op, "existing", known[op.ref], "known names this ref; nothing created")
+        found = self.find(op.ref.type, op.ref.identity)
+        if found:
+            known[op.ref] = found.note_id
+            return OpResult(op, "existing", found.note_id, "find() returned a note; nothing created")
+        bad_attr = self._unknown_attribute(op.ref.type, op.attributes)
+        if bad_attr is not None:
+            return OpResult(op, "refused", None, f"{op.ref.type} has no attribute {bad_attr!r}")
+        bad = self._unresolvable_membership_target(op.ref.type, op.memberships, known, created_in_dry)
+        if bad is not None:
+            # Refuse the whole create and write nothing (contract amendment 9): a note
+            # that exists with its membership silently absent, reported as "created", is
+            # the same failure class as a destructive SetMemberships, just displaced to
+            # create time. Retry is safe — find() guards every create.
+            return OpResult(op, "refused", None, f"memberships: no {bad.type} with identity {bad.identity}")
+        if dry:
+            created_in_dry.add(op.ref)
+            return OpResult(op, "created", None, "")
+        nid, children = self._create(op, known)
+        if observer:
+            observer.created(op, nid, children)
+        return OpResult(op, "created", nid, "")
+
+    def _ensure_template_relation(self, note: dict, type_: str) -> None:
+        """`home`'s collection note carries a `child:template` relation (set once by
+        `setup_library`), which a real Trilium auto-applies as a `~template` relation
+        on every new child at creation time — confirmed live: a freshly created
+        provider note already owned a `template` relation before this code ran.
+        `tests/fake_etapi.py` has no such auto-apply (it is a plain data store, not an
+        implementation of Trilium's note-creation side effects) and needs the relation
+        created explicitly. Check first, or a real Trilium ends up with it twice."""
+        if not self._relations(note, "template"):
+            self.c.create_attribute(note["noteId"], "relation", "template", self.roles[f"template:{type_}"])
+
+    def _create(self, op: Create, known: dict[Ref, str]) -> tuple[str, dict[str, str]]:
+        home = self.roles[S.TYPE_COLLECTION[op.ref.type]]
+        note_type = "code" if op.mime == "application/json" else "text"
+        note, _ = self.c.create_note(home, op.title, note_type, op.body, mime=op.mime if op.mime != "text/html" else None)
+        nid = note["noteId"]
+        self._ensure_template_relation(self.c.get_note(nid), op.ref.type)
+        attrs = V.canonical_attributes(op.ref.type, {**op.attributes, V.IDENTITY_LABEL: op.ref.identity})
+        pos = 10
+        for name, val in attrs.items():
+            for v in (val if isinstance(val, list) else [val]):
+                self.c.create_attribute(nid, "label", name, v, position=pos)
+                pos += 10
+        self._identity[nid] = (op.ref.type, op.ref.identity)
+        known[op.ref] = nid
+        children: dict[str, str] = {}
+        for child in op.children:
+            cn, _ = self.c.create_note(nid, child.title, "code" if child.mime == "application/json" else "text", child.content,
+                                       mime=child.mime if child.mime != "text/html" else None)
+            self.c.create_attribute(cn["noteId"], "label", S.SYSTEM_LABEL, "")
+            self.c.create_attribute(cn["noteId"], "label", "archived", "")
+            children[child.title] = cn["noteId"]
+        if self._children is not None:
+            self._children[nid] = dict(children)
+        # Membership targets were already validated (unresolvable → refused, above);
+        # this call cannot fail on that account.
+        fresh = self.c.get_note(nid)
+        changed, bad = self._render_memberships(fresh, op.ref.type, op.memberships, known, frozenset(), dry=False)
+        assert bad is None, f"create validated memberships but render found {bad!r}"  # pragma: no cover
+        return nid, children
+
+    def _set_attributes(self, op: SetSystemAttributes, known: dict[Ref, str], dry: bool, zone: V.Zone) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        bad_attr = self._unknown_attribute(op.ref.type, op.attributes)
+        if bad_attr is not None:
+            return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
+        note = self._get_note_or_none(nid)
+        if note is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k).zone is zone})
+        current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"])) and d.zone is zone}
+        changed = []
+        for name in sorted(current_names | set(desired)):
+            want = desired.get(name)
+            want_list = want if isinstance(want, list) else ([want] if want is not None else [])
+            if [a["value"] for a in self._labels(note, name)] != want_list:
+                changed.append(name)
+                if not dry:
+                    self._set_label(note, name, want_list)
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
+
+    def _unresolvable_membership_target(self, type_: str, m: Memberships, known: dict[Ref, str],
+                                        created_in_dry: frozenset[Ref] = frozenset()) -> Ref | None:
+        """First membership target `_resolve` cannot find, or None if every target of
+        every relation resolves. `SetMemberships`/`Create.memberships` carry "the
+        complete desired set" (§4.2), so a target that cannot be found must never be
+        treated as "not wanted any more" (contract amendment 9) — validate everything
+        *before* any mutation, shared by `_do_create` and `_render_memberships`.
+        `created_in_dry` lets a `describe()` of a plan with an in-plan dependency (a
+        `Create` for a ref, then a later `SetMemberships` naming it) resolve that ref to
+        its not-yet-real placeholder instead of refusing — see `_resolve`."""
+        by_rel = {"albumArtist": m.artists} if type_ == "album" else m.by_relation()
+        for rel, refs in by_rel.items():
+            if rel not in V.RELATIONS[type_]:
+                continue
+            for r in refs:
+                if self._resolve(r, known, created_in_dry) is None:
+                    return r
+        return None
+
+    def _render_memberships(self, note: dict, type_: str, m: Memberships, known: dict[Ref, str],
+                            created_in_dry: frozenset[Ref], dry: bool) -> tuple[list[str], Ref | None]:
+        """Render `m` onto `note`'s relations (§4.2: memberships are relations always)
+        and, for a song, additionally as clone branches (§5.1: only when MULTI_PARENT).
+        Returns `([], bad_ref)` and mutates nothing if a target is unresolvable."""
+        bad = self._unresolvable_membership_target(type_, m, known, created_in_dry)
+        if bad is not None:
+            return [], bad
+        changed: list[str] = []
+        by_rel = {"albumArtist": m.artists} if type_ == "album" else m.by_relation()
+        resolved: dict[str, list[str]] = {}
+        for rel, refs in by_rel.items():
+            if rel not in V.RELATIONS[type_]:
+                continue
+            resolved[rel] = [self._resolve(r, known, created_in_dry) for r in refs]   # every ref validated above; none is None
+            if [a["value"] for a in self._relations(note, rel)] != resolved[rel]:
+                changed.append(rel)
+                if not dry:
+                    self._set_relation(note, rel, resolved[rel])
+        if type_ == "song":                                    # clones: a deliberate second copy of membership (§5.1)
+            home = self.roles["songs"]
+            targets = [t for rel in ("album", "artist", "wantedIn", "playableIn") for t in resolved.get(rel, ())]
+            want_parents = list(dict.fromkeys(targets))         # home is never a *target* — it is never removed, see below
+            current = list(note["parentNoteIds"])
+            for p in want_parents:                              # additions first
+                if p not in current:
+                    changed.append("branch+")
+                    if not dry:
+                        self.c.create_branch(note["noteId"], p)
+                    current.append(p)
+            for p in [x for x in current if x not in want_parents and x != home]:   # then removals; home is never a candidate
+                if len(current) == 1:
+                    raise RuntimeError(f"refusing to remove the last branch of {note['noteId']}")
+                changed.append("branch-")
+                if not dry:
+                    for bid in self.c.get_note(note["noteId"])["parentBranchIds"]:
+                        if self.c.get_branch(bid)["parentNoteId"] == p:
+                            self.c.delete_branch(bid)
+                current.remove(p)
+        return changed, None
+
+    def _set_memberships(self, op: SetMemberships, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        note = self._get_note_or_none(nid)
+        if note is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        changed, bad = self._render_memberships(note, op.ref.type, op.memberships, known, frozenset(created_in_dry), dry)
+        if bad is not None:
+            return OpResult(op, "refused", nid, f"no {bad.type} with identity {bad.identity}")
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(dict.fromkeys(changed)))
+
+    def _set_system_note(self, op: SetSystemNote, known: dict[Ref, str], dry: bool) -> OpResult:
+        owner = self._resolve(op.ref, known)
+        if owner is None:
+            return OpResult(op, "refused", None, f"no owner note for {op.ref}")
+        cid = self._system_child_id(owner, op.title)
+        if cid is None:
+            if not dry:
+                n, _ = self.c.create_note(owner, op.title, "code" if op.mime == "application/json" else "text", op.content,
+                                          mime=op.mime if op.mime != "text/html" else None)
+                self.c.create_attribute(n["noteId"], "label", S.SYSTEM_LABEL, "")
+                if op.ref != LIBRARY_REF:
+                    self.c.create_attribute(n["noteId"], "label", "archived", "")
+                if self._children is not None:
+                    self._children.setdefault(owner, {})[op.title] = n["noteId"]
+                cid = n["noteId"]
+            return OpResult(op, "created", cid, "")
+        if self.c.get_content(cid) == op.content:
+            return OpResult(op, "unchanged", cid, "")
+        if not dry:
+            self.c.put_content(cid, op.content)
+        return OpResult(op, "updated", cid, "")
+
+    def _set_status(self, op: SetStatus, known: dict[Ref, str], dry: bool) -> OpResult:
+        """Zone `transition` (§4.2/§9.4): the only owner-attribute write after creation.
+        Filter to Zone.OWNER exactly as `_set_attributes` filters to Zone.SYSTEM
+        (contract amendment 8) — `extra` carrying a system key (by mistake, or by a
+        future caller) must be silently ignored, never clobber a system attribute."""
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        attrs = {"status": op.status, **op.extra}
+        bad_attr = self._unknown_attribute(op.ref.type, attrs)
+        if bad_attr is not None:
+            return OpResult(op, "refused", nid, f"{op.ref.type} has no attribute {bad_attr!r}")
+        note = self._get_note_or_none(nid)
+        if note is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        owner_attrs = {k: v for k, v in attrs.items() if V.attr_def(op.ref.type, k).zone is V.Zone.OWNER}
+        desired = V.canonical_attributes(op.ref.type, owner_attrs)
+        current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"])) and d.zone is V.Zone.OWNER}
+        changed = []
+        for name in sorted(current_names | set(desired)):
+            want = desired.get(name)
+            want_list = want if isinstance(want, list) else ([want] if want is not None else [])
+            if [a["value"] for a in self._labels(note, name)] != want_list:
+                changed.append(name)
+                if not dry:
+                    self._set_label(note, name, want_list)
+        return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
+
+    def _link(self, op: AppendLink | RejectLink, known: dict[Ref, str], dry: bool) -> OpResult:
+        owner = self._resolve(op.ref, known)
+        cid = self._system_child_id(owner, "Links")
+        if cid is None:
+            return OpResult(op, "refused", None, f"no Links note for {op.ref.type} {op.ref.identity}")
+        try:
+            data = json.loads(self.c.get_content(cid))
+            links = data["links"]
+        except (ValueError, KeyError, TypeError) as exc:
+            return OpResult(op, "refused", cid, f"Links note does not parse as JSON ({exc}); refusing to overwrite it")
+        if isinstance(op, AppendLink):
+            key = normalize_url(op.link["url"])
+            if any(normalize_url(l.get("url", "")) == key for l in links):
+                return OpResult(op, "unchanged", cid, "already recorded")
+            links.append(dict(op.link))
+        else:
+            key = normalize_url(op.url)
+            hits = [l for l in links if normalize_url(l.get("url", "")) == key]
+            if not hits:
+                return OpResult(op, "refused", cid, f"no link with url {op.url}")
+            if all(l.get("status") == "rejected" and l.get("rejected_reason") == op.reason for l in hits):
+                return OpResult(op, "unchanged", cid, "already rejected")
+            for l in hits:
+                l["status"], l["rejected_reason"] = "rejected", op.reason
+        if not dry:
+            self.c.put_content(cid, json.dumps(data, indent=2, ensure_ascii=False))
+        return OpResult(op, "updated", cid, "")
+
+    # ── lock ──
+    def _lock_label(self) -> tuple[dict | None, LockInfo | None]:
+        if self.library_id is None:
+            return None, None
+        lib = self.c.get_note(self.library_id)
+        cur = self._labels(lib, S.LOCK_LABEL)
+        if not cur:
+            return None, None
+        holder, _, exp = cur[0]["value"].partition("|")
+        return cur[0], LockInfo(holder, exp)
+
+    def lock(self, holder: str, ttl_seconds: int) -> LockInfo:
+        attr, cur = self._lock_label()
+        if cur and cur.holder != holder and cur.expires_at > _iso(_now()):
+            raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; `tinkertune unlock --force` clears a stale lock")
+        info = LockInfo(holder, _iso(_now() + timedelta(seconds=ttl_seconds)))
+        value = f"{info.holder}|{info.expires_at}"
+        if attr:
+            self.c.patch_attribute(attr["attributeId"], value=value)
+        else:
+            self.c.create_attribute(self.library_id, "label", S.LOCK_LABEL, value)
+        return info
+
+    def unlock(self, holder: str, force: bool = False) -> None:
+        attr, cur = self._lock_label()
+        if cur is None:
+            return
+        if cur.holder != holder and not force:
+            raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}")
+        self.c.delete_attribute(attr["attributeId"])
+
+    def lock_status(self) -> LockInfo | None:
+        return self._lock_label()[1]
+
+    # ── config ──
+    def _find_config_by_title(self, type_: str, title: str) -> str | None:
+        # No `#!template` term — see `list()`/`_load_roles`. Scope by `ancestor=
+        # self.library_id`, exactly as `list()`/`find()` do — NOT by the narrower
+        # per-type collection role (`roles["providers"]`, …). Confirmed live against a
+        # real Trilium: `ancestorNoteId` scoped to a collection note that was itself
+        # created moments earlier in the same burst does not yet see a child created
+        # right after it (the ancestor-closure index lags independently of the
+        # attribute index), while the same search scoped to the library note — created
+        # earlier still — finds it immediately. `FakeEtapi` has no such lag, so this
+        # only surfaced on the live conformance run.
+        home = self.roles[S.TYPE_COLLECTION[type_]]
+        for n in self.c.search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True):
+            if n["title"] == title and home in n.get("parentNoteIds", []):
+                return n["noteId"]
+        return None
+
+    def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        # Config types carry no `identity` attribute in SCHEMA, so idempotency (§2.11:
+        # re-running `setup` must not duplicate every provider/pair note) is guarded by
+        # title instead (contract amendment 6) — unlike every other create, which is
+        # guarded by identity via `find()`.
+        existing = self._find_config_by_title(type_, title)
+        if existing is not None:
+            return existing
+        note, _ = self.c.create_note(self.roles[S.TYPE_COLLECTION[type_]], title, "text", "")
+        nid = note["noteId"]
+        self._ensure_template_relation(self.c.get_note(nid), type_)
+        pos = 10
+        for name, val in V.canonical_attributes(type_, attributes).items():
+            for v in (val if isinstance(val, list) else [val]):
+                self.c.create_attribute(nid, "label", name, v, position=pos)
+                pos += 10
+        for rel, target in relations.items():
+            self.c.create_attribute(nid, "relation", rel, target)
+        return nid
+
+    # setup() and refresh_views() live in views.py (Task 11)
+    def setup(self, spec: LibrarySpec) -> Library:
+        from tinkertune.backends.trilium.views import setup_library
+        self.version = self.c.app_info().get("appVersion")
+        self.library_id = setup_library(self, spec)
+        self._children = None
+        return self._open_at_current_version()
+
+    def refresh_views(self) -> list[str]:
+        from tinkertune.backends.trilium.views import refresh
+        return refresh(self)
