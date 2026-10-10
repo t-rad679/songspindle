@@ -16,6 +16,20 @@ def test_widgets_read_only_schema_labels(name, labels):
     assert "pending" not in src
 
 
+@pytest.mark.parametrize("name", ["burn-down.jsx", "next-up.jsx", "bundles.jsx"])
+def test_widgets_scope_their_own_search_by_ancestor_and_handle_rejection(name):
+    """Fix round 2: every widget's own `api.searchForNotes` needs the same
+    ancestor scoping `PIPELINE_SEARCH` has — §3 anticipates several labelled
+    libraries in one Trilium instance, and an unscoped query aggregates every
+    matching note across all of them (confirmed live: 310 results from an
+    unscoped search against the owner's real vault). `views._rendered_jsx`
+    substitutes the library id for this sentinel at write time. Also: a
+    rejected search must not leave the widget stuck on "Loading…" forever."""
+    src = resources.files("tinkertune.backends.trilium").joinpath("widgets", name).read_text()
+    assert "note.ancestors.noteId" in src and "__TINKERTUNE_LIBRARY_ID__" in src
+    assert ".catch(" in src
+
+
 def test_setup_is_idempotent_and_refresh_restores_labels():
     etapi = FakeEtapi()
     parent, _ = etapi.create_note("root", "P", "text")
@@ -41,6 +55,22 @@ def test_setup_is_idempotent_and_refresh_restores_labels():
     render = etapi.get_note(lib.roles["widget:burnDown"])
     assert render["type"] == "render" and any(a["name"] == "renderNote" for a in render["attributes"])
     assert etapi.notes[lib.roles["widget:burnDown:jsx"]]["mime"] == "text/jsx"
+    # Fix round 2: the widget's own JSX gets the same ancestor-scoping substitution
+    # the Pipeline board's searchString already gets, via `views._rendered_jsx`.
+    stored_jsx = etapi.get_content(lib.roles["widget:burnDown:jsx"])
+    assert "__TINKERTUNE_LIBRARY_ID__" not in stored_jsx, "the sentinel must be substituted, never shipped literally"
+    assert f"note.ancestors.noteId = '{lib.library_id}'" in stored_jsx
+
+
+def test_refresh_repairs_widget_jsx_if_library_id_substitution_is_corrupted():
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
+    lib = b.setup(LibrarySpec("L", parent["noteId"]))
+    etapi.put_content(lib.roles["widget:burnDown:jsx"], "export default function() { return <p>stale</p>; }")
+    assert b.refresh_views() == ["widget:burnDown"]
+    stored_jsx = etapi.get_content(lib.roles["widget:burnDown:jsx"])
+    assert f"note.ancestors.noteId = '{lib.library_id}'" in stored_jsx
 
 
 def test_quick_links_html_names_every_surface():

@@ -23,6 +23,18 @@ def _rendered_labels(b, labels: dict[str, str]) -> dict[str, str]:
     return {name: value.format(library_id=b.library_id) for name, value in labels.items()}
 
 
+def _rendered_jsx(b, src: str) -> str:
+    """Substitute `schema.LIBRARY_ID_TOKEN` for `b.library_id` in a widget's raw JSX
+    source (Task 11 fix round 2): every widget's own `api.searchForNotes` query needs
+    the same ancestor scoping `PIPELINE_SEARCH` already has, for the same reason — §3
+    anticipates several labelled libraries in one Trilium instance, and an unscoped
+    query aggregates every matching note across all of them, confirmed live (310
+    results from an unscoped search against the owner's real vault). A plain
+    `str.replace`, not `.format()`: JSX is dense with its own `{...}` braces (JS
+    object literals, JSX expressions), so `.format()` raises on the first one."""
+    return src.replace(S.LIBRARY_ID_TOKEN, b.library_id)
+
+
 def _ensure_note(b, roles: dict[str, str], role: str, title: str, parent_id: str, type_: str, labels: dict[str, str],
                  content: str = "", collapsed: bool = False, mime: str | None = None) -> str:
     if role in roles:
@@ -76,7 +88,7 @@ def setup_library(b, spec: LibrarySpec) -> str:
     for role, (title, jsx) in S.RENDER_WIDGETS.items():
         rid = _ensure_note(b, roles, role, title, b.library_id, "render", {S.SYSTEM_LABEL: ""})
         code_role = role + ":jsx"
-        src = resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8")
+        src = _rendered_jsx(b, resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8"))
         cid = _ensure_note(b, roles, code_role, f"{title}.jsx", rid, "code", {S.SYSTEM_LABEL: ""}, content=src, mime="text/jsx")
         _ensure_relation(b, b.c.get_note(rid), "renderNote", cid)
     for role, title in S.TEXT_WIDGETS.items():
@@ -125,7 +137,7 @@ def refresh(b) -> list[str]:
                 touched.append(role)
     for role, (title, jsx) in S.RENDER_WIDGETS.items():
         if role in roles and role + ":jsx" in roles:
-            src = resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8")
+            src = _rendered_jsx(b, resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8"))
             if b.c.get_content(roles[role + ":jsx"]) != src:
                 b.c.put_content(roles[role + ":jsx"], src)
                 touched.append(role)

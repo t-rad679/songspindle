@@ -28,10 +28,21 @@ TEMPLATE_TITLES = {"song": "Song", "album": "Album", "artist": "Artist", "source
 # carry it, owned or inherited — a positive-presence test rather than a negative
 # existence test that depends on inheritance semantics at all.
 # It also gained an ancestor constraint (`note.ancestors.noteId = '{library_id}'`,
-# substituted by `views._render_labels` from `b.library_id`): the old string had
+# substituted by `views._rendered_labels` from `b.library_id`): the old string had
 # none, so the Pipeline board showed every song-type note in the whole Trilium
 # instance, not just this library's.
 PIPELINE_SEARCH = f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}'"
+
+# Task 11 fix round 2: the same ancestor-scoping gap existed in the three dashboard
+# widgets' own `api.searchForNotes` queries — unscoped, they aggregate every
+# matching note in the whole Trilium instance, not just this library's, under
+# exactly the condition §3 anticipates (several labelled libraries coexisting in one
+# instance). The widgets are plain `.jsx` text, not Python f-strings, and dense with
+# their own `{...}` braces (JS object literals, JSX expressions), so `str.format()`
+# is not usable the way `PIPELINE_SEARCH`'s substitution is — `views._rendered_jsx`
+# does a plain `str.replace()` of this sentinel for `b.library_id` instead, at both
+# `setup()` and `refresh()` time.
+LIBRARY_ID_TOKEN = "__TINKERTUNE_LIBRARY_ID__"
 
 # role → (title, parent role or None for the library, note type, labels)
 COLLECTION_ROLES: dict[str, tuple[str, str | None, str, dict[str, str]]] = {

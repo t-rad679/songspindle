@@ -25,6 +25,16 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
   create are wired exactly as ETAPI reports them (type `render`, child mime `text/jsx`,
   relation present) — the only part of the widget stack ETAPI can see at all. ETAPI has no
   endpoint that executes a render note's JSX, so this is as far as an automated check reaches.
+- **Fix round 2**: the same ancestor-scoping gap existed in the three widgets' own
+  `api.searchForNotes` queries (unscoped, they would have aggregated every matching note
+  across every TinkerTune library in the instance). Ran a real `setup()` against the live
+  server, fetched each widget's actual stored JSX via ETAPI, confirmed `__TINKERTUNE_LIBRARY_ID__`
+  was substituted with the real library id (never shipped literally), then ran each widget's
+  exact stored `QUERY` string through ETAPI's search (same query engine the frontend widget
+  uses) against one probe note planted inside the library and one planted outside it, under
+  the same throwaway parent: **every one of the three queries matched the inside note and
+  excluded the outside note.** Scratch probes and the parent deleted afterward; zero residue
+  confirmed by a post-teardown search sweep.
 - **The one thing this run could not establish: whether the JSX sandbox resolves
   `preact/hooks`.** This Trilium desktop instance has "Network access" disabled in
   Options → Security (confirmed: `curl http://localhost:37840/` returns *"Web access to this
@@ -50,24 +60,34 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
 
 ## Fallback: the sandbox cannot resolve `preact/hooks`
 
-Not a failure of this task — a result it is built to surface. Replace the affected
-widget's `import { useEffect, useState } from "preact/hooks";` component with a plain
-non-hook version that runs the same search once, synchronously, inside the module body
-(or an `api.startNote`-triggered callback with no hook state), rendering straight to a `<p>`/
-table from the result — the same search string and label reads, just without `useState`.
-Example shape, dropping the hook entirely:
+Not a failure of this task — a result it is built to surface, and the honest answer here
+matters more than a tidy one: **there is no verified synchronous re-render path inside a
+Trilium `render`-note's JSX sandbox.** `api.searchForNotes(...)` is async (it returns a
+Promise) on every Trilium build this project has seen documented; the only way a render
+note's component is known to update *after* that promise resolves is `useState`/`useEffect`
+triggering Preact's own re-render. Without `preact/hooks` resolving, a plain function that
+returns `<p>…</p>` once has nothing that would ever run again — there is no fire-and-forget
+"update the DOM after the fact" call available from inside this sandbox that this project has
+confirmed. An example that claims to search "synchronously" without hooks is not honest; this
+doc will not carry one.
 
-```jsx
-const rows = /* build synchronously from api.searchForNotes(...).then(...) is not
-                available without state; use api's synchronous note/search helpers
-                instead, or render a static "open to refresh" placeholder and have
-                the text widgets' content carry the numbers until the sandbox issue
-                is resolved */;
-export default function BurnDown() { return <p>…</p>; }
-```
+**The actual alternative, the same shape already proven working elsewhere in this dashboard:**
+give up on the render note entirely for the affected widget and make it a tool-written text
+note instead, exactly like **Last sync**, **Validation findings**, and (as of this task)
+**Quick links** (`views.quick_links_html`, written via `put_content` at `setup()` and kept
+current by `refresh()`). Concretely:
 
-This is a one-file change under `src/tinkertune/backends/trilium/widgets/`; `tinkertune
-setup --refresh-views` pushes the new source to the live render widget's JSX child (compares
-`widgets/*.jsx` content against the note's stored content and `put_content`s on a mismatch —
-see `views.refresh`'s `RENDER_WIDGETS` loop). Record which widget(s) needed the fallback,
-and the Trilium build/version it was found on, back into this file.
+1. Write a `*_html(records)` function in `views.py` — e.g. `burn_down_html(songs: list[Record])`
+   — that builds the same table `burn-down.jsx` builds, as a plain Python string, from
+   `b.list("song")` (or whatever the affected widget already reads).
+2. Change that widget's `COLLECTION_ROLES`/`RENDER_WIDGETS` entry to a **text**-type note (like
+   `TEXT_WIDGETS`), dropping the `render`/`code`/`~renderNote` machinery for it entirely.
+3. Call the new `*_html` function from `setup_library` and `refresh`, the same two call sites
+   `quick_links_html` already uses, writing with `put_content` and comparing before rewriting
+   (`refresh`'s existing "write if changed, append to `touched`" pattern).
+
+This sacrifices live, open-note-and-it-updates-itself behaviour for a widget that is only ever
+as fresh as the last `sync`/`setup --refresh-views` — same trade-off the three text widgets
+already made, and the one this project can actually prove works end to end without the
+sandbox dependency. Record which widget(s) needed this, and the Trilium build/version the
+`preact/hooks` failure was found on, back into this file.
