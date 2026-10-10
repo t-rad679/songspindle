@@ -126,22 +126,41 @@ def test_mixxxlib_envelope_data_wrong_shape_for_dict_raises_provider_error():
 #    Degrade: the function never raises, period — it falls through delta-seconds, then
 #    an HTTP-date, then the same exponential backoff already used when the header is
 #    absent, and always returns a float.
+# Fix round 2, Finding 5: "it didn't raise" is not a test of a reporting contract — a
+# regression that always returned e.g. `0.0` for every malformed header (silently losing
+# the whole backoff semantic) would have passed the old `isinstance(..., float) and
+# delay >= 0.0` assertion. Assert the ACTUAL documented fallback instead: when neither
+# delta-seconds nor an HTTP-date parses, `_retry_after_seconds` falls through to exactly
+# the same exponential backoff used when the header is absent entirely (`2 ** attempt`) —
+# confirmed empirically to equal the absent-header value for all three cases below.
 @pytest.mark.parametrize("raw", [
     "garbage, not a date or a number",
     "",
     "Wed, 99 Foo 9999 99:99:99 GMT",   # looks date-shaped, is not a real date
 ])
-def test_malformed_retry_after_header_degrades_to_a_float_never_raises(raw):
-    delay = _retry_after_seconds({"Retry-After": raw}, attempt=2)
-    assert isinstance(delay, float)
-    assert delay >= 0.0
+def test_malformed_retry_after_header_degrades_to_the_documented_exponential_backoff(raw):
+    attempt = 2
+    delay = _retry_after_seconds({"Retry-After": raw}, attempt=attempt)
+    absent_header_delay = _retry_after_seconds({}, attempt=attempt)
+    assert delay == float(2 ** attempt) == absent_header_delay, (
+        f"a malformed Retry-After header must degrade to exactly the absent-header "
+        f"exponential backoff ({2 ** attempt}), got {delay}"
+    )
 
 
-def test_legal_http_date_retry_after_header_also_never_raises():
+def test_legal_http_date_retry_after_header_is_actually_parsed_not_silently_defaulted():
     # The actually-legal-but-unusual case the fix exists for in the first place
-    # (Spotify documents only delta-seconds; an HTTP-date is legal per RFC 9110).
+    # (Spotify documents only delta-seconds; an HTTP-date is legal per RFC 9110). Finding
+    # 5: `delay > 0.0` alone cannot tell "the date was actually parsed" apart from
+    # "parsing silently failed and fell through to `2 ** 0 == 1.0`" — both are `> 0.0`. A
+    # date decades in the future parsed correctly is many orders of magnitude bigger than
+    # any plausible exponential-backoff fallback, which this asserts directly, and also
+    # cross-checks against the attempt=0 fallback value to make the contrast explicit.
     delay = _retry_after_seconds({"Retry-After": "Wed, 21 Oct 2099 07:28:00 GMT"}, attempt=0)
-    assert isinstance(delay, float) and delay > 0.0
+    fallback_if_parsing_had_silently_failed = _retry_after_seconds({}, attempt=0)
+    assert fallback_if_parsing_had_silently_failed == 1.0
+    assert delay > 1_000_000, "a date decades out must not collapse to the exponential-backoff fallback"
+    assert delay != fallback_if_parsing_had_silently_failed
 
 
 # ── 5. Config notes: a non-numeric `rateLimitPerMinute` used to crash `load_config`

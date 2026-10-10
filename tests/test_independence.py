@@ -26,15 +26,19 @@ single, explicitly-named identifiers that are sanctioned exceptions.
   running the widened regex against `backends/fake.py`: real, non-comment occurrences
   (`"branch order = creation order"` as a field comment, `"branch+"/"branch-"` as actual
   returned change-codes) are exactly the kind of code this gate must not break.
-  Within `core/` itself, `validate.py` gets a further, narrower exemption from this one
-  check (and only this one): the spec names `validate` as the sole place the
-  branch-versus-relation check lives (§4.4's capability table: `tree.clones` →
-  `multi_parent` → `validate`; §9.5/§14: "a clone branch without its relation or a
-  relation without its branch"), gated by the same `tree.clones` capability that routes
-  through `core/features.py`'s `enabled()`. This is not a leak; it is the one core module
-  the spec designates to compare backend-rendered clones against backend-neutral
-  relations, exactly the same shape of exception §2.5 already grants `features.py` and
-  `validate.py` for `Capability` itself.
+  Within `core/` itself, `validate.py` legitimately needs this vocabulary too: the spec
+  names `validate` as the sole place the branch-versus-relation check lives (§4.4's
+  capability table: `tree.clones` → `multi_parent` → `validate`; §9.5/§14: "a clone
+  branch without its relation or a relation without its branch"), gated by the same
+  `tree.clones` capability that routes through `core/features.py`'s `enabled()`. This is
+  not a leak; it is the one core module the spec designates to compare backend-rendered
+  clones against backend-neutral relations, exactly the same shape of exception §2.5
+  already grants `features.py` and `validate.py` for `Capability` itself. **Fix round 2,
+  Finding 3 revised how this is granted**: not a whole-file skip of `validate.py` (which
+  Finding 1 showed is exactly the kind of blind spot that can hide an unrelated, real
+  leak in a file that is actively growing), but a structural strip of the two exact
+  finding-code strings that need it, the same technique as `mixxxlibPath`/`SOURCE_TYPES`
+  below — see `_VALIDATE_PY` and `_strip`.
 - `BACKEND_PRODUCT_WORDS` (`trilium`, `obsidian`, `etapi` — actual product names) DOES
   widen to the whole package, since a product name baked into the wrong place is
   precisely the class of bug this gate exists to catch.
@@ -74,20 +78,54 @@ so a future stricter regex cannot silently break code that is correct and frozen
   word — it does not today.
 """
 import re
+import tokenize
+from io import StringIO
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parents[1] / "src" / "tinkertune"
 CORE = PKG / "core"
 
-PROVIDER_WORDS = re.compile(r"\b(spotify|mixxx|rekordbox)\b", re.IGNORECASE)
-BACKEND_PRODUCT_WORDS = re.compile(r"\b(trilium|obsidian|etapi)\b", re.IGNORECASE)
+# Fix round 2, Finding 1: the brief's original regex (`\b` on BOTH sides) has the same
+# `\b`-boundary accident the two mandatory structural-strip exemptions below were
+# hardened against — `\b` does not match between a word char and `_`, both being `\w`,
+# so `\btrilium\b` does not fire on `session.marker.trilium_version` even though that is
+# a real, live product name in real code. Dropped the TRAILING `\b` (kept the leading one,
+# so a longer identifier like `mixxxlibPath`/`rekordboxxl` still needs its own exemption
+# rather than silently matching a prefix of some unrelated word) — this is what actually
+# caught `core/validate.py:72` (see module docstring, "Fix round 2" section below).
+PROVIDER_WORDS = re.compile(r"\b(spotify|mixxx|rekordbox)", re.IGNORECASE)
+BACKEND_PRODUCT_WORDS = re.compile(r"\b(trilium|obsidian|etapi)", re.IGNORECASE)
 BACKEND_REPR_WORDS = re.compile(r"\b(branch|clone)\b", re.IGNORECASE)   # core/-only; see module docstring
 
 # Directories where a provider name is legitimate by design.
-PROVIDER_NAME_OK_DIRS = (PKG / "providers", PKG / "config", PKG / "cli")
+# Fix round 2, Finding 4: `config/`/`cli/` dropped from here (kept below, for BACKEND
+# names only, where `--trilium`/`--obsidian` are real flags) — verified by exhaustive
+# grep that neither directory has any current real occurrence of a provider name, so
+# carrying the exemption over from the backend-name list widened the blind spot for no
+# demonstrated reason. `providers/` stays: it is a demonstrated, necessary exemption
+# (`providers/spotify.py`/`providers/mixxx.py` exist and must say their own names).
+PROVIDER_NAME_OK_DIRS = (PKG / "providers",)
 # Directories/files where a backend PRODUCT name is legitimate by design.
 BACKEND_NAME_OK_DIRS = (PKG / "backends" / "trilium", PKG / "config", PKG / "cli")
 BACKEND_NAME_OK_FILES = (PKG / "errors.py", PKG / "backends" / "registry.py")
+
+# Fix round 2, Finding 4, evidence for why the exemption could not simply stay removed
+# outright: dropping `config/`/`cli/` from `PROVIDER_NAME_OK_DIRS` above immediately
+# failed on `src/tinkertune/config/records.py` — NOT a new leak, but `DEFAULT_MIXXXLIB_PATH
+# = "mixxxlib"` (line 10), `mixxxlib_path: str = DEFAULT_MIXXXLIB_PATH` (line 23, the
+# `ProviderConfig.mixxxlib_path` field `shared-interfaces.md` names explicitly), and
+# `mixxxlib_path=a.get("mixxxlibPath") or DEFAULT_MIXXXLIB_PATH` (line 117) — the exact
+# same §2.7-sanctioned "mixxxlib" identifier `core/values.py`'s own `mixxxlibPath`
+# exemption already covers, just read here off the config note instead of declared in
+# the schema. Grepped exhaustively (`grep -ni "mixxx\|spotify\|rekordbox"
+# config/records.py`): these three lines are the ONLY occurrences in the whole file, all
+# four of them a variant of the one sanctioned word "mixxxlib" — no stray provider-name
+# leak. Rather than reinstating the whole-directory exemption Finding 4 just removed
+# (which would re-widen the blind spot for every OTHER file in `config/`), this is one
+# more narrow, named, file-scoped structural strip — the same technique already used
+# three times above, now a fourth. `cli/` needed no equivalent addition: removing it from
+# this list produced no failure at all.
+_RECORDS_PY = PKG / "config" / "records.py"
 
 # The two mandatory single-identifier exemptions (see module docstring). Stripped out
 # of the text before matching, by exact substring, scoped to the one file each lives in
@@ -95,6 +133,24 @@ BACKEND_NAME_OK_FILES = (PKG / "errors.py", PKG / "backends" / "registry.py")
 _VALUES_PY = CORE / "values.py"
 _LINKS_PY = CORE / "links.py"
 _SOURCE_TYPES_LINE = re.compile(r'^SOURCE_TYPES = \([^)]*\)\s*$', re.MULTILINE)
+
+# Fix round 2, Finding 3: `validate.py`'s branch/clone exemption used to skip the WHOLE
+# FILE from `BACKEND_REPR_WORDS`, not just the two finding codes that legitimately need
+# the words — and Finding 1 just showed this exact file is where a real leak hid unseen,
+# so a file-wide carve-out here is no longer a defensible default. Scoped to exact
+# substrings instead, the same structural-strip technique as `mixxxlibPath`/
+# `SOURCE_TYPES` above: only `"relation-without-clone"` and `"clone-without-relation"`
+# (the two §9.5 finding codes, used as string arguments to `add(...)`, never bare
+# statements, so the comment/docstring strip alone does not remove them) are blanked,
+# scoped to this one file. The third occurrence this file used to need an exemption for —
+# the `note_ids` field's trailing comment "for clone checks" — no longer needs one at
+# all: the tokenize-based `_strip` above removes every COMMENT token unconditionally now,
+# where the old regex-based strip only removed a comment that was a WHOLE line by itself.
+# `"tree.clones"` (the capability name string, line ~177) also needs no exemption: with
+# `BACKEND_REPR_WORDS` keeping its trailing `\b` (deliberately, unlike the two product-
+# name regexes above — see Finding 1's comment), "clone" has no word boundary before the
+# following "s" in "clones", so it never matches there in the first place.
+_VALIDATE_PY = CORE / "validate.py"
 
 
 def _under(p: Path, dirs: tuple[Path, ...]) -> bool:
@@ -105,14 +161,89 @@ def _all_py_files() -> list[Path]:
     return sorted(p for p in PKG.rglob("*.py") if "__pycache__" not in p.parts)
 
 
+# Fix round 2, Finding 2: `_strip` used to pair `"""`s with a non-greedy regex
+# (`'"""[\s\S]*?"""'`). That is not Python's string grammar — it is blind to the
+# difference between a real docstring and an ordinary string literal that merely
+# contains `"""` as a substring, so two unrelated-looking assignments like
+# `_A = 'x """ y'` and `_B = 'z """ w'` bracket and silently erase every line of REAL
+# code between them, including a leak (confirmed on a scratch copy during review). It
+# also only recognised `"""`, so a legitimate `'''...'''` docstring was never stripped
+# and could spuriously fail the gate. Replaced with a token-level check: `tokenize` the
+# file, blank every COMMENT token's span, and blank every STRING token's span that is a
+# *bare expression statement* — the actual token-level shape of a docstring (module,
+# class, or function: nothing else sits next to it but statement boundaries), never a
+# string used as an operand (an assignment's RHS, an argument, part of an expression —
+# those always have an operator/comma/paren/`=` immediately adjacent instead, which
+# `return "mixxx"` below demonstrates: `"mixxx"` is NOT a bare statement, so it is never
+# blanked and the gate still catches it).
+_STATEMENT_BOUNDARY = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
+_AFTER_BARE_STRING = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
+
+
+def _docstring_and_comment_spans(text: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    try:
+        tokens = list(tokenize.generate_tokens(StringIO(text).readline))
+    except (tokenize.TokenizeError, IndentationError, SyntaxError):
+        return []   # unparseable text (e.g. a deliberately malformed fixture) — strip nothing
+    spans = [(t.start, t.end) for t in tokens if t.type == tokenize.COMMENT]
+    significant = [t for t in tokens if t.type not in (tokenize.COMMENT, tokenize.NL, tokenize.ENCODING)]
+    for i, tok in enumerate(significant):
+        if tok.type != tokenize.STRING:
+            continue
+        prev_tok = significant[i - 1] if i > 0 else None
+        next_tok = significant[i + 1] if i + 1 < len(significant) else None
+        prev_is_boundary = prev_tok is None or prev_tok.type in _STATEMENT_BOUNDARY
+        next_is_boundary = next_tok is not None and next_tok.type in _AFTER_BARE_STRING
+        if prev_is_boundary and next_is_boundary:
+            spans.append((tok.start, tok.end))
+    return spans
+
+
+def _blank(text: str, spans: list[tuple[tuple[int, int], tuple[int, int]]]) -> str:
+    """Replace each `(start, end)` span — `(row, col)` pairs exactly as `tokenize`
+    reports them (1-indexed rows, 0-indexed cols) — with spaces, never deleting a
+    newline, so every OTHER line keeps its original line number and column positions
+    (needed by `_SOURCE_TYPES_LINE`'s `^...$`, applied after this function runs)."""
+    lines = text.splitlines(keepends=True)
+    for (sr, sc), (er, ec) in spans:
+        if sr == er:
+            line = lines[sr - 1]
+            lines[sr - 1] = line[:sc] + " " * (ec - sc) + line[ec:]
+            continue
+        first = lines[sr - 1]
+        tail = "\n" if first.endswith("\n") else ""
+        lines[sr - 1] = first[:sc] + " " * (len(first) - sc - len(tail)) + tail
+        for mid in range(sr, er - 1):
+            line = lines[mid]
+            tail = "\n" if line.endswith("\n") else ""
+            lines[mid] = " " * (len(line) - len(tail)) + tail
+        last = lines[er - 1]
+        lines[er - 1] = " " * ec + last[ec:]
+    return "".join(lines)
+
+
 def _strip(p: Path) -> str:
     text = p.read_text(encoding="utf-8")
-    text = re.sub(r'"""[\s\S]*?"""', "", text)           # docstrings may cite the spec's or brief's words
-    text = "\n".join(l for l in text.splitlines() if not l.strip().startswith("#"))
+    text = _blank(text, _docstring_and_comment_spans(text))
     if p == _VALUES_PY:
         text = text.replace("mixxxlibPath", "")           # §2.7 mandatory exemption
     if p == _LINKS_PY:
         text = _SOURCE_TYPES_LINE.sub("", text)            # §9.6 mandatory exemption (verbatim port)
+    if p == _RECORDS_PY:
+        text = re.sub(r"mixxxlib", "", text, flags=re.IGNORECASE)   # §2.7 mandatory exemption; see Finding 4 comment above
+    if p == _VALIDATE_PY:
+        # Fix round 2, Finding 3, extended: the two finding CODES above are not the only
+        # occurrence — the human-readable MESSAGE string on the same two `add(...)` calls
+        # also legitimately describes the same clone/branch mismatch in prose
+        # ("… has no clone branch", "clone under note {p} has no relation"). Running the
+        # tightened check with only the finding codes stripped caught this immediately
+        # (reported in the task response rather than reverting to a file-wide skip, per
+        # the brief: "if something else in that file legitimately needs the words, report
+        # it rather than widening back" — this is that report, folded into the same
+        # structural-strip fix since it is exactly the same shape of legitimate use).
+        text = text.replace("relation-without-clone", "").replace("clone-without-relation", "")
+        text = text.replace("relation to note {p} has no clone branch", "")
+        text = text.replace("clone under note {p} has no relation", "")
     return text
 
 
@@ -138,12 +269,11 @@ def test_no_backend_name_outside_legitimate_dirs():
 def test_no_backend_representation_detail_in_core():
     """`branch`/`clone` are Trilium note-tree vocabulary `core/` must never need —
     legitimately everywhere else a backend is implemented (see module docstring), so this
-    check (unlike the product-name one above) is NOT widened past `core/`. `validate.py`
-    is the one further, narrower exemption inside `core/` itself — see module docstring
-    (spec §4.4's capability table names it as the branch-versus-relation checker)."""
+    check (unlike the product-name one above) is NOT widened past `core/`. `validate.py`'s
+    two sanctioned finding codes are exempted structurally, by exact substring, inside
+    `_strip` itself (Fix round 2, Finding 3) — not by skipping this whole file, so any
+    OTHER "branch"/"clone" word anywhere else in `validate.py` is still caught here."""
     for p in CORE.glob("*.py"):
-        if p.name == "validate.py":
-            continue
         assert not BACKEND_REPR_WORDS.search(_strip(p)), f"{p.name} names a backend representation detail"
 
 
@@ -159,8 +289,7 @@ def test_no_backend_name_in_core():
     for p in CORE.glob("*.py"):
         text = _strip(p)
         assert not BACKEND_PRODUCT_WORDS.search(text), f"{p.name} names a backend product"
-        if p.name != "validate.py":    # see test_no_backend_representation_detail_in_core
-            assert not BACKEND_REPR_WORDS.search(text), f"{p.name} names a backend representation detail"
+        assert not BACKEND_REPR_WORDS.search(text), f"{p.name} names a backend representation detail"
         assert "tinkertune.backends" not in p.read_text(), f"{p.name} imports a backend"
 
 

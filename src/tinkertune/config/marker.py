@@ -20,7 +20,18 @@ class Marker:
     library: str | None = None               # Trilium library note id
     etapi_url: str | None = None
     etapi_token_file: str | None = None      # a path, never the token
-    trilium_version: str | None = None
+    # Fix round 2, Finding 1: this field was named `trilium_version` — a real backend
+    # product name in a Python identifier that a tightened `tests/test_independence.py`
+    # gate now correctly catches flowing into `core/validate.py`/`cli/backend_cmd.py`
+    # (both read `.trilium_version` directly). Renamed to the backend-neutral
+    # `backend_version` here; every other backend (Obsidian, Fake) also has exactly one
+    # version worth recording. The ON-DISK marker key is deliberately NOT renamed in this
+    # round — `config/` is the legitimately backend-naming selection layer, and an owner
+    # may have a live `TINKERTUNE.md` on disk today with a `trilium_version:` line that
+    # must keep loading. `read_marker`/`frontmatter` below translate between the stable
+    # on-disk key and this field; the on-disk key rename itself, with a dual-read fallback
+    # for markers written under the old key, is deliberately deferred to cycle 2.
+    backend_version: str | None = None
     vault: str | None = None                 # Obsidian
     fake_state: str | None = None            # Fake (tests only): JSON file relative to the marker
     fake_capabilities: tuple[str, ...] | None = None
@@ -29,6 +40,8 @@ class Marker:
         d = {k: v for k, v in asdict(self).items() if v is not None}
         if "fake_capabilities" in d:
             d["fake_capabilities"] = list(d["fake_capabilities"])
+        if "backend_version" in d:
+            d["trilium_version"] = d.pop("backend_version")   # on-disk key unchanged; see field comment above
         return d
 
 
@@ -56,7 +69,8 @@ def read_marker(path: Path) -> Marker:
     caps = data.get("fake_capabilities")
     return Marker(
         backend=backend, library=_s(data.get("library")), etapi_url=_s(data.get("etapi_url")),
-        etapi_token_file=_s(data.get("etapi_token_file")), trilium_version=_s(data.get("trilium_version")),
+        etapi_token_file=_s(data.get("etapi_token_file")),
+        backend_version=_s(data.get("trilium_version")),      # on-disk key unchanged; see the field's own comment
         vault=_s(data.get("vault")), fake_state=_s(data.get("fake_state")),
         fake_capabilities=tuple(str(c) for c in caps) if caps is not None else None,
     )

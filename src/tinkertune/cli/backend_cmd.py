@@ -17,7 +17,7 @@ def backend(ctx: typer.Context, json_out: bool = typer.Option(False, "--json")) 
         "backend": s.library.backend, "step": s.selection.step, "step_name": STEP_NAMES[s.selection.step],
         "root": str(s.selection.root) if s.selection.root else None,
         "library": {"id": s.library.library_id, "title": s.library.title},
-        "version": s.library.version, "recorded_version": s.marker.trilium_version if s.marker else None,
+        "version": s.library.version, "recorded_version": s.marker.backend_version if s.marker else None,
         "capabilities": sorted(c.value for c in s.library.capabilities),
         "lock": {"holder": lock.holder, "expires_at": lock.expires_at} if lock else None,
     }

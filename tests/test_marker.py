@@ -6,7 +6,7 @@ from tinkertune.errors import UsageError
 
 def test_round_trip(tmp_path):
     m = Marker(backend="trilium", library="abc123", etapi_url="http://127.0.0.1:37840/etapi",
-               etapi_token_file="~/.config/tinkertune/etapi-token", trilium_version="0.106.0")
+               etapi_token_file="~/.config/tinkertune/etapi-token", backend_version="0.106.0")
     p = tmp_path / "TINKERTUNE.md"
     write_marker(p, m, body="# My library\n\nThe World Bass pair is the one that matters.\n")
     text = p.read_text()
@@ -14,8 +14,8 @@ def test_round_trip(tmp_path):
     assert "The World Bass pair" in text
     assert read_marker(p) == m
     # the body is the owner's: a rewrite keeps it
-    write_marker(p, Marker(backend="trilium", library="abc123", etapi_url="u", etapi_token_file="f", trilium_version="0.106.1"))
-    assert "The World Bass pair" in p.read_text() and read_marker(p).trilium_version == "0.106.1"
+    write_marker(p, Marker(backend="trilium", library="abc123", etapi_url="u", etapi_token_file="f", backend_version="0.106.1"))
+    assert "The World Bass pair" in p.read_text() and read_marker(p).backend_version == "0.106.1"
 
 
 def test_find_marker_walks_up(tmp_path):

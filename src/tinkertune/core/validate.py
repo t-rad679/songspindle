@@ -69,7 +69,7 @@ def context_from_session(session) -> ValidateContext:
     records = {t: session.backend.list(t) for t in CONTENT_TYPES}
     idx_status = {k.split(":", 1)[1]: e.get("status") for k, e in (session.index.entries.items() if session.index else []) if k.startswith("song:") and e.get("status")}
     return ValidateContext(records=records, config=session.config, capabilities=session.library.capabilities, version=session.library.version,
-                           recorded_version=session.marker.trilium_version if session.marker else None,
+                           recorded_version=session.marker.backend_version if session.marker else None,
                            roles_labels=session.backend.tool_note_labels(), links_reader=session.backend.read_links,
                            parents_reader=session.backend.parents_of,
                            note_ids={f"{t}:{r.identity}": r.note_id for t in records for r in records[t]}, index_status=idx_status,

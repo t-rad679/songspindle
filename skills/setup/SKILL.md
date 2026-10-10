@@ -68,11 +68,14 @@ notes; every other skill assumes a library and at least one enabled pair already
    ```
 7. **Colour playlists** — an additional Spotify playlist tagged to one tag value, tracked
    alongside the pair's own source container. Its Source Container note must already exist
-   with three identifying attributes before `--add-tag-mapping` can find it: `provider` (the
-   provider name), `containerNoun` (e.g. `playlist`), and `containerId` (the provider's id for
-   it). Either the owner creates that note themselves in the Trilium UI from the Source
-   Container template, or explain these three attributes so they can set them by hand. Once it
-   exists:
+   with `containerId` set (that is all `--add-tag-mapping` itself looks up by:
+   `s.backend.list("source_container")` matched on `attributes.get("containerId")`), **and**
+   two more attributes — `provider` (the provider name) and `containerNoun` (e.g. `playlist`)
+   — that the *next* `sync` needs to resolve the container (`wanted_containers()` reads
+   `provider`/`containerNoun` straight off the note to build its reference), so all three
+   should be set together even though only one of them gates `--add-tag-mapping` itself.
+   Either the owner creates that note themselves in the Trilium UI from the Source Container
+   template, or explain these three attributes so they can set them by hand. Once it exists:
    ```
    tinkertune setup --add-tag-mapping container=<containerId> tagValue=<value> pair=<pairId> enabled=true
    ```
