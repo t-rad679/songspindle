@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 from pathlib import Path
 import pytest
 from tinkertune.config.records import ProviderConfig
@@ -100,3 +101,103 @@ def test_playlists_wait_for_the_follow_on():
 
 def test_fetch_signals_is_empty():
     assert create(_pcfg(), "library").fetch_signals() == {}
+
+
+# ── Fix round 1 ──
+
+class _FakeResult:
+    """A stand-in for subprocess.CompletedProcess, for injecting malformed
+    mixxxlib output the committed stub cannot itself produce (Fix round 1, Fix 1)."""
+
+    def __init__(self, returncode, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def test_malformed_envelope_json_is_a_list():
+    def fake_run(argv, **kw):
+        return _FakeResult(0, stdout="[1,2,3]")
+    a = MixxxAdapter(_pcfg(), "library", run=fake_run)
+    with pytest.raises(ProviderError) as e:
+        a.list_containers("crate")
+    assert "mixxxlib" in str(e.value)
+
+
+def test_malformed_envelope_missing_data():
+    def fake_run(argv, **kw):
+        return _FakeResult(0, stdout=json.dumps({"ok": True, "command": "crate list"}))
+    a = MixxxAdapter(_pcfg(), "library", run=fake_run)
+    with pytest.raises(ProviderError) as e:
+        a.list_containers("crate")
+    assert "data" in str(e.value)
+
+
+def test_malformed_envelope_data_wrong_shape():
+    def fake_run(argv, **kw):
+        return _FakeResult(0, stdout=json.dumps({"ok": True, "command": "crate list", "data": {"not": "a list"}}))
+    a = MixxxAdapter(_pcfg(), "library", run=fake_run)
+    with pytest.raises(ProviderError) as e:
+        a.list_containers("crate")
+    assert "crate list" in str(e.value)
+
+
+def test_malformed_envelope_stderr_is_a_list_on_nonzero_exit():
+    def fake_run(argv, **kw):
+        return _FakeResult(3, stdout="", stderr="[1,2,3]")
+    a = MixxxAdapter(_pcfg(), "library", run=fake_run)
+    with pytest.raises(ProviderError) as e:
+        a.list_containers("crate")
+    assert "exit 3" in str(e.value)
+
+
+def test_schema_verdict_supported_is_not_flagged_unverified():
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert snap.meta["schema_unverified"] is False
+
+
+def test_schema_unverified_derives_from_a_non_supported_verdict(tmp_path, monkeypatch):
+    fixdir = tmp_path / "fix"
+    fixdir.mkdir()
+    for name in ["info.json", "crate-list.json", "crate-show-1.json", "track-list.json"]:
+        shutil.copy(FIX / name, fixdir / name)
+    info = json.loads((fixdir / "info.json").read_text())
+    info["data"]["schema"]["verdict"] = "untested"
+    (fixdir / "info.json").write_text(json.dumps(info))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert snap.meta["schema_unverified"] is True
+
+
+def test_all_paths_missing_warns_library_root_unavailable():
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert snap.meta["paths_missing"] == 16 and snap.meta["paths_verified"] == 0
+    assert "library_root_unavailable" in [w["code"] for w in snap.meta["warnings"]]
+
+
+def test_not_all_paths_missing_does_not_warn_library_root_unavailable():
+    a = create(_pcfg(), "library")
+    real = Path("/home/it/merzik/master/ASHEZ/Bloom.aiff")
+    a._exists = lambda p: p == str(real)
+    snap = a.fetch_container("crate", "1")
+    assert "library_root_unavailable" not in [w["code"] for w in snap.meta["warnings"]]
+
+
+def test_fs_deleted_trusted_is_true_when_every_check_completes():
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert snap.meta["fs_deleted_trusted"] is True
+
+
+def test_fs_deleted_trusted_is_false_when_an_exists_check_raises():
+    a = create(_pcfg(), "library")
+
+    def flaky(p):
+        raise OSError("simulated failure")
+    a._exists = flaky
+    snap = a.fetch_container("crate", "1")
+    assert snap.meta["fs_deleted_trusted"] is False
+    assert snap.meta["paths_missing"] == 16

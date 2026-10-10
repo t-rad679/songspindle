@@ -19,6 +19,13 @@ CAPS = AdapterCapabilities(roles=frozenset({"library"}), nouns=frozenset({"crate
                            signals=frozenset({"artist_affinity"}), writable_membership=False)
 
 
+def _truncate(value: Any, limit: int = 200) -> str:
+    """repr() a diagnostic value for an error message, capped so a huge malformed
+    payload cannot flood the owner's terminal or log."""
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + "...(truncated)"
+
+
 def _iso_z(value: str | None) -> str | None:
     if not value:
         return None
@@ -48,34 +55,89 @@ class MixxxAdapter(Adapter):
             argv += ["--settings-path", self.provider.settings_path]
         argv += [*cmd, "--json"]
         self.request_count += 1
+        label = " ".join(cmd)
         try:
             p = self._run(argv, capture_output=True, text=True, check=False)
         except FileNotFoundError as exc:
             raise ProviderError(f"mixxxlib executable not found at {self.provider.mixxxlib_path!r} (set mixxxlibPath on the provider note)") from exc
         if p.returncode != 0:
             name = EXIT_NAMES.get(p.returncode, "unknown")
+            message = (p.stderr or "").strip()
+            # Fix round 1, Fix 1: mixxxlib's own stderr envelope is provider
+            # data crossing a trust boundary, not something we can assume is
+            # well-formed (Ruling 49, Ruling 68 established the same principle
+            # for backend note content and snapshot files: broken content is
+            # reported, not raised raw). `json.loads` can legally return a
+            # list, a number, or anything else JSON allows, so every `.get()`
+            # below is guarded by an `isinstance` check instead of assumed.
             try:
-                err = json.loads(p.stderr or "{}").get("error") or {}
-                message = err.get("message") or p.stderr.strip()
+                err_env = json.loads(p.stderr) if p.stderr else None
             except ValueError:
-                message = p.stderr.strip()
+                err_env = None
+            if isinstance(err_env, dict):
+                err = err_env.get("error")
+                if isinstance(err, dict):
+                    message = err.get("message") or message
             if p.returncode == 5:
                 raise ProviderError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {message})")
             raise ProviderError(f"mixxxlib exit {p.returncode}: {name}: {message}")
-        try:
-            env = json.loads(p.stdout)
-        except ValueError as exc:
-            raise ProviderError(f"mixxxlib printed no JSON envelope for {' '.join(cmd)}: {p.stdout[:200]!r}") from exc
-        if not env.get("ok"):
-            raise ProviderError(f"mixxxlib reported failure for {' '.join(cmd)}: {env}")
+        env = self._parse_envelope(p.stdout, label)
+        ok = env.get("ok")
+        if ok is False:
+            raise ProviderError(f"mixxxlib reported failure for {label}: {env}")
+        if ok is not True:
+            raise ProviderError(f"mixxxlib envelope for {label} has no boolean 'ok' field "
+                                 f"(this is a mixxxlib bug; report it): {_truncate(env)}")
+        if "data" not in env:
+            raise ProviderError(f"mixxxlib envelope for {label} says ok=true but has no 'data' field "
+                                 f"(this is a mixxxlib bug; report it): {_truncate(env)}")
         return env
+
+    @staticmethod
+    def _parse_envelope(text: str, label: str) -> dict[str, Any]:
+        """Fix round 1, Fix 1: parse-and-shape-check `mixxxlib`'s stdout before any
+        caller touches it, so a malformed envelope (not JSON, or JSON that isn't an
+        object — mixxxlib is still being built, so this is the likeliest failure any
+        caller will see from it) is a named `ProviderError` (exit 9), never a raw
+        `AttributeError`/`KeyError`/`TypeError` leaking a traceback at the owner."""
+        try:
+            env = json.loads(text)
+        except ValueError as exc:
+            raise ProviderError(f"mixxxlib printed no JSON envelope for {label}: {_truncate(text)}") from exc
+        if not isinstance(env, dict):
+            raise ProviderError(f"mixxxlib printed a malformed envelope for {label}: "
+                                 f"expected a JSON object, got {type(env).__name__}: {_truncate(text)}")
+        return env
+
+    @staticmethod
+    def _expect_list(value: Any, label: str) -> list:
+        if not isinstance(value, list):
+            raise ProviderError(f"mixxxlib {label} returned 'data' of type {type(value).__name__}, "
+                                 f"expected a list (this is a mixxxlib bug; report it): {_truncate(value)}")
+        return value
+
+    @staticmethod
+    def _expect_dict(value: Any, label: str) -> dict:
+        if not isinstance(value, dict):
+            raise ProviderError(f"mixxxlib {label} returned 'data' of type {type(value).__name__}, "
+                                 f"expected an object (this is a mixxxlib bug; report it): {_truncate(value)}")
+        return value
 
     def _info_meta(self) -> dict[str, Any]:
         if self._info is None:
             self._info = self._call("info")
-        data = self._info.get("data") or {}
-        return {"schema": data.get("schema"), "mixxxlib_version": data.get("version"),
-                "schema_unverified": any(w.get("code") == "schema_unverified" for w in self._info.get("warnings") or [])}
+        data = self._expect_dict(self._info.get("data"), "info")
+        schema = data.get("schema")
+        # Fix round 1, Fix 2: `schema_unverified` used to look for a warning
+        # code (`schema_unverified`) that nothing — no fixture, no stub path,
+        # no part of the mixxxlib contract we were given — ever establishes
+        # mixxxlib emits, so the key was always `False` and worse than absent
+        # (§7.3 names `schema: {version, ceiling, verdict}` as the thing
+        # `info` actually reports). Derive it from the verdict we already
+        # capture wholesale in `meta["schema"]` instead: anything other than
+        # an explicit "supported" is unverified.
+        verdict = schema.get("verdict") if isinstance(schema, dict) else None
+        return {"schema": schema, "mixxxlib_version": data.get("version"), "schema_unverified": verdict != "supported"}
 
     # ── containers ──
     def _list_containers(self, noun: str) -> list[ContainerInfo]:
@@ -84,39 +146,86 @@ class MixxxAdapter(Adapter):
         if noun == "playlist":
             raise ProviderError("mixxxlib has no playlist commands yet (its follow-on after nested crates); use a crate or the whole library")
         env = self._call("crate", "list")
-        return [ContainerInfo(str(c["id"]), c["name"], c.get("track_count"), str(c["parent_id"]) if c.get("parent_id") is not None else None)
-                for c in env["data"]]
+        data = self._expect_list(env.get("data"), "crate list")
+        out = []
+        for c in data:
+            c = self._expect_dict(c, "crate list entry")
+            if "id" not in c or "name" not in c:
+                raise ProviderError(f"mixxxlib crate list entry is missing id/name "
+                                     f"(this is a mixxxlib bug; report it): {_truncate(c)}")
+            out.append(ContainerInfo(str(c["id"]), c["name"], c.get("track_count"), str(c["parent_id"]) if c.get("parent_id") is not None else None))
+        return out
 
     def _fetch_container(self, noun: str, container_id: str) -> Snapshot:
         meta: dict[str, Any] = dict(self._info_meta())
         if noun == "library":
             env = self._call("track", "list")
-            name, tracks = WHOLE_LIBRARY_NAME, env["data"]
+            name, tracks = WHOLE_LIBRARY_NAME, self._expect_list(env.get("data"), "track list")
         elif noun == "crate":
             env = self._call("crate", "show", container_id, "--id", "--tracks")
-            name, tracks = env["data"]["crate"]["name"], env["data"]["tracks"]
+            data = self._expect_dict(env.get("data"), "crate show")
+            crate = self._expect_dict(data.get("crate"), "crate show crate")
+            if "name" not in crate:
+                raise ProviderError(f"mixxxlib crate show data is missing crate.name "
+                                     f"(this is a mixxxlib bug; report it): {_truncate(crate)}")
+            name, tracks = crate["name"], self._expect_list(data.get("tracks"), "crate show tracks")
         else:
             raise ProviderError("mixxxlib has no playlist commands yet")
-        warnings = env.get("warnings") or []
-        meta["warnings"] = warnings
-        meta["mixxx_running"] = any(w.get("code") == "mixxx_running" for w in warnings)
+        warnings = list(env.get("warnings") or [])
         records: list[CanonicalRecord] = []
         missing: list[str] = []
-        for i, t in enumerate(sorted(tracks, key=lambda t: t["id"]), start=1):
-            path = t["location"]["path"]
-            if not self._exists(path):
-                missing.append(path)
-            md, audio, book = t.get("metadata") or {}, t.get("audio") or {}, t.get("bookkeeping") or {}
-            key = md.get("key") or {}
-            records.append(CanonicalRecord(
-                provider=self.provider.name, provider_item_id=str(t["id"]), isrc=None, title=md.get("title") or "",
-                artists=[{"name": md.get("artist") or "", "provider_artist_id": None}],
-                album={"name": md["album"], "provider_album_id": None, "release_date": md.get("year")} if md.get("album") else None,
-                duration_ms=int(round((audio.get("duration") or 0) * 1000)) or None, added_at=_iso_z(book.get("datetime_added")),
-                position=i, local_path=path, filetype=audio.get("filetype"), bpm=md.get("bpm"), key=key.get("text") if isinstance(key, dict) else key,
-            ))
+        check_failed = False
+        try:
+            ordered = sorted(tracks, key=lambda t: t["id"])
+        except (KeyError, TypeError) as exc:
+            raise ProviderError(f"mixxxlib {noun} track entry is malformed "
+                                 f"(this is a mixxxlib bug; report it): {exc}") from exc
+        for i, t in enumerate(ordered, start=1):
+            try:
+                path = t["location"]["path"]
+                md, audio, book = t.get("metadata") or {}, t.get("audio") or {}, t.get("bookkeeping") or {}
+                key = md.get("key") or {}
+                try:
+                    exists = self._exists(path)
+                except OSError:
+                    exists = False
+                    check_failed = True
+                if not exists:
+                    missing.append(path)
+                records.append(CanonicalRecord(
+                    provider=self.provider.name, provider_item_id=str(t["id"]), isrc=None, title=md.get("title") or "",
+                    artists=[{"name": md.get("artist") or "", "provider_artist_id": None}],
+                    album={"name": md["album"], "provider_album_id": None, "release_date": md.get("year")} if md.get("album") else None,
+                    duration_ms=int(round((audio.get("duration") or 0) * 1000)) or None, added_at=_iso_z(book.get("datetime_added")),
+                    position=i, local_path=path, filetype=audio.get("filetype"), bpm=md.get("bpm"), key=key.get("text") if isinstance(key, dict) else key,
+                ))
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ProviderError(f"mixxxlib {noun} track entry is malformed "
+                                     f"(this is a mixxxlib bug; report it): {exc}") from exc
+        # Fix round 1, Fix 3: a live filesystem check cannot tell "the owner
+        # deleted everything" apart from "the library root is an unmounted
+        # drive" — both look identical (every path missing). The cached
+        # per-track `fs_deleted` flag would not have this failure mode, but we
+        # still prefer the live check for freshness (Tasks 15/18/19 already
+        # consume `paths_verified`/`paths_missing`/`missing_paths`, not a
+        # per-record boolean); so make the ambiguous case visible instead of
+        # silent, and let the caller (Task 15/20) decide whether to refuse.
+        if tracks and len(missing) == len(tracks):
+            warnings.append({"code": "library_root_unavailable",
+                              "message": f"every one of {len(tracks)} track path(s) in {noun} {container_id!r} was missing; "
+                                         f"the library root may be unmounted rather than the library being empty",
+                              "details": {}})
+        meta["warnings"] = warnings
+        meta["mixxx_running"] = any(w.get("code") == "mixxx_running" for w in warnings)
         meta.update({"row_count": len(tracks), "paths_verified": len(tracks) - len(missing), "paths_missing": len(missing),
-                     "missing_paths": missing, "fs_deleted_trusted": False, "requests": self.request_count})
+                     "missing_paths": missing,
+                     # Fix round 1, Fix 3: this is now a measurement, not a
+                     # constant claim — it is False only when a live
+                     # `os.path.exists` check itself failed (e.g. an OSError
+                     # from an unreadable parent directory), in which case the
+                     # verified/missing counts above rest on an assumed-missing
+                     # fallback rather than a completed check.
+                     "fs_deleted_trusted": not check_failed, "requests": self.request_count})
         return Snapshot(self.provider.name, noun, container_id, name, records, meta)
 
     def fetch_signals(self, skip: frozenset[str] = frozenset()) -> dict[str, list[CanonicalRecord]]:
