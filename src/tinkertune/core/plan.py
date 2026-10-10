@@ -148,3 +148,415 @@ def summary(report: PlanReport) -> dict[str, int]:
     for r in report:
         out[r.action] += 1
     return out
+
+
+# ── the builder (§9.4) ──
+import json as _json
+from typing import TYPE_CHECKING
+
+from tinkertune.core import values as V
+from tinkertune.core.match import identity_of
+from tinkertune.core.records import LIBRARY_REF, album_identity, artist_identity
+from tinkertune.core.render import album_title, song_body_html, song_title, sync_details_html
+from tinkertune.core.state_machine import sync_advance_to_playable
+from tinkertune.core.normalize import normalize_artists, normalize_title
+
+if TYPE_CHECKING:  # pragma: no cover
+    from tinkertune.config.records import LibraryConfig
+    from tinkertune.state.index import Index
+
+INVALID_TAG = "tinkertune/invalid"
+
+# `values.CONTENT_TYPES` is commented "# creation order (§4.2)" but lists
+# ("album", "artist", ...) — album BEFORE artist. That is backwards: an album's
+# own relation table (`values.RELATIONS["album"] == {"albumArtist": True}`)
+# means an album's `Create` carries a membership onto its artist(s), so the
+# artist note must already exist (or be `known` from earlier in this same
+# plan) when the album is created, or `_unresolvable_membership_target`
+# refuses the whole create and writes nothing (§4.2, trap 5: "an unresolvable
+# membership target refuses the whole op"). Verified empirically: sorting
+# Create ops by `CONTENT_TYPES`'s literal order refuses every album create on
+# a first sync, because no artist has been created yet. §4.2's own prose only
+# promises albums/artists/containers as a GROUP precede songs — it never
+# orders the three against each other — so this local order is the one that
+# actually satisfies every real dependency without touching the shared
+# `values.CONTENT_TYPES` constant (out of this task's file list, and other
+# tasks may rely on its existing value/order for other purposes).
+_CREATE_ORDER = ("artist", "album", "source_container", "library_container", "song")
+
+
+@dataclass
+class Desired:
+    ref: Ref
+    title: str
+    body: str
+    attributes: dict[str, Any]          # system + (for creates) owner defaults
+    memberships: Memberships
+    children: tuple[SystemChild, ...] = ()
+    details: str | None = None          # Sync details HTML (songs)
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PlanStats:
+    hand_edits: list[tuple[Ref, str, Any, Any]] = field(default_factory=list)
+    tag_changes: list[tuple[Ref, list[str], list[str]]] = field(default_factory=list)
+    status_advances: list[Ref] = field(default_factory=list)
+    title_drift: list[tuple[Ref, str, str]] = field(default_factory=list)
+    score_deltas: list[tuple[Ref, Any, Any]] = field(default_factory=list)
+
+
+@dataclass
+class PlanInputs:
+    diffs: list[dict[str, Any]]
+    current: dict[str, list["Record"]]
+    index: "Index"
+    config: "LibraryConfig"
+    today: str
+    now: str
+    validate_flagged: set[str] = field(default_factory=set)
+    links: dict[str, list[dict[str, Any]]] = field(default_factory=dict)     # song identity → links (existing songs)
+
+
+def _id_label(adapter: str, suffix: str) -> str:
+    return f"{adapter}{suffix}"
+
+
+def _adapter_of(config: "LibraryConfig", provider_name: str) -> str:
+    p = config.providers.get(provider_name)
+    return p.adapter if p else provider_name
+
+
+def _details_hash(text: str) -> str:
+    import hashlib
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats]:
+    cfg, stats = inp.config, PlanStats()
+    current: dict[Ref, "Record"] = {r.ref: r for t in inp.current for r in inp.current[t]}
+    albums_by_norm_name = {normalize_title(r.attributes.get("albumName") or "", ()): r.identity
+                           for r in inp.current.get("album", []) if not r.identity.startswith("name:")}
+    # Brief defect: without this pass, name-based album adoption (§6.1) only ever sees
+    # an id-based album that a PREVIOUS sync already created — never one discovered in
+    # THIS SAME run's own diffs. A song whose album carries a provider id and a song
+    # whose (same, real) album does not are routinely in the very same diff (exactly
+    # `tests/test_build_plan.py`'s fixture: CloZee's "Evasion" from Spotify, with an id,
+    # and from the Mixxx library, without one) — on a first sync into an empty library,
+    # that produced two separate album notes for one real album, merged into one only a
+    # round later. That merge is itself a `SetSystemAttributes` the next sync emits over
+    # otherwise-unchanged inputs, directly breaking "a second sync over unchanged inputs
+    # applies zero operations" (§9.4). Seed the map with every id-based album this run's
+    # diffs name, before accumulating any song, so the single pass below adopts
+    # correctly the first time. `setdefault` keeps an existing note's identity (from
+    # `current`) over one freshly seen this run, so a note already created never loses
+    # the identity it was created under.
+    for d in inp.diffs:
+        for e in d["songs"]:
+            alb = e.get("album")
+            if alb and alb.get("name") and alb.get("provider_album_id"):
+                albums_by_norm_name.setdefault(normalize_title(alb["name"], ()), album_identity(e["provider"], alb["provider_album_id"], alb["name"]))
+    desired: dict[Ref, Desired] = {}
+
+    # ── containers ──
+    for d in inp.diffs:
+        pair_id = d["_meta"]["pair"]
+        lib_identity = d["_meta"]["library"]
+        for cid, c in d["_meta"]["containers"].items():
+            t = "source_container" if c["role"] == "source" else "library_container"
+            ref = Ref(t, cid)
+            in_it = [e for e in d["songs"] if cid in (e["wanted_in"] if c["role"] == "source" else e["playable_in"])]
+            attrs: dict[str, Any] = {"identity": cid, "provider": c["provider"], "providerRole": c["role"], "containerNoun": c["noun"],
+                                     "containerId": c["container_id"], "containerName": c["name"], "pair": [pair_id],
+                                     "trackCount": c["record_count"], "lastFetched": c["fetched_at"], "snapshotHash": c["snapshot_hash"]}
+            m = c.get("meta") or {}
+            if c["role"] == "source":
+                adds = [e["added_at"] for e in in_it if e.get("added_at")]
+                attrs.update({"distinctIsrcs": sum(1 for e in in_it if e["isrc"]), "duplicateReleases": max(0, c["record_count"] - len(in_it)),
+                              "episodesSkipped": m.get("episodes_skipped"), "localFiles": m.get("local_files_skipped"),
+                              "oldestAdded": min(adds) if adds else None, "newestAdded": max(adds) if adds else None})
+                paired = (Ref("library_container", lib_identity),)
+            else:
+                fmts: dict[str, int] = {}
+                for e in in_it:
+                    for r in e["library_records"]:
+                        fmts[r.get("filetype") or "?"] = fmts.get(r.get("filetype") or "?", 0) + 1
+                s = d["summary"]
+                attrs.update({"trackRows": m.get("row_count", c["record_count"]), "formats": [f"{k}={v}" for k, v in sorted(fmts.items())],
+                              "missingBpm": sum(1 for e in in_it for r in e["library_records"] if not r.get("bpm")),
+                              "pathsVerified": m.get("paths_verified"), "pathsMissing": m.get("paths_missing"),
+                              "sourceOnlyCount": s["source_only"], "libraryOnlyCount": s["library_only"], "overlapCount": s["both"]})
+                paired = tuple(Ref("source_container", x) for x, cc in d["_meta"]["containers"].items() if cc["role"] == "source" and cc["is_pair_source"])
+            prev = desired.get(ref)
+            if prev:
+                attrs["pair"] = sorted(set(prev.attributes["pair"]) | {pair_id})
+                paired = tuple(dict.fromkeys(prev.memberships.paired + paired))
+            desired[ref] = Desired(ref, c["name"], f"<h1>{c['name']}</h1><p>{c['provider']} {c['noun']} {c['container_id']}. This note's body is yours.</p>",
+                                   attrs, Memberships(paired=paired))
+
+    # ── albums and artists (aggregated over every pair's songs) ──
+    album_acc: dict[Ref, dict[str, Any]] = {}
+    artist_acc: dict[Ref, dict[str, Any]] = {}
+    for d in inp.diffs:
+        for e in d["songs"]:
+            provider = e["provider"]
+            queued = e["direction"] == "source_only" and not e["excluded"]
+            playable = bool(e["playable_in"])
+            alb = e.get("album")
+            if alb and alb.get("name"):
+                ident = album_identity(provider, alb.get("provider_album_id"), alb["name"])
+                if ident.startswith("name:") and normalize_title(alb["name"], ()) in albums_by_norm_name:
+                    ident = albums_by_norm_name[normalize_title(alb["name"], ())]          # adoption (§6.1)
+                a = album_acc.setdefault(Ref("album", ident), {"name": alb["name"], "provider": provider, "album_id": alb.get("provider_album_id"),
+                                                               "release_date": alb.get("release_date"), "album_type": alb.get("album_type"),
+                                                               "total_tracks": alb.get("total_tracks"), "cover_url": alb.get("cover_url"),
+                                                               "artists": [], "known": 0, "queued": 0, "playable": 0})
+                a["known"] += 1; a["queued"] += int(queued); a["playable"] += int(playable)
+                for aa in (alb.get("artists") or e["artists"][:1]):
+                    if not aa.get("name"):
+                        continue
+                    # Brief defect: the scaffold appended `aa` verbatim and later called
+                    # `artist_identity` on it directly — but an album's artist name can be
+                    # an unsplit "feat." composite (a library-only track's raw tag, never
+                    # run through a provider's per-artist split), and `artist_identity`
+                    # deliberately raises on exactly that shape (one artist, one note;
+                    # see `core/records.py`). Split here too, the same way the per-song
+                    # artist loop below already does, so an album's artist list is never a
+                    # name `artist_identity` refuses.
+                    for part in [aa["name"]] if aa.get("provider_artist_id") else _split_artists(aa["name"]):
+                        part = part.strip()
+                        if part and part not in [x["name"] for x in a["artists"]]:
+                            a["artists"].append({"name": part, "provider_artist_id": aa.get("provider_artist_id")})
+            top = bool(((e.get("score") or {}).get("signals") or {}).get("top_tracks", {}).get("fired"))
+            for art in e["artists"]:
+                if not art.get("name"):
+                    continue
+                for part in [art["name"]] if art.get("provider_artist_id") else _split_artists(art["name"]):
+                    ident = artist_identity(provider, art.get("provider_artist_id"), part)
+                    r = artist_acc.setdefault(Ref("artist", ident), {"name": part.strip(), "provider": provider, "artist_id": art.get("provider_artist_id"),
+                                                                     "queued": 0, "known": 0, "top": False, "library_count": 0, "affinity_points": 0.0})
+                    r["known"] += 1; r["queued"] += int(queued); r["top"] = r["top"] or top
+        for norm, info in (d.get("artists") or {}).items():
+            ident = artist_identity(d["_meta"]["score_basis"]["provider"], None, info["name"])
+            r = artist_acc.setdefault(Ref("artist", ident), {"name": info["name"], "provider": None, "artist_id": None, "queued": 0, "known": 0,
+                                                             "top": False, "library_count": 0, "affinity_points": 0.0})
+            r["library_count"], r["affinity_points"] = info["library_count"], info["affinity_points"]
+    for ref, a in album_acc.items():
+        adapter = _adapter_of(cfg, a["provider"])
+        attrs = {"identity": ref.identity, "albumName": a["name"], "albumType": a["album_type"], "releaseDate": a["release_date"],
+                 "totalTracks": a["total_tracks"], "knownTracks": a["known"], "coverUrl": a["cover_url"], "queuedTracks": a["queued"],
+                 "playableTracks": a["playable"]}
+        if a["album_id"]:
+            attrs[_id_label(adapter, "AlbumId")] = a["album_id"]
+        artist_refs = tuple(Ref("artist", artist_identity(a["provider"], aa.get("provider_artist_id"), aa["name"])) for aa in a["artists"])
+        for aa, r in zip(a["artists"], artist_refs):
+            artist_acc.setdefault(r, {"name": aa["name"], "provider": a["provider"], "artist_id": aa.get("provider_artist_id"), "queued": 0, "known": 0,
+                                      "top": False, "library_count": 0, "affinity_points": 0.0})
+        names = [aa["name"] for aa in a["artists"]]
+        desired[ref] = Desired(ref, album_title(a["name"], names), f"<h1>{album_title(a['name'], names)}</h1><p>Lists only songs seen in a synced container, never a full tracklist.</p>",
+                               attrs, Memberships(artists=artist_refs))
+    for ref, r in artist_acc.items():
+        attrs = {"identity": ref.identity, "artistName": r["name"], "libraryCount": r["library_count"], "affinityPoints": r["affinity_points"],
+                 "isTopArtist": r["top"], "queuedCount": r["queued"]}
+        if r["artist_id"] and r["provider"]:
+            attrs[_id_label(_adapter_of(cfg, r["provider"]), "ArtistId")] = r["artist_id"]
+        desired[ref] = Desired(ref, r["name"], f"<h1>{r['name']}</h1><p>This note's body is yours.</p>", attrs, Memberships())
+
+    # ── songs (merged across pairs by identity) ──
+    song_acc: dict[Ref, dict[str, Any]] = {}
+    for d in inp.diffs:
+        pair_id = d["_meta"]["pair"]
+        lib_provider = d["_meta"]["containers"][d["_meta"]["library"]]["provider"]
+        src_hash = {cid: c["snapshot_hash"] for cid, c in d["_meta"]["containers"].items()}
+        for e in d["songs"]:
+            ref = Ref("song", e["identity"])
+            acc = song_acc.setdefault(ref, {"entry": e, "pairs": set(), "wanted": [], "playable": [], "tags": set(), "lib_provider": lib_provider, "hash": None})
+            acc["pairs"].add(pair_id)
+            acc["wanted"] += [c for c in e["wanted_in"] if c not in acc["wanted"]]
+            acc["playable"] += [c for c in e["playable_in"] if c not in acc["playable"]]
+            acc["tags"] |= set(e["tags"])
+            if e.get("score") and (acc["entry"].get("score") is None or e["score"]["score"] > acc["entry"]["score"]["score"]):
+                acc["entry"] = e
+            acc["hash"] = src_hash.get(e["wanted_in"][0]) if e["wanted_in"] else src_hash.get(d["_meta"]["library"])
+    for ref, acc in song_acc.items():
+        e = acc["entry"]
+        src_adapter = _adapter_of(cfg, e["provider"]) if e["wanted_in"] else None
+        lib_adapter = _adapter_of(cfg, acc["lib_provider"])
+        # Identity promotion (§6.1, trap 6): a song's identity moves from
+        # `key:<norm_key>` to `isrc:<isrc>` the first time a provider supplies an
+        # ISRC for it. The diff always reports the CURRENT identity, so `ref` here
+        # may be an isrc-based identity that has never been written to any note —
+        # while a note for the very same recording already exists under the old
+        # key-based identity. Recognise that by norm_key: if the currently-desired
+        # ref is isrc-based and absent from `current`, but a song already exists
+        # under the pre-ISRC `key:<norm_key>` identity for the same norm_key, that
+        # existing note IS this song. Address every op this round at that existing
+        # note (the only ref `find()`/`known` can actually resolve), and let the
+        # `identity` attribute (always written, never omitted — system zone,
+        # rewrite-to-exact) carry the new value onto it. One round later, the
+        # backend's own `list()` reports the note under its new identity directly
+        # (it reads the label, not a cache), so every subsequent sync sees a normal,
+        # already-matched ref and this branch does not fire again for that song.
+        real_ref = ref
+        if ref.identity.startswith("isrc:") and ref not in current:
+            old_ref = Ref("song", identity_of(None, e["norm_key"]))
+            if old_ref in current:
+                real_ref = old_ref
+        cur = current.get(real_ref)
+        score = e.get("score")
+        wanted, playable = bool(acc["wanted"]), bool(acc["playable"])
+        direction = "both" if wanted and playable else ("source_only" if wanted else "library_only")
+        tags = sorted(acc["tags"] | ({INVALID_TAG} if ref.identity in inp.validate_flagged else set()))
+        alb = e.get("album") or {}
+        attrs: dict[str, Any] = {
+            "identity": ref.identity, "isrc": e["isrc"], "title": e["title"], "artistNames": [a["name"] for a in e["artists"] if a.get("name")],
+            "albumName": alb.get("name"), "releaseDate": alb.get("release_date"), "durationMs": e["duration_ms"], "normKey": e["norm_key"],
+            "bpm": e.get("bpm"), "key": e.get("key"), "direction": direction, "pair": sorted(acc["pairs"]), "addedAt": e.get("added_at"),
+            "containerPosition": e.get("position"), "score": score["score"] if score else None, "tier": score["tier"] if score else None,
+            "scoreBasis": _json.dumps(score["score_basis"], sort_keys=True, separators=(",", ":")) if score else None,
+            "scoredAt": None, "snapshotHash": acc["hash"], "tag": tags,
+        }
+        if src_adapter and e["provider_item_ids"]:
+            attrs[_id_label(src_adapter, "TrackId")] = e["provider_item_ids"]
+            if alb.get("provider_album_id"):
+                attrs[_id_label(src_adapter, "AlbumId")] = alb["provider_album_id"]
+            artist_ids = [a["provider_artist_id"] for a in e["artists"] if a.get("provider_artist_id")]
+            if artist_ids:
+                attrs[_id_label(src_adapter, "ArtistId")] = artist_ids
+        if e["library_item_ids"]:
+            attrs[_id_label(lib_adapter, "TrackId")] = e["library_item_ids"]
+            paths = [r["local_path"] for r in e["library_records"] if r.get("local_path")]
+            if paths:
+                attrs[_id_label(lib_adapter, "Path")] = paths
+        if score:
+            same = cur is not None and cur.attributes.get("score") == score["score"] and cur.attributes.get("tier") == score["tier"] \
+                and cur.attributes.get("scoreBasis") == attrs["scoreBasis"] and cur.attributes.get("scoredAt")
+            attrs["scoredAt"] = cur.attributes["scoredAt"] if same else inp.now
+        album_ref = None
+        if alb.get("name"):
+            ident = album_identity(e["provider"], alb.get("provider_album_id"), alb["name"])
+            if ident.startswith("name:") and normalize_title(alb["name"], ()) in albums_by_norm_name:
+                ident = albums_by_norm_name[normalize_title(alb["name"], ())]
+            album_ref = Ref("album", ident)
+        artist_refs = []
+        for art in e["artists"]:
+            if not art.get("name"):
+                continue
+            for part in [art["name"]] if art.get("provider_artist_id") else _split_artists(art["name"]):
+                artist_refs.append(Ref("artist", artist_identity(e["provider"], art.get("provider_artist_id"), part)))
+        mem = Memberships(album=album_ref, artists=tuple(dict.fromkeys(artist_refs)),
+                          wanted_in=tuple(Ref("source_container", c) for c in acc["wanted"]),
+                          playable_in=tuple(Ref("library_container", c) for c in acc["playable"]))
+        links = inp.links.get(real_ref.identity, [])
+        details = sync_details_html({**e, "direction": direction, "wanted_in": acc["wanted"], "tags": tags}, links, ref.identity in inp.validate_flagged)
+        if cur is None:
+            attrs = {**attrs, "status": "playable" if playable else "missing", "exclude": False}
+            children = (SystemChild("Sync details", details, "text/html"), SystemChild("Links", _json.dumps({"links": []}), "application/json"))
+            desired[real_ref] = Desired(real_ref, song_title(e), song_body_html({**e, "direction": direction}), attrs, mem, children, details, tags)
+        else:
+            desired[real_ref] = Desired(real_ref, cur.title, "", attrs, mem, (), details, tags)
+            if cur.attributes.get("title") not in (None, e["title"]):
+                stats.title_drift.append((real_ref, cur.attributes.get("title"), e["title"]))
+            if score and cur.attributes.get("score") is not None and cur.attributes.get("score") != score["score"]:
+                stats.score_deltas.append((real_ref, cur.attributes.get("score"), score["score"]))
+
+    # ── operations: creates in dependency order, then updates ──
+    ops: list[Op] = []
+    order = {t: i for i, t in enumerate(_CREATE_ORDER)}
+    new_refs = sorted((r for r in desired if r not in current), key=lambda r: (order[r.type], r.identity))
+    deferred_container_memberships: list[tuple[Ref, Memberships]] = []
+    for ref in new_refs:
+        dz = desired[ref]
+        if ref.type in V.CONTAINER_TYPES and dz.memberships != Memberships():
+            # A source/library container pair each other (`paired`, trap 5): a
+            # source container's Create names its library container and vice
+            # versa, so whichever is created first would refuse — the target the
+            # OTHER side needs cannot exist yet, this being a genuine mutual
+            # dependency no creation order can satisfy on its own (unlike
+            # album → artist, which `_CREATE_ORDER` above already fixes).
+            # Create both with no membership, then pair them with a follow-up
+            # `SetMemberships` once both are `known`.
+            ops.append(Create(ref, dz.title, dz.body, dz.attributes, Memberships(), dz.children))
+            deferred_container_memberships.append((ref, dz.memberships))
+        else:
+            ops.append(Create(ref, dz.title, dz.body, dz.attributes, dz.memberships, dz.children))
+    for ref, mem in deferred_container_memberships:
+        ops.append(SetMemberships(ref, mem))
+    for ref in sorted((r for r in desired if r in current), key=lambda r: (order[r.type], r.identity)):
+        dz, cur = desired[ref], current[ref]
+        want = V.canonical_attributes(ref.type, V.system_attributes(ref.type, dz.attributes))
+        have = V.canonical_attributes(ref.type, V.system_attributes(ref.type, cur.attributes))
+        entry = inp.index.get(ref) or {}
+        if want != have:
+            hand: list[tuple[str, Any, Any]] = []
+            if entry.get("hash") and entry["hash"] != V.system_hash(ref.type, cur.attributes, cur.memberships):
+                for k in sorted(set(want) | set(have)):
+                    if have.get(k) != want.get(k):
+                        hand.append((k, cur.attributes.get(k), dz.attributes.get(k)))
+                        stats.hand_edits.append((ref, k, cur.attributes.get(k), dz.attributes.get(k)))
+            ops.append(SetSystemAttributes(ref, V.system_attributes(ref.type, dz.attributes), tuple(hand)))
+            if ref.type == "song" and sorted(cur.attributes.get("tag") or []) != dz.tags:
+                stats.tag_changes.append((ref, sorted(cur.attributes.get("tag") or []), list(dz.tags)))
+        if dz.memberships != cur.memberships:
+            ops.append(SetMemberships(ref, dz.memberships))
+        if ref.type == "song":
+            if dz.details is not None and entry.get("details_hash") != _details_hash(dz.details):
+                ops.append(SetSystemNote(ref, "Sync details", dz.details))
+            if dz.memberships.playable_in:
+                adv = sync_advance_to_playable({"status": cur.attributes.get("status")})
+                if adv is not None:
+                    lib = dz.memberships.playable_in[0].identity
+                    ops.append(SetStatus(ref, "playable", "agent", {}, f"row found in library container {lib}"))
+                    stats.status_advances.append(ref)
+    return ops, desired, stats
+
+
+def _split_artists(raw: str) -> list[str]:
+    """Normalised-name adoption at creation (§6.1): a compound credit becomes one artist note per name."""
+    import re
+    parts = re.split(r",|&|/|\bx\b|\band\b|\b(?:feat|ft|featuring)\b\.?", raw, flags=re.IGNORECASE)
+    out = [p.strip() for p in parts if p.strip() and normalize_artists(p)]
+    return out or [raw]
+
+
+class IndexObserver:
+    """Writes the index entry right after each create and after every applied operation (§8)."""
+
+    def __init__(self, index: "Index", desired: dict[Ref, Desired]):
+        self.index, self.desired = index, desired
+
+    def _put(self, ref: Ref, note_id: str, children: dict[str, str] | None = None) -> None:
+        dz = self.desired[ref]
+        entry = self.index.get(ref) or {}
+        self.index.put(ref, note_id, V.system_hash(ref.type, dz.attributes, dz.memberships), dz.tags, children if children is not None else entry.get("children", {}))
+        if dz.details is not None:
+            self.index.set_field(ref, "details_hash", _details_hash(dz.details))
+        if ref.type == "song" and "status" in dz.attributes:
+            self.index.set_field(ref, "status", dz.attributes["status"])
+        new_identity = dz.attributes.get("identity")
+        if new_identity and new_identity != ref.identity:
+            # Identity promotion (trap 6): `ref` is the only key `find()` can
+            # actually resolve this round (see build_plan's `real_ref`), but the
+            # NEXT sync's diff will compute `new_identity` directly and find it
+            # already present in `current` — a completely ordinary matched ref by
+            # then, needing no promotion logic at all. Alias the index entry under
+            # that future key too, right now, so that ordinary round's hand-edit
+            # detection has a hash to compare against instead of finding a blank
+            # entry and silently skipping the check for one sync.
+            alias = Ref(ref.type, new_identity)
+            self.index.entries[alias.key()] = dict(self.index.entries[ref.key()])
+        self.index.save()
+
+    def created(self, op: Create, note_id: str, children: dict[str, str]) -> None:
+        self._put(op.ref, note_id, children)
+
+    def applied(self, result: OpResult) -> None:
+        op = result.op
+        if isinstance(op, Create) or isinstance(op, SetView) or result.action in ("refused",):
+            return
+        if result.note_id and op.ref in self.desired and op.ref != LIBRARY_REF:
+            if isinstance(op, SetStatus):
+                self.index.set_field(op.ref, "status", op.status)
+                self.index.save()
+            elif isinstance(op, (SetSystemAttributes, SetMemberships, SetSystemNote)):
+                self._put(op.ref, result.note_id if not isinstance(op, SetSystemNote) else (self.index.note_id_for(op.ref) or result.note_id))

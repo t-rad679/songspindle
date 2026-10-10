@@ -1,0 +1,119 @@
+"""System-rendered content (§5.1, §5.3): the Sync details note, the creation-time body, the dashboard text widgets.
+Trilium text notes are HTML; the Fake stores the same string."""
+from __future__ import annotations
+
+import html
+from typing import TYPE_CHECKING, Any
+
+from tinkertune.core.normalize import display_title
+
+if TYPE_CHECKING:  # pragma: no cover
+    from tinkertune.core.report import SyncReport
+
+_LABELS = {"top_tracks": "top tracks", "artist_affinity": "artist affinity", "saved": "saved", "recently_played": "recently played",
+           "container_recency": "container recency"}
+
+
+def _e(v: Any) -> str:
+    return html.escape("" if v is None else str(v))
+
+
+def first_artist(entry: dict[str, Any]) -> str:
+    arts = entry.get("artists") or []
+    return (arts[0].get("name") if arts else "") or "Unknown"
+
+
+def song_title(entry: dict[str, Any]) -> str:
+    return f"{first_artist(entry)} - {display_title(entry.get('title') or 'Untitled')}"
+
+
+def album_title(name: str, artists: list[str]) -> str:
+    return f"{', '.join(artists) or 'Unknown'} - {name}"
+
+
+def song_body_html(entry: dict[str, Any]) -> str:
+    """Written once at creation, never again (§6.1)."""
+    direction = (entry.get("direction") or "").replace("_", "-")
+    return f"<h1>{_e(song_title(entry))}</h1><p>{_e(entry.get('title'))} · {direction or 'unknown'}. Notes below are yours; the tool never edits this note's body.</p>"
+
+
+def signal_table(score: dict[str, Any] | None) -> str:
+    if not score:
+        return ""
+    rows = []
+    for name, sig in (score.get("signals") or {}).items():
+        fired = "yes" if sig.get("fired") else "no"
+        if name == "top_tracks" and sig.get("fired"):
+            detail = f"#{sig.get('best_rank')} {sig.get('best_range')}"
+        elif name == "artist_affinity" and sig.get("fired"):
+            detail = f"{sig.get('artist')} ({sig.get('library_count')} in library)"
+        elif name == "container_recency" and sig.get("fired"):
+            detail = f"p{int(round((sig.get('percentile') or 0) * 100))}"
+        else:
+            detail = "—"
+        rows.append(f"<tr><td>{_e(_LABELS.get(name, name))}</td><td>{fired}</td><td>{_e(detail)}</td><td>{_e(sig.get('points', 0))}</td></tr>")
+    return "<table><thead><tr><th>signal</th><th>fired</th><th>detail</th><th>pts</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+
+
+def sources_table(links: list[dict[str, Any]]) -> str:
+    entries = [l for l in links if isinstance(l, dict)]
+    cands = [l for l in entries if l.get("status") == "candidate"]
+    rejected = [l for l in entries if l.get("status") == "rejected"]
+    out = []
+    if cands:
+        out.append(f"<h3>Sources — {len(cands)} candidate{'s' if len(cands) != 1 else ''}</h3>")
+        out.append("<table><thead><tr><th></th><th>buy from</th><th>scope</th><th>price</th><th>formats</th><th>trust</th><th>quality</th></tr></thead><tbody>")
+        for i, l in enumerate(cands, start=1):
+            label = l.get("release_title") or l.get("source_type") or l.get("url")
+            out.append(f"<tr><td>{'<b>1</b>' if i == 1 else i}</td><td><a href=\"{_e(l.get('url'))}\">{_e(label)}</a></td>"
+                       f"<td>{_e(l.get('release_scope'))} · {_e(l.get('source_type'))}</td><td>{_e(l.get('price'))}</td>"
+                       f"<td>{_e(' '.join(l.get('formats') or []))}</td><td>{_e(l.get('trust'))}</td><td>{_e(l.get('quality'))}</td></tr>")
+        out.append("</tbody></table>")
+        notes = [(i, l.get("note")) for i, l in enumerate(cands, start=1) if (l.get("note") or "").strip()]
+        if notes:
+            out.append("<ol>" + "".join(f"<li>{_e(n)}</li>" for _, n in notes) + "</ol>")
+    if rejected:
+        out.append(f"<p><b>Rejected ({len(rejected)})</b> — kept so they are not re-proposed</p><ul>")
+        for l in rejected:
+            label = l.get("release_title") or l.get("source_type") or l.get("url")
+            out.append(f"<li><s><a href=\"{_e(l.get('url'))}\">{_e(label)}</a></s> — {_e(l.get('rejected_reason') or 'no reason recorded')}</li>")
+        out.append("</ul>")
+    return "".join(out)
+
+
+def sync_details_html(entry: dict[str, Any], links: list[dict[str, Any]], validate_flagged: bool) -> str:
+    score = entry.get("score")
+    direction = (entry.get("direction") or "").replace("_", "-")
+    parts = []
+    if score:
+        head = f"<b>Tier {_e(score['tier'])}</b> · score {_e(score['score'])} · {direction}"
+        if entry.get("added_at"):
+            head += f" · added {_e(entry['added_at'][:10])}"
+        parts.append(f"<p>{head}</p>" + signal_table(score))
+    else:
+        recs = entry.get("library_records") or []
+        fts = sorted({(r.get("filetype") or "?").upper() for r in recs})
+        parts.append(f"<p><b>In library</b> · {direction} · {len(recs)} row(s) · {_e(' / '.join(fts) or '—')}</p>")
+    if entry.get("wanted_in"):
+        parts.append("<p>wanted in: " + ", ".join(_e(c) for c in entry["wanted_in"]) + (f" · tags: {_e(', '.join(entry.get('tags') or []))}" if entry.get("tags") else "") + "</p>")
+    if entry.get("via"):
+        parts.append(f"<p>match evidence: {_e(entry['via'])} → library rows {_e(', '.join(entry.get('library_item_ids') or []))}</p>")
+    if validate_flagged:
+        parts.append("<p><b>validate</b> reported a finding on this note; see the Validation findings widget.</p>")
+    src = sources_table(links)
+    if src:
+        parts.append(src)
+    return "".join(parts)
+
+
+def last_sync_html(report: "SyncReport") -> str:
+    lines = [f"<li>{_e(k)}: {_e(v)}</li>" for k, v in sorted(report.counts.items())]
+    return f"<p>Last sync: {_e(report.stamp)}{' (dry run)' if report.dry_run else ''}</p><ul>{''.join(lines)}</ul>"
+
+
+def validation_html(findings: list[dict[str, Any]]) -> str:
+    if not findings:
+        return "<p>No findings.</p>"
+    items = "".join(f"<li>{_e(f.get('ref') or f.get('path'))}: [{_e(f.get('check'))}] {_e(f.get('message'))}</li>" for f in findings[:200])
+    more = f"<p>… and {len(findings) - 200} more</p>" if len(findings) > 200 else ""
+    return f"<p>{len(findings)} finding(s)</p><ul>{items}</ul>{more}"

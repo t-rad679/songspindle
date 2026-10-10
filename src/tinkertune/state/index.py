@@ -48,7 +48,17 @@ class Index:
         return self.entries.get(ref.key())
 
     def put(self, ref: Ref, note_id: str, hash_: str | None, tags: list[str], children: dict[str, str]) -> None:
-        self.entries[ref.key()] = {"note_id": note_id, "hash": hash_, "tags": sorted(tags), "children": dict(children)}
+        old = self.entries.get(ref.key(), {})
+        self.entries[ref.key()] = {**old, "note_id": note_id, "hash": hash_, "tags": sorted(tags), "children": dict(children)}
+
+    def set_field(self, ref: Ref, name: str, value: Any) -> None:
+        """Set one extra field (e.g. `details_hash`, `status`) on an existing or
+        not-yet-existing entry, without disturbing the rest of it. Task 19's
+        hand-edit detection (§8) needs `details_hash` to know whether the Sync
+        details note needs rewriting without re-rendering it every sync, and
+        `status` so the index can report a song's last-known state without a
+        backend round trip."""
+        self.entries.setdefault(ref.key(), {"note_id": None, "hash": None, "tags": [], "children": {}})[name] = value
 
     def note_id_for(self, ref: Ref) -> str | None:
         e = self.get(ref)

@@ -1,0 +1,208 @@
+import json
+from pathlib import Path
+import pytest
+from tinkertune.backends.fake import FakeBackend
+from tinkertune.backends.interface import LibrarySpec
+from tinkertune.core import plan as P
+from tinkertune.core.records import Ref
+from tinkertune.core.values import CONTENT_TYPES
+from tinkertune.state.index import Index
+from tests.helpers import fake_project
+from tests.test_diff import FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
+
+pytest_plugins = ["tests.test_diff"]
+
+
+def _inputs(tmp_path, backend, diffs, flagged=frozenset(), links=None):
+    from tinkertune.config.records import load_config
+    cfg = load_config(backend)
+    current = {t: backend.list(t) for t in CONTENT_TYPES}
+    idx = Index.load(tmp_path / "index.json")
+    return P.PlanInputs(diffs=diffs, current=current, index=idx, config=cfg, today="2026-10-09", now="2026-10-09T12:00:00Z",
+                        validate_flagged=set(flagged), links=links or {}), idx
+
+
+@pytest.fixture
+def world(tmp_path, mixxx_snapshot):
+    from tinkertune.core import diff as D
+    from tinkertune.core.bindings import BindingSet
+    root = fake_project(tmp_path)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source", tags=())
+    sig, hashes = _signals()
+    doc = D.compute_pair_diff("world-bass", [src], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    return root, b, doc
+
+
+def _apply(b, idx, ops, desired):
+    from tinkertune.core.plan import IndexObserver
+    return b.apply(ops, idx.known_ids(), IndexObserver(idx, desired))
+
+
+def test_first_plan_creates_in_dependency_order(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, stats = P.build_plan(inputs)
+    kinds = [op.ref.type for op in ops if isinstance(op, P.Create)]
+    first_song = kinds.index("song")
+    assert set(kinds[:first_song]) <= {"album", "artist", "source_container", "library_container"} and "song" not in kinds[:first_song]
+    # Brief defect: the scaffold asserted "an empty library needs only creates", but a
+    # source container and its library container each name the OTHER as `paired`
+    # (`values.RELATIONS["source_container"]/["library_container"] == {"pairedContainer":
+    # True}`), which is a genuine mutual dependency — whichever container's Create ran
+    # first would refuse (its pair does not exist yet) and, per the interface, "refuses
+    # the whole create and writes nothing" (trap 5). The only way to create both without
+    # one refusing the other is to create them with no membership and pair them with a
+    # follow-up SetMemberships once both are known — so even a first sync into an empty
+    # library needs exactly one SetMemberships per paired container, alongside the creates.
+    assert all(isinstance(op, P.Create) for op in ops if op.ref.type not in ("source_container", "library_container")) and \
+        sum(isinstance(op, P.SetMemberships) for op in ops) == 2, \
+        "an empty library needs only creates, plus one SetMemberships per container to pair the mutually-dependent source/library containers"
+    song_ops = [op for op in ops if op.ref.type == "song"]
+    one = next(op for op in song_ops if op.ref.identity.startswith("isrc:"))
+    assert one.attributes["status"] in ("missing", "playable") and one.attributes["identity"] == one.ref.identity
+    assert one.attributes["pair"] == ["world-bass"] and "spotifyTrackId" in one.attributes and one.memberships.album is not None
+    assert [c.title for c in one.children] == ["Sync details", "Links"] and json.loads(one.children[1].content) == {"links": []}
+    containers = [op for op in ops if isinstance(op, P.Create) and op.ref.type.endswith("_container")]
+    assert {op.attributes["providerRole"] for op in containers} == {"source", "library"} and all(op.attributes["pair"] == ["world-bass"] for op in containers)
+    lib = next(op for op in containers if op.ref.type == "library_container")
+    assert lib.attributes["formats"] and lib.attributes["sourceOnlyCount"] == doc["summary"]["source_only"]
+
+
+def test_second_plan_over_unchanged_inputs_is_empty(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert ops2 == [] and stats2.hand_edits == []
+
+
+def test_hand_edit_is_detected_and_overwritten(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    song = next(s for s in b.list("song") if s.attributes.get("score") is not None)
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "score"] + [("score", "1", False)]
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert len(ops2) == 1 and isinstance(ops2[0], P.SetSystemAttributes) and ops2[0].hand_edits == (("score", 1, song.attributes["score"]),)
+    assert stats2.hand_edits == [(song.ref, "score", 1, song.attributes["score"])]
+
+
+def test_owner_attributes_and_body_are_never_in_an_update(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    n = b.notes[song.note_id]
+    n.labels += [("ownerTag", "fav", False), ("statusNote", "mine", False)]
+    n.content = "<p>owner prose</p>"
+    doc2 = json.loads(json.dumps(doc))
+    for e in doc2["songs"]:
+        if e["identity"] == song.identity:
+            e["score"]["score"] += 1
+    inputs2, _ = _inputs(tmp_path, b, [doc2])
+    ops2, desired2, _ = P.build_plan(inputs2)
+    _apply(b, idx, ops2, desired2)
+    after = b.find("song", song.identity)
+    assert after.attributes["ownerTag"] == ["fav"] and after.attributes["statusNote"] == "mine" and b.notes[after.note_id].content == "<p>owner prose</p>"
+
+
+def test_mapped_tags_add_and_remove_leave_owner_tags(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    b.notes[song.note_id].labels.append(("ownerTag", "keep", False))
+    doc2 = json.loads(json.dumps(doc))
+    next(e for e in doc2["songs"] if e["identity"] == song.identity)["tags"] = ["color/white"]
+    inputs2, _ = _inputs(tmp_path, b, [doc2])
+    ops2, desired2, stats2 = P.build_plan(inputs2)
+    _apply(b, idx, ops2, desired2)
+    assert b.find("song", song.identity).attributes["tag"] == ["color/white"] and stats2.tag_changes == [(song.ref, [], ["color/white"])]
+    inputs3, _ = _inputs(tmp_path, b, [doc])
+    ops3, desired3, stats3 = P.build_plan(inputs3)
+    _apply(b, idx, ops3, desired3)
+    after = b.find("song", song.identity)
+    assert "tag" not in after.attributes and after.attributes["ownerTag"] == ["keep"] and stats3.tag_changes == [(song.ref, ["color/white"], [])]
+
+
+def test_sync_advances_to_playable_and_reports(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "playable" and s.identity.startswith("isrc:"))
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "status"] + [("status", "acquired", False)]
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert [op for op in ops2 if isinstance(op, P.SetStatus)] == [P.SetStatus(song.ref, "playable", "agent", {}, "row found in library container mixxx:1")]
+    assert stats2.status_advances == [song.ref]
+
+
+def test_validate_flag_tags_invalid(world, tmp_path):
+    root, b, doc = world
+    victim = doc["songs"][0]["identity"]
+    inputs, idx = _inputs(tmp_path, b, [doc], flagged={victim})
+    ops, _, _ = P.build_plan(inputs)
+    op = next(op for op in ops if op.ref.identity == victim)
+    assert "tinkertune/invalid" in op.attributes["tag"]
+
+
+def test_album_name_adoption_onto_id_based_note(world, tmp_path):
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    albums = b.list("album")
+    id_based = next(a for a in albums if not a.identity.startswith("name:"))
+    doc2 = json.loads(json.dumps(doc))
+    for e in doc2["songs"]:
+        if e["album"] and e["album"].get("provider_album_id") == id_based.identity.split(":", 1)[1]:
+            e["album"]["provider_album_id"] = None            # same album seen from a provider without ids
+    inputs2, _ = _inputs(tmp_path, b, [doc2])
+    ops2, _, _ = P.build_plan(inputs2)
+    assert not any(isinstance(op, P.Create) and op.ref.type == "album" for op in ops2), "the name-only album is adopted onto the id-based note"
+
+
+def test_song_identity_promotion_updates_the_existing_note_without_duplicating_it(world, tmp_path):
+    """Trap 6: `tests/fixtures/spotify/playlist.json` has one record with no ISRC
+    ("Untagged Tune"), so its first-sync identity is `key:<norm_key>` (§6.1,
+    `core.match.identity_of`). Simulate the provider supplying an ISRC for it on a
+    later sync (the diff always reports the identity current *now*, never a
+    history) and assert build_plan recognises the promotion: it must update the
+    one existing note in place — never create a second note for the same song —
+    and the `identity` system attribute it writes must be the new value."""
+    root, b, doc = world
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    before = b.list("song")
+    untagged = next(s for s in before if s.attributes.get("title") == "Untagged Tune")
+    assert untagged.identity.startswith("key:")
+
+    doc2 = json.loads(json.dumps(doc))
+    for e in doc2["songs"]:
+        if e["identity"] == untagged.identity:
+            e["isrc"] = "USNEW0000001"
+            e["identity"] = "isrc:USNEW0000001"
+    inputs2, idx2 = _inputs(tmp_path, b, [doc2])
+    ops2, desired2, _ = P.build_plan(inputs2)
+
+    assert not any(isinstance(op, P.Create) and op.ref.type == "song" for op in ops2), \
+        "identity promotion must update the existing note, never create a duplicate"
+    attr_op = next(op for op in ops2 if isinstance(op, P.SetSystemAttributes) and op.ref == untagged.ref)
+    assert attr_op.attributes["identity"] == "isrc:USNEW0000001"
+
+    _apply(b, idx, ops2, desired2)
+    after = b.list("song")
+    assert len(after) == len(before), "promotion must not leave a duplicate note behind"
+    promoted = next(s for s in after if s.note_id == untagged.note_id)
+    assert promoted.identity == "isrc:USNEW0000001"
