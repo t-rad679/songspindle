@@ -173,9 +173,11 @@ def compute_diff(
 
     by_isrc: dict[str, list[LibraryGroup]] = {}
     for g in library_groups.values():
-        for r in g.records:
-            if r.get("isrc"):
-                by_isrc.setdefault(r["isrc"], []).append(g)
+        # dedup the group's own ISRCs first so a group with two records sharing
+        # one ISRC (two format copies of the same recording, §6.1 `formats`;
+        # MATCHING.md trap 4) is appended at most once per ISRC.
+        for isrc in dict.fromkeys(r["isrc"] for r in g.records if r.get("isrc")):
+            by_isrc.setdefault(isrc, []).append(g)
     for t in source_tracks:
         if t.identity in excluded or t.norm_key in excluded:
             excluded_source.append(t)
@@ -190,6 +192,7 @@ def compute_diff(
         if not ids:                                                                                                         # 3 normalised match
             ids = [i for g in fresh_matches(t, by_title) for i in g.item_ids if i not in rejected]
             via = "fresh" if ids else ""
+        ids = list(dict.fromkeys(ids))   # order-preserving dedup; none of the three rungs above is proven duplicate-free
         if ids:
             both.append(Matched(track=t, library_item_ids=ids, via=via))
             claimed_keys.update(id_to_key[i] for i in ids)

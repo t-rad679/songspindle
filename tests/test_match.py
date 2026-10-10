@@ -81,6 +81,11 @@ def test_existing_binding_survives_tag_change(source, library):
     res = compute_diff(collapse_source(source), group_library(retagged), b)
     koto = next(m for m in res.both if m.track.isrc == "FRKOTO1800001")
     assert koto.library_item_ids == ["601"] and koto.via == "binding"
+    # Make the retag load-bearing: without the binding, the retagged title does not
+    # fresh-match (the library record carries no ISRC, so rung 2 cannot save it either)
+    # — the binding, not title luck, is what survives the drift.
+    bare = compute_diff(collapse_source(source), group_library(retagged), BindingSet([]))
+    assert any(t.isrc == "FRKOTO1800001" for t in bare.source_only)
 
 
 def test_exclusion_removes_from_both_directions(source, library):
@@ -116,3 +121,16 @@ def test_isrc_rung_wins_over_title_match():
     lib = group_library([_rec("mixxx", "9", "CA123", "Something Else", ["Other"], path="/x.aiff"), _rec("mixxx", "10", None, "Koto", ["CloZee"], path="/y.aiff")])
     r = compute_diff(src, lib, BindingSet([]))
     assert r.both[0].library_item_ids == ["9"] and r.both[0].via == "isrc"
+
+
+def test_isrc_rung_does_not_duplicate_a_multi_format_library_group():
+    # The owner keeps two format copies of the same recording (aiff + mp3), both
+    # tagged with the same ISRC — §6.1 `formats`, MATCHING.md trap 4. Title differs
+    # from the source on purpose so only the ISRC rung (not fresh-match) can resolve
+    # this; the library group must land in library_item_ids once, not once per record
+    # carrying that ISRC, and the order must stay deterministic.
+    src = collapse_source([_rec("spotify", "1", "CA999", "Something Else Entirely", ["CloZee"])])
+    lib = group_library([_rec("mixxx", "1", "CA999", "ALTR", ["CloZee"], path="/x.aiff"),
+                         _rec("mixxx", "2", "CA999", "ALTR", ["CloZee"], path="/y.mp3")])
+    r = compute_diff(src, lib, BindingSet([]))
+    assert r.both[0].library_item_ids == ["1", "2"] and r.both[0].via == "isrc"
