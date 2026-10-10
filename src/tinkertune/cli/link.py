@@ -71,40 +71,47 @@ def add(
 ) -> None:
     """Record a candidate download page. §10's hard rules may reject it on sight."""
     s = open_session(ctx, writing=True)
-    record = resolve_song(s, note)
-    ref = record.ref
-
-    link = classify({
-        "url": url, "trust": trust, "quality": quality, "release_scope": release_scope, "source_type": source_type,
-        "formats": _csv(formats), "price": price, "release_title": release_title, "covers_isrcs": _csv(covers_isrcs),
-        "note": note_text, "found_at": found_at or date.today().isoformat(),
-    })
-    errs = validate_link(link)
-    if errs:
-        raise RefusedError("; ".join(errs))
-
-    # Trust boundary (Ruling 49): an unparseable Links note is refused, never
-    # overwritten — checked up front so a parse failure can never leave a
-    # SetStatus applied without its AppendLink.
-    doc = s.backend.read_links(record)
-    if not doc.ok:
-        raise RefusedError(doc.error or "Links note does not parse")
-
-    plan = [AppendLink(ref, link)]
-    will_transition = link["status"] == "candidate" and record.attributes.get("status") == "missing"
-    if will_transition:
-        state = {"status": "missing", "links": [*doc.links, link]}
-        try:
-            sm_transition(state, "sourced", "agent")
-        except IllegalTransition as exc:
-            raise RefusedError(str(exc)) from exc
-        plan.append(SetStatus(ref, "sourced", "agent", {}, "link add"))
-
-    if dry_run:
-        _print_plan(s, plan)
-        return
-
+    # Fix round 1, Finding 6: resolve/read/decide now run under the lock, not
+    # before it, so nothing else can change the song's status or Links note
+    # between deciding the plan and applying it.
     with s.locked():
+        record = resolve_song(s, note)
+        ref = record.ref
+
+        link = classify({
+            "url": url, "trust": trust, "quality": quality, "release_scope": release_scope, "source_type": source_type,
+            "formats": _csv(formats), "price": price, "release_title": release_title, "covers_isrcs": _csv(covers_isrcs),
+            "note": note_text, "found_at": found_at or date.today().isoformat(),
+        })
+        errs = validate_link(link)
+        if errs:
+            # Fix round 1, Finding 5: a malformed flag VALUE (trust out of 1-5,
+            # an unknown release-scope, ...) is a usage mistake (§10 exit 2),
+            # not a domain refusal (exit 8) — exit 8 stays reserved for a
+            # well-formed request the tool declines (a disallowed transition).
+            raise UsageError("; ".join(errs))
+
+        # Trust boundary (Ruling 49): an unparseable Links note is refused, never
+        # overwritten — checked up front so a parse failure can never leave a
+        # SetStatus applied without its AppendLink.
+        doc = s.backend.read_links(record)
+        if not doc.ok:
+            raise RefusedError(doc.error or "Links note does not parse")
+
+        plan = [AppendLink(ref, link)]
+        will_transition = link["status"] == "candidate" and record.attributes.get("status") == "missing"
+        if will_transition:
+            state = {"status": "missing", "links": [*doc.links, link]}
+            try:
+                sm_transition(state, "sourced", "agent")
+            except IllegalTransition as exc:
+                raise RefusedError(str(exc)) from exc
+            plan.append(SetStatus(ref, "sourced", "agent", {}, "link add"))
+
+        if dry_run:
+            _print_plan(s, plan)
+            return
+
         report = s.backend.apply(plan, {}, _StatusIndexObserver(s.index))
 
     link_result = report[0]
@@ -124,6 +131,17 @@ def add(
         typer.echo(f"{ref.identity}: missing → sourced (agent: link add)")
 
 
+def _all_rejected(links: list[dict]) -> bool:
+    """Mirrors `core.state_machine._all_rejected`'s exact predicate — every link
+    (not just "no other candidate") must be `rejected` with a reason. Checking
+    the identical condition here, rather than an approximate stand-in, is the
+    fix for Finding 3: a link in some other status (e.g. a future `"used"`,
+    `core/links.LINK_STATUSES`, never written by anything today but a real,
+    declared value) must not be mistaken for "nothing left to block the
+    reject"."""
+    return bool(links) and all(l.get("status") == "rejected" and l.get("rejected_reason") for l in links)
+
+
 @link_app.command("reject")
 def reject(
     ctx: typer.Context,
@@ -133,54 +151,78 @@ def reject(
     actor: str = typer.Option("owner", "--actor", help="owner|agent"),
     dry_run: bool = typer.Option(False, "--dry-run"),
 ) -> None:
-    """Reject a recorded link. `sourced → missing` once every link is rejected."""
+    """Reject a recorded link. `sourced → missing` once every link is rejected.
+
+    The rejection itself (spec line 271: "marks a link rejected forever") is the
+    contract and must never be blocked by the unrelated question of whether the
+    song can *also* auto-transition back to `missing` (Fix round 1, Finding 3):
+    the primary `RejectLink` is always applied on its own first; the follow-up
+    `SetStatus` is then attempted, independently, against a FRESH read of the
+    links (not the pre-rejection snapshot) and skipped — reported, never
+    silently dropped — if its own precondition isn't met.
+    """
     if actor not in ACTORS:
         raise UsageError(f"--actor must be one of {', '.join(ACTORS)}")
 
-    s = open_session(ctx, writing=True)
-    record = resolve_song(s, note)
-    ref = record.ref
-
-    doc = s.backend.read_links(record)
-    if not doc.ok:
-        raise RefusedError(doc.error or "Links note does not parse")
-
     key = normalize_url(url)
-    hits = [l for l in doc.links if normalize_url(l.get("url", "")) == key]
-    plan = [RejectLink(ref, url, reason)]
-    if hits:
-        other_candidates = any(
-            normalize_url(l.get("url", "")) != key and l.get("status") == "candidate" for l in doc.links
-        )
-        if not other_candidates and record.attributes.get("status") == "sourced":
-            rejected_links = [
-                {**l, "status": "rejected", "rejected_reason": reason} if normalize_url(l.get("url", "")) == key else l
-                for l in doc.links
-            ]
-            state = {"status": "sourced", "links": rejected_links}
-            try:
-                sm_transition(state, "missing", actor)
-            except IllegalTransition as exc:
-                raise RefusedError(str(exc)) from exc
-            plan.append(SetStatus(ref, "missing", actor, {}, "link reject"))
-
-    if dry_run:
-        _print_plan(s, plan)
-        return
-
+    s = open_session(ctx, writing=True)
+    # Fix round 1, Finding 6: resolve/read/decide now run under the lock.
     with s.locked():
-        report = s.backend.apply(plan, {}, _StatusIndexObserver(s.index))
+        record = resolve_song(s, note)
+        ref = record.ref
 
-    reject_result = report[0]
-    if reject_result.action == "refused":
-        raise RefusedError(reject_result.detail)
+        doc = s.backend.read_links(record)
+        if not doc.ok:
+            raise RefusedError(doc.error or "Links note does not parse")
+
+        if dry_run:
+            plan = [RejectLink(ref, url, reason)]
+            if record.attributes.get("status") == "sourced":
+                simulated = [
+                    {**l, "status": "rejected", "rejected_reason": reason} if normalize_url(l.get("url", "")) == key else l
+                    for l in doc.links
+                ]
+                if _all_rejected(simulated):
+                    try:
+                        sm_transition({"status": "sourced", "links": simulated}, "missing", actor)
+                    except IllegalTransition:
+                        pass
+                    else:
+                        plan.append(SetStatus(ref, "missing", actor, {}, "link reject"))
+            _print_plan(s, plan)
+            return
+
+        report = s.backend.apply([RejectLink(ref, url, reason)], {}, _StatusIndexObserver(s.index))
+        reject_result = report[0]
+        if reject_result.action == "refused":
+            raise RefusedError(reject_result.detail)
+
+        status_result = None
+        skip_reason = None
+        if record.attributes.get("status") == "sourced":
+            fresh = s.backend.find("song", record.identity)
+            fresh_doc = s.backend.read_links(fresh) if fresh else None
+            if fresh_doc is None or not fresh_doc.ok:
+                skip_reason = "could not re-read links after rejecting; skipping the follow-up transition"
+            elif not _all_rejected(fresh_doc.links):
+                skip_reason = "not every link is rejected yet"
+            else:
+                try:
+                    sm_transition({"status": "sourced", "links": fresh_doc.links}, "missing", actor)
+                except IllegalTransition as exc:
+                    skip_reason = str(exc)
+                else:
+                    status_report = s.backend.apply([SetStatus(ref, "missing", actor, {}, "link reject")], {}, _StatusIndexObserver(s.index))
+                    status_result = status_report[0]
+                    if status_result.action == "refused":
+                        skip_reason = status_result.detail
+                        status_result = None
+
     typer.echo(f"{ref.identity}: link rejected" + (f" ({reject_result.detail})" if reject_result.detail else ""))
-
-    if len(report) > 1:
-        status_result = report[1]
-        if status_result.action == "refused":
-            raise RefusedError(status_result.detail)
+    if status_result is not None:
         typer.echo(f"{ref.identity}: sourced → missing ({actor}: link reject)")
+    elif skip_reason is not None:
+        typer.echo(f"{ref.identity}: link rejected; follow-up transition to missing skipped ({skip_reason})")
 
 
 @link_app.command("list")
