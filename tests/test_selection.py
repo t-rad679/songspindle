@@ -83,6 +83,18 @@ def test_step_3_unreachable_is_nothing_not_exit_6(tmp_path):
         select(Flags(), tmp_path, {"TINKERTUNE_ETAPI_TOKEN": "t"}, probe, writing=False)
 
 
+def test_writing_command_without_marker_and_without_token_exits_3_with_exact_message(tmp_path, monkeypatch):
+    # No marker, no $TINKERTUNE_ETAPI_TOKEN, and no readable default token file:
+    # a writing command must exit 3 with the mandated message WITHOUT ever probing
+    # (§3: step 3 serves read-only commands and `setup` only).
+    monkeypatch.setattr("tinkertune.config.selection.DEFAULT_TOKEN_FILE", tmp_path / "no-such-token")
+    def probe(url, token):
+        raise AssertionError("step 3 must never be probed for a writing command")
+    with pytest.raises(NoLibraryError) as e:
+        select(Flags(), tmp_path, {}, probe, writing=True)
+    assert str(e.value) == "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+
+
 def test_setup_counts_as_read_only_for_selection(tmp_path):
     s = select(Flags(), tmp_path, {"TINKERTUNE_ETAPI_TOKEN": "t"}, _probe_with([("lib9", "L")]), writing=False, allow_none=True)
     assert s.step == 3

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
@@ -48,6 +48,8 @@ def read_marker(path: Path) -> Marker:
         data = yaml.safe_load(m.group(1)) or {}
     except yaml.YAMLError as exc:
         raise UsageError(f"{path}: frontmatter is not valid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise UsageError(f"{path}: frontmatter must be a mapping naming `backend`, got {type(data).__name__}")
     backend = data.get("backend")
     if backend not in BACKENDS:
         raise UsageError(f"{path}: backend must be one of {', '.join(BACKENDS)}, got {backend!r}")

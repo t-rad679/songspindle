@@ -1,7 +1,6 @@
 """Backend selection, §3: flags → marker → default Trilium probe → nothing. First match wins."""
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
@@ -55,6 +54,10 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
         if flags.trilium and m.backend not in ("trilium", "fake"):
             raise UsageError(f"--trilium given but {marker_path} names backend {m.backend!r}")
         return Selection(step, m.backend, marker_path.parent, m, m.library, m.etapi_url, m.etapi_token_file, None)
+    # §3: step 3 serves read-only commands and `setup` only. A writing command
+    # without a marker is never probed — it exits 3 immediately, verbatim.
+    if writing:
+        raise NoLibraryError(NO_MARKER_MESSAGE)
     # step 3: the default Trilium
     token = default_token(env)
     candidates: list[tuple[str, str]] = []
@@ -64,8 +67,6 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
         except BackendUnreachable:
             candidates = []
     if candidates:
-        if writing:
-            raise NoLibraryError(NO_MARKER_MESSAGE)
         if len(candidates) > 1:
             raise NoLibraryError("several TinkerTune libraries are labelled #tinkertuneLibrary; pass one with `setup --write-marker`:",
                                  choices=tuple(f"{nid}: {title}" for nid, title in candidates))
@@ -73,8 +74,6 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
         return Selection(3, "trilium", None, None, nid, DEFAULT_ETAPI_URL, str(DEFAULT_TOKEN_FILE) if not env.get(TOKEN_ENV) else None, token)
     if allow_none:
         return Selection(4, None, None, None, None, None, None, token)
-    if writing and token:
-        raise NoLibraryError(NO_MARKER_MESSAGE)
     raise NoLibraryError("no TinkerTune library found: no TINKERTUNE.md here and no #tinkertuneLibrary note reachable at "
                          f"{DEFAULT_ETAPI_URL}; set up Trilium or an Obsidian vault with `tinkertune setup`",
                          choices=("set up Trilium", "set up an Obsidian vault"))

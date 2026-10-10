@@ -36,6 +36,18 @@ def test_bad_marker(tmp_path):
         read_marker(p)
 
 
+def test_non_mapping_frontmatter_is_a_usage_error(tmp_path):
+    p = tmp_path / "TINKERTUNE.md"
+    # valid YAML, but not a mapping: a bare list
+    p.write_text("---\n- trilium\n- obsidian\n---\n")
+    with pytest.raises(UsageError):
+        read_marker(p)
+    # valid YAML, but not a mapping: a bare scalar
+    p.write_text("---\ntrilium\n---\n")
+    with pytest.raises(UsageError):
+        read_marker(p)
+
+
 def test_fake_marker(tmp_path):
     p = tmp_path / "TINKERTUNE.md"
     p.write_text("---\nbackend: fake\nfake_state: state/fake.json\nfake_capabilities:\n  - multi_parent\n---\n")
