@@ -84,25 +84,36 @@ class LibraryConfig:
         return [p for p in self.pairs.values() if p.enabled]
 
 
-def _provider(r: Record) -> ProviderConfig:
+def _provider(r: Record, problems: list[str]) -> ProviderConfig:
     a = r.attributes
     name = a.get("providerName") or r.title
     adapter = a.get("adapter")
     if not adapter:
+        # Missing adapter makes the provider genuinely unusable — exclusion
+        # (via the caller's `except ValueError`) is correct here.
         raise ValueError(f"provider {name!r} has no adapter")
     rate = a.get("rateLimitPerMinute")
     # No default here: rateLimitPerMinute's default of 30 is an adapter-side
     # enforcement value (spec §7, line 224), not config data. `None` means
     # "the adapter decides" — see Task 6 fix round 1.
-    if rate is not None and int(rate) <= 0:
-        # Fix round 1, Fix 2: a non-positive rateLimitPerMinute is a
-        # configuration error, not "no limit" — passing it through would hand
-        # `TokenBucket` a value it now rejects, and silently coercing it to
-        # `None` would turn a likely typo into unlimited, unpaced requests.
-        raise ValueError(f"provider {name!r} has rateLimitPerMinute {rate!r}; must be a positive number or omitted")
+    rate_limit_per_minute: int | None = None
+    if rate is not None:
+        if int(rate) <= 0:
+            # Fix round 2, Fix 1: unlike a missing adapter, a bad
+            # rateLimitPerMinute does not make the provider unusable —
+            # providerName/adapter/roles/nouns are all intact. Record the
+            # problem and fall back to `None` ("the adapter decides", Ruling
+            # 48 — safe, since the adapter's own default is never unlimited)
+            # instead of raising, so one bad optional field cannot cascade
+            # into the provider (and anything that references it, e.g. a
+            # pair) being dropped from the config entirely.
+            problems.append(f"provider note {r.note_id} ({r.title}): provider {name!r} has rateLimitPerMinute {rate!r}; "
+                             f"must be a positive number or omitted")
+        else:
+            rate_limit_per_minute = int(rate)
     return ProviderConfig(
         note_id=r.note_id, name=name, adapter=adapter, roles=tuple(a.get("roles") or ()), nouns=tuple(a.get("nouns") or ()),
-        credential_file=a.get("credentialFile"), rate_limit_per_minute=int(rate) if rate is not None else None,
+        credential_file=a.get("credentialFile"), rate_limit_per_minute=rate_limit_per_minute,
         mixxxlib_path=a.get("mixxxlibPath") or DEFAULT_MIXXXLIB_PATH, settings_path=a.get("settingsPath"),
         library_root=a.get("libraryRoot"), beets_config=a.get("beetsConfig"),
     )
@@ -158,7 +169,7 @@ def load_config(backend: StorageBackend) -> LibraryConfig:
     for r in _list_or_problem(backend, "provider", cfg.problems):
         _report_unreadable(cfg.problems, "provider", r)
         try:
-            p = _provider(r)
+            p = _provider(r, cfg.problems)
         except ValueError as exc:
             cfg.problems.append(f"provider note {r.note_id} ({r.title}): {exc}")
             continue
@@ -209,16 +220,24 @@ def load_config(backend: StorageBackend) -> LibraryConfig:
 
 
 def resolve_pair(cfg: LibraryConfig, pair_id: str | None) -> PairConfig:
+    # Fix round 2, Fix 2: a missing/dropped pair is very often *caused* by a
+    # recorded config problem (e.g. a provider note a pair's ~sourceProvider
+    # pointed at failed to parse) rather than the owner simply never having
+    # created one. `resolve_pair` holds `cfg.problems` already — withholding
+    # that from the message it raises would send the owner to create
+    # something they already have instead of to `tinkertune validate`, which
+    # has the actual explanation.
+    choices = (f"{len(cfg.problems)} configuration problem(s) were found; run `tinkertune validate` to see them",) if cfg.problems else ()
     if pair_id:
         if pair_id not in cfg.pairs:
-            raise UsageError(f"no pair {pair_id!r}; known: {', '.join(sorted(cfg.pairs)) or 'none'}")
+            raise UsageError(f"no pair {pair_id!r}; known: {', '.join(sorted(cfg.pairs)) or 'none'}", choices)
         return cfg.pairs[pair_id]
     enabled = cfg.enabled_pairs()
     if len(enabled) == 1:
         return enabled[0]
     if not enabled:
-        raise UsageError("no enabled pair; create one under TINKERTUNE/Pairs (or `tinkertune setup --add-pair …`)")
-    raise UsageError("several enabled pairs; pass --pair " + "|".join(p.pair_id for p in enabled))
+        raise UsageError("no enabled pair; create one under TINKERTUNE/Pairs (or `tinkertune setup --add-pair …`)", choices)
+    raise UsageError("several enabled pairs; pass --pair " + "|".join(p.pair_id for p in enabled), choices)
 
 
 def wanted_containers(cfg: LibraryConfig, pair: PairConfig, source_containers: list[Record]) -> list[WantedContainer]:

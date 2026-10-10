@@ -91,14 +91,44 @@ def test_tag_mapping_pair_defaults_to_the_only_enabled_pair(backend):
     assert any(w.ref.container_id == "white" for w in wc)
 
 
-def test_non_positive_rate_limit_is_a_problem_not_a_crash(backend):
-    # Fix round 1, Fix 2: a non-positive rateLimitPerMinute is a config error,
-    # not "no limit" — it must not be passed through to ProviderConfig/TokenBucket.
-    backend.create_config("provider", "Broken Spotify", {"providerName": "broken-spotify", "adapter": "spotify",
-                                                          "roles": ["source"], "nouns": ["playlist"], "rateLimitPerMinute": 0}, {})
+def test_non_positive_rate_limit_is_recorded_but_provider_and_pair_survive(backend):
+    # Fix round 2, Fix 1: a bad optional field (rateLimitPerMinute) must not
+    # cascade into dropping the provider — and, collaterally, any pair that
+    # references it. providerName/adapter/roles/nouns are all intact, so the
+    # provider stays usable with rate_limit_per_minute falling back to None
+    # ("the adapter decides", Ruling 48 — safe, since the adapter's default is
+    # never unlimited). Pin that the pair *survives*, not only the problem
+    # string, since that was the behaviour Fix 1 was repairing.
+    sp = backend.create_config("provider", "Broken Spotify", {"providerName": "broken-spotify", "adapter": "spotify",
+                                                               "roles": ["source"], "nouns": ["playlist"], "rateLimitPerMinute": 0}, {})
+    mx = backend.create_config("provider", "Side Mixxx", {"providerName": "side-mixxx", "adapter": "mixxx",
+                                                           "roles": ["library"], "nouns": ["crate"]}, {})
+    backend.create_config("pair", "broken-rate-pair", {"pairId": "broken-rate-pair", "enabled": True, "sourceNoun": "playlist",
+                                                       "sourceContainerId": "x", "libraryNoun": "crate", "libraryContainerId": "1"},
+                          {"sourceProvider": sp, "libraryProvider": mx})
     cfg = load_config(backend)
-    assert "broken-spotify" not in cfg.providers
+    assert "broken-spotify" in cfg.providers
+    assert cfg.providers["broken-spotify"].rate_limit_per_minute is None
     assert any("broken-spotify" in p and "rateLimitPerMinute" in p for p in cfg.problems)
+    assert "broken-rate-pair" in cfg.pairs
+    assert resolve_pair(cfg, "broken-rate-pair").pair_id == "broken-rate-pair"
+
+
+def test_resolve_pair_points_at_validate_when_problems_recorded():
+    # Fix round 2, Fix 2: when resolve_pair fails while cfg.problems is
+    # non-empty, the failure is very often *caused* by those problems — the
+    # message must say so and point at `tinkertune validate` rather than
+    # sending the owner to create a pair they already have.
+    b = FakeBackend()
+    b.setup(LibrarySpec("L", None))
+    b.open()
+    b.create_config("pair", "broken", {"pairId": "broken", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "x",
+                                       "libraryNoun": "crate", "libraryContainerId": "1"}, {})
+    cfg = load_config(b)
+    assert cfg.problems and cfg.pairs == {}
+    with pytest.raises(UsageError) as exc_info:
+        resolve_pair(cfg, None)
+    assert "tinkertune validate" in str(exc_info.value)
 
 
 def test_bindings(backend):

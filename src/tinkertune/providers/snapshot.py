@@ -68,7 +68,14 @@ def read_snapshot(path: Path | str) -> tuple[dict[str, Any], list[dict[str, Any]
         data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ProviderError(f"snapshot {p} is not valid JSON ({exc}); re-fetch to regenerate it") from exc
+    if not isinstance(data, dict):
+        # Fix round 2 (folded in): valid JSON that isn't an object (e.g. a bare
+        # list) hit the `except KeyError` below via a raw `TypeError` whose
+        # text ("list indices must be integers...") is a Python implementation
+        # detail, not an owner-facing explanation. Name the real problem instead.
+        raise ProviderError(f"snapshot {p} is not a snapshot object (expected a JSON object with '_meta' and 'records'); "
+                             f"re-fetch to regenerate it")
     try:
         return data["_meta"], data["records"]
-    except (KeyError, TypeError) as exc:
-        raise ProviderError(f"snapshot {p} is missing expected fields ({exc}); re-fetch to regenerate it") from exc
+    except KeyError as exc:
+        raise ProviderError(f"snapshot {p} is missing {exc}; re-fetch to regenerate it") from exc

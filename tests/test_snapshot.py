@@ -31,6 +31,19 @@ def test_read_snapshot_missing_records_key_raises_provider_error(tmp_path):
         read_snapshot(p)
 
 
+def test_read_snapshot_non_object_raises_provider_error_without_leaking_python_internals(tmp_path):
+    # Fix round 2 (folded in): valid JSON that is not an object used to hit
+    # `except KeyError` via a raw `TypeError` ("list indices must be integers...")
+    # — an implementation detail, not an owner-facing explanation.
+    p = tmp_path / "not_an_object.json"
+    p.write_text(json.dumps([1, 2, 3]))
+    with pytest.raises(ProviderError) as exc_info:
+        read_snapshot(p)
+    msg = str(exc_info.value)
+    assert "not a snapshot object" in msg
+    assert "indices" not in msg
+
+
 # Fix round 1, Fix 3: extra_meta must never be able to clobber the core fields
 # write_snapshot computes itself — that is the one file whose integrity the
 # content hash exists to establish.
