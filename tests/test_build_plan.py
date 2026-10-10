@@ -268,3 +268,97 @@ def test_hand_removed_album_membership_is_detected_and_reported(world, tmp_path)
     assert restore.memberships.album == album_ref, "the system zone is still rewritten to the canonical value (spec line 87: report, then overwrite)"
     assert (song.ref, "membership:album", [], [album_ref.key()]) in stats2.hand_edits, \
         "the hand-removed membership must be recorded in stats.hand_edits so the report can show it before the overwrite"
+
+
+def test_two_distinct_isrcs_sharing_one_norm_key_within_one_diff_stay_two_notes(world, tmp_path):
+    """Task 29 / final-review.md CRITICAL 1, repro1: `collapse_source` keys on
+    `identity_of(isrc, nkey)` precisely so two source records sharing a norm_key
+    but carrying DIFFERENT ISRCs (MATCHING.md trap 4 — album version vs single
+    version, a remaster, a label re-release) stay two recordings. A norm_key pre-
+    pass that merges every diff entry sharing a norm_key, with no regard to which
+    diff an entry came from, collapses them onto one ref and silently discards
+    the loser's note, ISRC and provider track id. Confirmed failing before the
+    fix (one Create op, not two)."""
+    import copy
+    root, b, doc = world
+    d = json.loads(json.dumps(doc))
+    orig = next(e for e in d["songs"] if e["isrc"] == "CA5KR1841691")
+    clone = copy.deepcopy(orig)
+    clone["isrc"] = "CA5KR9999999"
+    clone["identity"] = "isrc:CA5KR9999999"
+    clone["provider_item_ids"] = ["ZZdifferentTrackId"]
+    d["songs"].append(clone)
+    nk = orig["norm_key"]
+    assert orig["norm_key"] == clone["norm_key"], "fixture must share one norm_key to exercise the pre-pass"
+
+    inputs, idx = _inputs(tmp_path, b, [d])
+    ops, desired, _ = P.build_plan(inputs)
+    creates = [op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == nk]
+    assert len(creates) == 2, "two distinct ISRCs sharing a norm_key must create two song notes, not one"
+    identities = {c.ref.identity for c in creates}
+    assert identities == {"isrc:CA5KR1841691", "isrc:CA5KR9999999"}, "both ISRCs must survive as their own note identity"
+    loser = next(c for c in creates if c.ref.identity == "isrc:CA5KR9999999")
+    assert loser.attributes.get("spotifyTrackId") == ["ZZdifferentTrackId"], "the second recording's own provider track id must not be discarded"
+
+    _apply(b, idx, ops, desired)
+    inputs2, _ = _inputs(tmp_path, b, [d])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged inputs must apply zero operations"
+    notes = [s for s in b.list("song") if s.attributes.get("normKey") == nk]
+    assert {n.identity for n in notes} == {"isrc:CA5KR1841691", "isrc:CA5KR9999999"}, "both recordings must have their own permanent note"
+
+
+def test_notmatch_binding_is_not_reversed_by_the_norm_key_merge(tmp_path, mixxx_snapshot):
+    """Task 29 / final-review.md CRITICAL 1b, repro2 — the sharpest case: the
+    owner writes a Binding note saying a Spotify track is NOT a given library
+    row. `compute_diff` honours it (source track -> source_only, library row ->
+    library_only). Both diff entries carry the SAME norm_key — that is why they
+    looked alike in the first place. A norm_key pre-pass with no regard for
+    `compute_diff`'s own `direction` field merges them back together, so
+    `acc['playable']` unions the library-only entry's `playable_in` and the
+    merged note comes out `direction: both`, `status: playable`, claiming the
+    very library row the owner explicitly rejected, with no `mixxxTrackId` at
+    all (internally inconsistent) — and the library row gets no note of its own.
+    Confirmed failing before the fix."""
+    from tinkertune.core import diff as D
+    from tinkertune.core.bindings import BindingRule, BindingSet
+
+    def build(bindings):
+        src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source", tags=())
+        sig, hashes = _signals()
+        return D.compute_pair_diff("world-bass", [src], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, bindings, {}, None, today=None)
+
+    base = build(BindingSet([]))
+    victim = next(e for e in base["songs"] if e["direction"] == "both")
+    rules = [BindingRule("notMatch", f"isrc:{victim['isrc']}", tuple(victim["library_item_ids"]))]
+    for pid in victim["provider_item_ids"]:
+        rules.append(BindingRule("notMatch", pid, tuple(victim["library_item_ids"])))
+    doc = build(BindingSet(rules))
+
+    src_e = next(e for e in doc["songs"] if e["identity"] == victim["identity"])
+    lib_e = [e for e in doc["songs"] if e["direction"] == "library_only" and e["norm_key"] == src_e["norm_key"]]
+    assert src_e["direction"] == "source_only", "sanity: compute_diff must honour the binding"
+    assert lib_e, "sanity: fixture must produce a library-only twin sharing the norm_key"
+
+    root = fake_project(tmp_path)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    inputs, idx = _inputs(tmp_path, b, [doc])
+    ops, desired, _ = P.build_plan(inputs)
+    nk = src_e["norm_key"]
+    creates = {op.ref.identity: op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == nk}
+
+    assert set(creates) == {src_e["identity"], lib_e[0]["identity"]}, "the rejected source track and the rejected-against library row must each get their own note"
+    src_note = creates[src_e["identity"]]
+    assert src_note.attributes["direction"] == "source_only"
+    assert src_note.attributes["status"] == "missing"
+    assert not src_note.memberships.playable_in, "the owner's notMatch binding must not be reversed: this song must not claim the library row it was told it is not"
+
+    lib_note = creates[lib_e[0]["identity"]]
+    assert lib_note.attributes["direction"] == "library_only"
+    assert [r.identity for r in lib_note.memberships.playable_in], "the library row keeps its own playable_in"
+    assert lib_note.attributes.get("mixxxTrackId"), "the library row's note must carry its own mixxxTrackId, not None"
+
+    _apply(b, idx, ops, desired)
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged inputs must apply zero operations"

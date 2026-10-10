@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -36,6 +37,41 @@ def _iso_z(value: str | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_YEAR_RE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
+
+
+def _raw_year(value: Any) -> str | None:
+    """Degrade an unparseable `year` raw ID3 tag to `None` rather than letting
+    it reach `core.values._date` as an album `releaseDate` (final-review.md
+    HIGH 2) — mirrors `_iso_z` above. mixxxlib declares `year` a plain string
+    (it IS the raw tag, confirmed by `tests/fixtures/mixxxlib/track-list.json`:
+    `"year": "2025"`/`null`); a tag editor or a corrupt file can leave
+    anything in it ('199?', '', 'N/A'), and that is broken CONTENT, not a
+    broken dependency, so it degrades rather than aborting `apply`."""
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s if _YEAR_RE.fullmatch(s) else None
+
+
+def _raw_number(value: Any) -> float | int | None:
+    """Degrade an unparseable numeric raw tag (`bpm`, or a corrupt `duration`
+    from the audio analysis) to `None` rather than letting it reach
+    `core.values._num` as a `bpm`/`durationMs` NUMBER attribute
+    (final-review.md HIGH 2) — mirrors `_iso_z` above. `bool` is excluded even
+    though it is an `int` subclass in Python: a boolean is never a legitimate
+    bpm/duration reading."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _tag_warning(track_id: str, path: str, field: str, raw: Any) -> dict[str, Any]:
+    return {"code": "malformed_tag",
+            "message": f"track {track_id} ({path}): {field} tag {_truncate(raw)} could not be parsed; dropped",
+            "details": {"track_id": track_id, "path": path, "field": field, "value": _truncate(raw)}}
 
 
 class MixxxAdapter(Adapter):
@@ -192,12 +228,35 @@ class MixxxAdapter(Adapter):
                     check_failed = True
                 if not exists:
                     missing.append(path)
+                track_id = str(t["id"])
+                # Task 29 (final-review.md HIGH 2): `year`, `bpm` and `duration` are
+                # raw, untrusted tag/analysis values — mixxxlib's own JSON declares
+                # `year` a string (the raw ID3 tag) and the committed fixtures show
+                # clean 4-digit strings and null, but a tag editor or a corrupt file
+                # can leave anything in any of the three. Each is a DATE/NUMBER
+                # attribute (`core.values.SCHEMA`), so an unparseable value must
+                # degrade to `None` plus a warning naming the track — never reach
+                # `core.values._date`/`_num` raw, where it aborts `apply` mid-sync
+                # (repro5) instead of being reported as broken content.
+                has_album = bool(md.get("album"))
+                year_raw = md.get("year")
+                year = _raw_year(year_raw) if has_album else None
+                if has_album and year_raw is not None and year is None:
+                    warnings.append(_tag_warning(track_id, path, "year", year_raw))
+                bpm_raw = md.get("bpm")
+                bpm = _raw_number(bpm_raw)
+                if bpm_raw is not None and bpm is None:
+                    warnings.append(_tag_warning(track_id, path, "bpm", bpm_raw))
+                duration_raw = audio.get("duration")
+                duration = _raw_number(duration_raw)
+                if duration_raw is not None and duration is None:
+                    warnings.append(_tag_warning(track_id, path, "duration", duration_raw))
                 records.append(CanonicalRecord(
-                    provider=self.provider.name, provider_item_id=str(t["id"]), isrc=None, title=md.get("title") or "",
+                    provider=self.provider.name, provider_item_id=track_id, isrc=None, title=md.get("title") or "",
                     artists=[{"name": md.get("artist") or "", "provider_artist_id": None}],
-                    album={"name": md["album"], "provider_album_id": None, "release_date": md.get("year")} if md.get("album") else None,
-                    duration_ms=int(round((audio.get("duration") or 0) * 1000)) or None, added_at=_iso_z(book.get("datetime_added")),
-                    position=i, local_path=path, filetype=audio.get("filetype"), bpm=md.get("bpm"), key=key.get("text") if isinstance(key, dict) else key,
+                    album={"name": md["album"], "provider_album_id": None, "release_date": year} if has_album else None,
+                    duration_ms=int(round((duration or 0) * 1000)) or None, added_at=_iso_z(book.get("datetime_added")),
+                    position=i, local_path=path, filetype=audio.get("filetype"), bpm=bpm, key=key.get("text") if isinstance(key, dict) else key,
                 ))
             except (KeyError, TypeError, AttributeError) as exc:
                 raise ProviderError(f"mixxxlib {noun} track entry is malformed "

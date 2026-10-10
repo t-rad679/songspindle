@@ -201,3 +201,139 @@ def test_fs_deleted_trusted_is_false_when_an_exists_check_raises():
     snap = a.fetch_container("crate", "1")
     assert snap.meta["fs_deleted_trusted"] is False
     assert snap.meta["paths_missing"] == 16
+
+
+# ── Task 29 (final-review.md HIGH 2) ──
+# `year`, `bpm` and `duration` are raw, untrusted tag/analysis values mixxxlib can
+# emit in any shape (it declares `year` a plain string, i.e. the raw ID3 tag).
+# `core.values._date`/`_num` raise `ValueError` on anything unparseable, and nothing
+# catches that between `build_plan` and `apply` (repro5) — so the adapter must
+# degrade each to `None` and warn, mirroring `_iso_z`, never pass the raw value
+# through to a DATE/NUMBER attribute.
+
+def _crate_fixture_with_mutated_first_track(tmp_path, mutate):
+    """Copy the committed mixxxlib fixtures into a scratch dir and mutate the
+    first track of `crate-show-1.json` (the one `fetch_container('crate', '1')`
+    reads) in place. Mirrors `test_schema_unverified_derives_from_a_non_supported_verdict`'s
+    pattern above."""
+    fixdir = tmp_path / "fix"
+    fixdir.mkdir()
+    for name in ["info.json", "crate-list.json", "crate-show-1.json", "track-list.json"]:
+        shutil.copy(FIX / name, fixdir / name)
+    doc = json.loads((fixdir / "crate-show-1.json").read_text())
+    mutate(doc["data"]["tracks"][0])
+    (fixdir / "crate-show-1.json").write_text(json.dumps(doc))
+    return fixdir
+
+
+@pytest.mark.parametrize("bad_year", ["199?", "", "N/A"])    # from repro5's own probes
+def test_malformed_year_tag_degrades_to_none_and_warns(tmp_path, monkeypatch, bad_year):
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, lambda t: t["metadata"].__setitem__("year", bad_year))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.album is not None and r.album["release_date"] is None, "a malformed year must degrade to None, not raise"
+    warnings = [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag" and w["details"]["field"] == "year"]
+    assert len(warnings) == 1 and warnings[0]["details"]["track_id"] == "551", "the warning must name the track"
+
+
+def test_year_in_yyyy_mm_dd_shape_is_not_flagged_malformed(tmp_path, monkeypatch):
+    # repro5's own probe: '0000-00-00' format-validates under core.values._date
+    # (it does not check calendar validity), so this is not a case this fix
+    # should treat as malformed.
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, lambda t: t["metadata"].__setitem__("year", "0000-00-00"))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.album["release_date"] == "0000-00-00"
+    assert not [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag" and w["details"]["field"] == "year"]
+
+
+def test_empty_string_year_with_no_album_does_not_warn(tmp_path, monkeypatch):
+    # `year` is only ever written as part of the album dict (core/plan.py only
+    # reads release_date when an album exists), so a malformed year on a track
+    # with no album name is not reachable content and must not warn.
+    def mutate(t):
+        t["metadata"]["year"] = "199?"
+        t["metadata"]["album"] = None
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, mutate)
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.album is None
+    assert not [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag" and w["details"]["field"] == "year"]
+
+
+@pytest.mark.parametrize("bad_bpm", ["128", "128.5", "fast"])
+def test_malformed_bpm_tag_degrades_to_none_and_warns(tmp_path, monkeypatch, bad_bpm):
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, lambda t: t["metadata"].__setitem__("bpm", bad_bpm))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.bpm is None, "a malformed bpm must degrade to None, not raise"
+    warnings = [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag" and w["details"]["field"] == "bpm"]
+    assert len(warnings) == 1 and warnings[0]["details"]["track_id"] == "551", "the warning must name the track"
+
+
+@pytest.mark.parametrize("bad_duration", ["200", "two hundred"])
+def test_malformed_duration_degrades_to_none_and_warns(tmp_path, monkeypatch, bad_duration):
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, lambda t: t["audio"].__setitem__("duration", bad_duration))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.duration_ms is None, "a malformed duration must degrade to None, not raise"
+    warnings = [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag" and w["details"]["field"] == "duration"]
+    assert len(warnings) == 1 and warnings[0]["details"]["track_id"] == "551", "the warning must name the track"
+
+
+def test_valid_year_bpm_duration_still_pass_through_unchanged(tmp_path, monkeypatch):
+    # No malformed-tag warning on the committed, clean fixtures.
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert not [w for w in snap.meta["warnings"] if w["code"] == "malformed_tag"]
+    r = next(x for x in snap.records if x.provider_item_id == "551")
+    assert r.album["release_date"] == "2025" and r.bpm == 140.0 and r.duration_ms == 200000
+
+
+def test_sync_completes_through_build_plan_and_apply_with_a_malformed_year(tmp_path, monkeypatch):
+    """End-to-end repro5 shape, but through the real adapter (not a hand-edited
+    diff): a malformed `year` tag must not abort `apply` mid-sync."""
+    import tempfile
+    from tinkertune.backends.fake import FakeBackend
+    from tinkertune.core import diff as D
+    from tinkertune.core import plan as P
+    from tinkertune.core.bindings import BindingSet
+    from tinkertune.core.values import CONTENT_TYPES
+    from tinkertune.state.index import Index
+    from tests.helpers import fake_project
+    from tests.test_diff import FIX as DIFF_FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
+
+    fixdir = _crate_fixture_with_mutated_first_track(tmp_path, lambda t: t["metadata"].__setitem__("year", "199?"))
+    monkeypatch.setenv("MIXXXLIB_FAKE_DIR", str(fixdir))
+    a = create(_pcfg(), "library")
+    snap = a.fetch_container("crate", "1")
+    assert all(r.album is None or r.album["release_date"] != "199?" for r in snap.records), \
+        "sanity: the adapter itself must never report the malformed value"
+
+    tmp = tmp_path / "proj"
+    root = fake_project(tmp)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    src = _snap(DIFF_FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source", tags=())
+    sig, hashes = _signals()
+    lib_snap = D.ContainerSnap("mixxx:1", "library", "mixxx", "crate", "1", snap.name, snap.meta,
+                                [r.to_dict() for r in snap.records], "sha256:x", "2026-10-01T00:00:00Z", (), True)
+    doc = D.compute_pair_diff("world-bass", [src], lib_snap, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+
+    cfg_cur = {t: b.list(t) for t in CONTENT_TYPES}
+    idx = Index.load(tmp / "index.json")
+    from tinkertune.config.records import load_config
+    cfg = load_config(b)
+    inp = P.PlanInputs(diffs=[doc], current=cfg_cur, index=idx, config=cfg, today="2026-10-09", now="2026-10-09T12:00:00Z")
+    ops, desired, _ = P.build_plan(inp)
+    rep = b.apply(ops, idx.known_ids(), P.IndexObserver(idx, desired))   # must not raise
+    assert not [r for r in rep if r.action == "refused"]

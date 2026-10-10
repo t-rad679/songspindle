@@ -385,7 +385,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         desired[ref] = Desired(ref, r["name"], f"<h1>{r['name']}</h1><p>This note's body is yours.</p>", attrs, Memberships())
 
     # ── songs (merged across pairs by identity) ──
-    # Finding 1 (task-19-review.md): without this pre-pass, two diffs in the SAME
+    # Finding 1 (task-19-review.md): without a pre-pass, two diffs in the SAME
     # build_plan() call that report the SAME recording under different identities —
     # one provider supplies an ISRC (`isrc:X`), another reports `key:<norm_key>` (or,
     # for a library row no source track claimed, `diff.py::lib_entry`'s bare
@@ -394,29 +394,64 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # assumed away) — used to key `song_acc` separately and create TWO permanent
     # notes on a first sync, because the identity-promotion branch below only ever
     # consults `current` (empty on a first sync), never the OTHER diffs in this same
-    # call. Seed a norm_key → winning-identity map from every diff's own songs before
-    # accumulating, exactly like the `albums_by_norm_name` pass above, so a same-call
-    # collision collapses onto one ref before anything is accumulated. `norm_key`
-    # equality is the matching ladder's own normalised rung (identical normalised
-    # title AND shared artist, already computed upstream by `compute_diff`) — not a
-    # new comparison. The complementary `current`-based promotion a few lines below
-    # still handles the separate case of a note already written under a superseded
-    # identity from a PREVIOUS sync.
-    song_identity_by_norm_key: dict[str, str] = {}
-    for d in inp.diffs:
+    # call.
+    #
+    # Task 29 (final-review.md CRITICAL 1): the first attempt at this pre-pass keyed
+    # it on `e["norm_key"]` ALONE, over every entry of every diff. `norm_key` equality
+    # is the matching ladder's source<->LIBRARY normalised rung (MATCHING.md) — it is
+    # NOT the source<->source identity rule. `core.match.collapse_source` keys on
+    # `identity_of(isrc, nkey)` precisely so two source records sharing a norm_key but
+    # carrying DIFFERENT ISRCs stay two recordings (trap 4), and `compute_diff` keeps
+    # a `source_only`/`both` entry and a `library_only` entry sharing a norm_key
+    # deliberately apart (an explicit owner `notMatch` binding is exactly this case).
+    # The bare norm_key pre-pass re-merged both of those already-adjudicated splits.
+    #
+    # Each guard below only RESTATES a decision `compute_diff`/`collapse_source`
+    # already made — no new comparison, no fuzzy matching (Ruling 132 still binds):
+    #   1. only entries from DIFFERENT diffs may merge — two entries inside ONE diff
+    #      were already adjudicated apart (or together) by `collapse_source`, so this
+    #      pre-pass must never re-merge two entries of the same diff;
+    #   2. a `library_only` entry never merges with a non-`library_only` entry —
+    #      `compute_diff` already decided that library row is unclaimed, so a
+    #      `source_only`/`both` entry sharing its norm_key is a separate adjudicated
+    #      fact (an unrelated ISRC match that claimed a different library group, or an
+    #      owner `notMatch` binding's pair), never the same recording;
+    #   3. two entries that both carry a non-null ISRC never merge when those ISRCs
+    #      differ — restates trap 4 directly.
+    # Seed a norm_key → (diff index, winning entry) map from every diff's own songs,
+    # exactly like the `albums_by_norm_name` pass above, then apply the three guards
+    # per entry at the point of use, so an entry that fails any guard keeps its own
+    # identity instead of collapsing onto the norm_key's winner. The complementary
+    # `current`-based promotion a few lines below still handles the separate case of
+    # a note already written under a superseded identity from a PREVIOUS sync.
+    song_identity_by_norm_key: dict[str, tuple[int, dict[str, Any]]] = {}
+    for diff_idx, d in enumerate(inp.diffs):
         for e in d["songs"]:
             nk = e["norm_key"]
             best = song_identity_by_norm_key.get(nk)
-            if best is None or (_identity_rung(e["identity"]), e["identity"]) < (_identity_rung(best), best):
-                song_identity_by_norm_key[nk] = e["identity"]
+            if best is None or (_identity_rung(e["identity"]), e["identity"]) < (_identity_rung(best[1]["identity"]), best[1]["identity"]):
+                song_identity_by_norm_key[nk] = (diff_idx, e)
+
+    def _merge_target(diff_idx: int, e: dict[str, Any]) -> str:
+        best = song_identity_by_norm_key.get(e["norm_key"])
+        if best is None:
+            return e["identity"]
+        best_diff_idx, best_entry = best
+        if best_diff_idx == diff_idx:                                                           # guard 1
+            return e["identity"]
+        if (e["direction"] == "library_only") != (best_entry["direction"] == "library_only"):   # guard 2
+            return e["identity"]
+        if e["isrc"] and best_entry["isrc"] and e["isrc"] != best_entry["isrc"]:                 # guard 3
+            return e["identity"]
+        return best_entry["identity"]
 
     song_acc: dict[Ref, dict[str, Any]] = {}
-    for d in inp.diffs:
+    for diff_idx, d in enumerate(inp.diffs):
         pair_id = d["_meta"]["pair"]
         lib_provider = d["_meta"]["containers"][d["_meta"]["library"]]["provider"]
         src_hash = {cid: c["snapshot_hash"] for cid, c in d["_meta"]["containers"].items()}
         for e in d["songs"]:
-            ref = Ref("song", song_identity_by_norm_key.get(e["norm_key"], e["identity"]))
+            ref = Ref("song", _merge_target(diff_idx, e))
             acc = song_acc.setdefault(ref, {"entry": e, "pairs": set(), "wanted": [], "playable": [], "tags": set(), "lib_provider": lib_provider, "hash": None})
             acc["pairs"].add(pair_id)
             acc["wanted"] += [c for c in e["wanted_in"] if c not in acc["wanted"]]
