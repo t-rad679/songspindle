@@ -39,6 +39,27 @@ def test_add_provider_pair_and_mapping(tmp_path):
     assert code == 3
 
 
+def test_combining_two_add_flags_in_one_invocation_is_refused(tmp_path):
+    # Fix round 1: `--add-pair` and `--add-tag-mapping` are the two config types that
+    # share a SCHEMA attribute (`enabled`) — combining them in one invocation used to
+    # let `ctx.args` leftovers from one flag silently bleed into the other's `_kv()`
+    # (last-token-wins), flipping `enabled` on whichever note happened to parse last,
+    # with no error at all (exit 0). A real `source_container` must already exist (via
+    # fetch+sync, as the fixture pair does) and a brand-new pair id is used (not the
+    # fixture's own "world-bass") so `create_config` actually writes attributes instead
+    # of short-circuiting on an already-existing title — otherwise this would not have
+    # reached exit 0 pre-fix either, for an unrelated reason.
+    root = fake_project(tmp_path, providers=True)
+    assert run(["fetch"], root)[0] == 0
+    assert run(["sync"], root)[0] == 0
+    code, out, err = run(["setup", "--add-pair", "pairId=world-bass-2", "enabled=true", "sourceProvider=spotify",
+                          "sourceNoun=playlist", "sourceContainerId=3QxQjPKOLDbjtJRUEe7VLi", "libraryProvider=mixxx",
+                          "libraryNoun=crate", "libraryContainerId=1", "--add-tag-mapping",
+                          "container=3QxQjPKOLDbjtJRUEe7VLi", "tagValue=color/white", "enabled=false"], root)
+    assert code == 2, (out, err)
+    assert "--add-pair" in err and "--add-tag-mapping" in err
+
+
 def test_write_marker_and_nothing_found(tmp_path, monkeypatch):
     import tinkertune.backends.registry as reg
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [])

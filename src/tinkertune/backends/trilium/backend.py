@@ -378,6 +378,37 @@ class TriliumBackend(StorageBackend):
             # CONTENT_TYPES only — applying it unconditionally would empty every
             # `list("provider")`/`list("pair")` call.
             notes = [n for n in notes if self._labels(n, V.IDENTITY_LABEL)]
+            # Defect 1 (Task 26): `#tinkertuneType` is written ONLY on the template
+            # note (schema.py's `template_attributes`) and reaches an instance purely
+            # by inheritance through its `~template` relation — confirmed live against
+            # Trilium 0.106.0 (see task-26-report.md): deleting a note's owned
+            # `template` relation makes the inherited `tinkertuneType` attribute vanish
+            # from that note entirely, so the search above stops matching it, and the
+            # note silently drops out of `list()` at exactly the moment a hand edit
+            # happened. The note is still tool-owned: it still carries its own, directly
+            # written `#identity` label (`_create` writes it per instance, never
+            # inherited) and it is still a direct child of the type's own collection
+            # home (every content note's canonical home branch is never removed by the
+            # tool). Fold those back in via a structural walk of the home note's
+            # `childNoteIds` — the `_load_roles` precedent (Ruling 64): a search could
+            # hit `_SEARCH_LIMIT`'s truncation path, but a bounded, one-level walk of a
+            # single collection note's direct children cannot. Gate inclusion on OWNING
+            # `#identity` (never title — two notes can share a title, and an owner's own
+            # note could match); exclude the template-definition note itself the same
+            # way the search branch above does. Dedupe by note id so a note that still
+            # has both the inherited label and the branch (the overwhelmingly common
+            # case) is never counted twice.
+            seen = {n["noteId"] for n in notes}
+            home = self.roles.get(S.TYPE_COLLECTION[type_])
+            if home is not None:
+                for cid in self.c.get_note(home).get("childNoteIds", []):
+                    if cid in seen:
+                        continue
+                    child = self.c.get_note(cid)
+                    if self._owns_template_label(child) or not self._labels(child, V.IDENTITY_LABEL):
+                        continue
+                    notes.append(child)
+                    seen.add(cid)
         for n in notes:                                   # warm the identity cache before resolving relations
             ident = self._labels(n, V.IDENTITY_LABEL)
             if ident:

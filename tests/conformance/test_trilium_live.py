@@ -34,6 +34,34 @@ def test_live_archived_children_are_visible_to_the_tool(live_backend):
     assert live_backend.read_links(song).ok
 
 
+def test_live_setup_parent_rerun_adopts_instead_of_duplicating_root():
+    """Defect 2 (Task 26): live-reproduced against real Trilium 0.106.0 before the fix
+    — two `setup(LibrarySpec(..., parent))` calls against the same throwaway parent
+    created two distinct `#tinkertuneLibrary` roots under it (task-26-report.md has the
+    before/after). Verify both paths against the real server: a fresh parent creates
+    one root, and re-running against that SAME parent adopts it — zero new notes."""
+    token = read_token(os.environ["TINKERTUNE_TEST_ETAPI_TOKEN_FILE"])
+    client = EtapiClient(URL, token)
+    # Own throwaway subtree, nested under the shared throwaway parent so the one
+    # `delete_note` below removes everything this test created and nothing else.
+    outer, _ = client.create_note(os.environ["TINKERTUNE_TEST_PARENT_NOTE"], "Task 26 defect-2 (throwaway)", "text")
+    pid = outer["noteId"]
+    try:
+        b1 = TriliumBackend(URL, token, None, client=client)
+        lib1 = b1.setup(suite.LibrarySpec("TinkerTune defect-2 repro (throwaway)", pid))
+        children_after_first = client.get_note(pid)["childNoteIds"]
+        assert children_after_first == [lib1.library_id]
+
+        b2 = TriliumBackend(URL, token, None, client=client)
+        lib2 = b2.setup(suite.LibrarySpec("TinkerTune defect-2 repro (throwaway)", pid))
+        assert lib2.library_id == lib1.library_id, "a re-run against the same parent must adopt, not duplicate, the library root"
+        assert client.get_note(pid)["childNoteIds"] == [lib1.library_id], "re-running setup against the same parent must create zero new notes"
+    finally:
+        client.delete_note(pid)
+        # Verify no residue: the throwaway subtree's own parent must show no sign of it.
+        assert pid not in client.get_note(os.environ["TINKERTUNE_TEST_PARENT_NOTE"])["childNoteIds"]
+
+
 def test_live_etapi_wire_format_for_methods_the_backend_never_calls(live_backend):
     """TriliumBackend itself never calls `patch_note` (notes are never renamed) or
     `patch_branch` (branches are never reordered) — see the global constraints'

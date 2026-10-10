@@ -423,6 +423,48 @@ def check_list_is_sorted_by_identity(b: StorageBackend):
     assert songs[0].identity == other.identity, "creation order must not leak into list() order"
 
 
+def _drop_owned_relation(b: StorageBackend, note_id: str, name: str) -> None:
+    """Test-only: remove `name`'s OWNED relation from `note_id`, simulating an owner
+    hand-deleting it in the Trilium UI. No shared `StorageBackend` test hook exists for
+    this (unlike `remove_branch`/`corrupt_attribute`), so this reaches into each
+    backend's own internals directly — `FakeBackend.notes` (the same pattern
+    `tests/test_validate.py` already uses for other hand-edit simulations) or
+    `TriliumBackend.c` (the same client the live conformance suite already reaches
+    through for things the backend itself never exposes, e.g.
+    `test_live_etapi_wire_format_for_methods_the_backend_never_calls`) — never the
+    backends' own source files."""
+    if hasattr(b, "notes"):                                   # FakeBackend
+        n = b.notes[note_id]
+        n.relations = [r for r in n.relations if r[0] != name]
+        return
+    note = b.c.get_note(note_id)                              # TriliumBackend (FakeEtapi or live)
+    for a in note.get("attributes", []):
+        if a.get("noteId") == note_id and a["type"] == "relation" and a["name"] == name:
+            b.c.delete_attribute(a["attributeId"])
+
+
+def check_list_includes_note_that_lost_template_relation(b: StorageBackend):
+    """Defect 1 (Task 26): `template_attributes()` puts `#tinkertuneType` on the
+    TEMPLATE note only — every instance carries it ONLY by inheritance through its
+    `~template` relation. An owner who hand-deletes that relation must not make the
+    note vanish from `list()` (and so from every `validate` check and `sync`'s
+    discovery, silently, at exactly the moment a hand edit happened): §9.5's
+    `no-template` state must be a detectable `list()` result, not unreachable.
+    `has_template` becomes False, but the note — gated on OWNING `#identity`, never
+    title (two notes can share a title, and an owner's own note could match) — must
+    still appear, exactly once."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    song = b.find("song", SONG.identity)
+    assert song.has_template, "the seed note must start with its template relation, or this check proves nothing"
+    _drop_owned_relation(b, song.note_id, "template")
+    songs = b.list("song")
+    matches = [s for s in songs if s.note_id == song.note_id]
+    assert len(matches) == 1, f"must appear exactly once (no duplicates), got {len(matches)}"
+    assert matches[0].has_template is False
+    assert matches[0].identity == SONG.identity
+
+
 def check_observer_fires_during_apply_in_plan_order(b: StorageBackend):
     """§4.2: the index entry must be written immediately after a create returns,
     before the next operation — `observer.created()` is the only way a resumed run
@@ -553,4 +595,5 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,
               check_unreadable_attribute_is_reported_not_raised,
-              check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed]
+              check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed,
+              check_list_includes_note_that_lost_template_relation]

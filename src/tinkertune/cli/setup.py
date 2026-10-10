@@ -120,6 +120,29 @@ def setup(
     Never prompts (§2.9): every decision is an exit code plus choices on stderr."""
     g = ctx.obj
 
+    # Fix round 1 (review-confirmed, HIGH): every value-taking `--add-*` option is
+    # declared with `nargs=1` and recovers its remaining `key=value` tokens from the
+    # single, invocation-wide `ctx.args` leftover list (`allow_extra_args` +
+    # `ignore_unknown_options`, set on this command's registration) — there is no way
+    # for click to tell us which leftover token belongs to which flag. With exactly one
+    # value-taking `--add-*` flag this is unambiguous (everything left over is its own),
+    # but with two or more, EVERY block's `_kv([add_X, *ctx.args])` sees every OTHER
+    # block's trailing tokens too. `_kv` is last-token-wins, so a key both types declare
+    # (pair & tag_mapping share exactly `enabled`) silently takes whichever block's value
+    # happened to parse last — e.g. `--add-pair ... enabled=true ... --add-tag-mapping
+    # ... enabled=false` writes `enabled=false` onto the PAIR too. `_typed_attrs` hides
+    # the rest of the damage by silently dropping any key the OTHER type doesn't
+    # declare, so the only visible symptom is exactly this one shared, load-bearing
+    # flag flipping with no error, no warning, exit 0. Guessing which trailing token
+    # belongs to which flag would just move the guess somewhere less visible; refusing
+    # is the only honest option here (§2.9: a decision is an exit code, not a prompt).
+    add_flags = [f for f, v in (("--add-provider", add_provider), ("--add-pair", add_pair),
+                                ("--add-tag-mapping", add_tag_mapping)) if v]
+    if len(add_flags) > 1:
+        raise UsageError(f"only one of {', '.join(add_flags)} per `setup` invocation "
+                         "(each consumes every trailing key=value token on the command line); "
+                         "issue them as separate commands")
+
     if write_marker:
         sel = _trilium_selection(g.cwd, write_marker, etapi_url, etapi_token_file)
         backend = registry.make_backend(sel)

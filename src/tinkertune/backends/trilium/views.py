@@ -65,12 +65,44 @@ def quick_links_html(roles: dict[str, str]) -> str:
     return f"<ul>{lis}</ul>"
 
 
+def _existing_library_root(b, parent_id: str) -> str | None:
+    """Defect 2 (Task 26): the id of a tool-owned library root already living directly
+    under `parent_id`, or None. Gated on OWNING `#tinkertuneLibrary` (`b._owned`, never
+    title — two notes can share a title, and an owner's own note could match), the
+    same marker `setup_library` itself writes onto the root a few lines below. This is
+    the same check `cli/setup.py`'s read-only `_existing_library_under` pre-flight
+    already makes before ever calling here; that pre-flight stays as the better error
+    message (names the existing library, refuses with exit 3), and this is the layer
+    beneath it — for any caller of `setup_library`/`backend.setup()` that does not go
+    through that pre-flight, and for defence in depth against the two ever drifting
+    apart."""
+    parent = b.c.get_note(parent_id)
+    for cid in parent.get("childNoteIds", []):
+        child = b.c.get_note(cid)
+        if any(a["name"] == S.LIBRARY_LABEL for a in b._owned(child)):
+            return child["noteId"]
+    return None
+
+
 def setup_library(b, spec: LibrarySpec) -> str:
     if b.library_id is None:
         if not spec.parent_id:
             raise ValueError("setup needs a parent note id to create the library under")
-        note, _ = b.c.create_note(spec.parent_id, spec.title, "book", "")
-        b.library_id = note["noteId"]
+        # Live-reproduced (Task 26, task-26-report.md): re-running `setup --parent`
+        # against the same parent used to create a SECOND `#tinkertuneLibrary` root
+        # every time, because this decision used to be made purely from `b.library_id
+        # is None` — true for every fresh `TriliumBackend` regardless of what already
+        # exists on the server. §2.11 requires running `setup` twice to be a no-op:
+        # ADOPT an existing tool-owned root under this parent instead of creating a
+        # second one. Everything below this (`_load_roles` plus every `_ensure_*`
+        # call) is already idempotent once `b.library_id` names the real root, so
+        # adoption alone is enough to make the whole function a no-op on a re-run.
+        existing = _existing_library_root(b, spec.parent_id)
+        if existing is not None:
+            b.library_id = existing
+        else:
+            note, _ = b.c.create_note(spec.parent_id, spec.title, "book", "")
+            b.library_id = note["noteId"]
     lib = b.c.get_note(b.library_id)
     _ensure_label(b, lib, S.LIBRARY_LABEL, "")
     _ensure_label(b, lib, "viewType", "dashboard")
