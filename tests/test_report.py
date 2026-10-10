@@ -1,0 +1,39 @@
+from tinkertune.core.report import SyncReport
+
+
+def test_write_is_atomic_and_appends_on_a_second_call(tmp_path):
+    reports_dir = tmp_path / "reports"
+
+    r1 = SyncReport(dry_run=False)
+    r1.count("created", 2)
+    r1.add("Operations", "CREATE   song isrc:X  'A - B'")
+    path = r1.write(reports_dir, "2026-10-09")
+    first = path.read_text(encoding="utf-8")
+    assert "created: 2" in first and "CREATE   song isrc:X" in first
+
+    # A leftover/interrupted temp file from a crashed prior write must not block
+    # this one — the whole point of routing through `state.atomic.atomic_write_text`
+    # instead of a local reimplementation (fix round 1: `core/report.py` must use
+    # the one canonical atomic-write primitive, not a second copy of it).
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("garbage from a crashed write")
+
+    r2 = SyncReport(dry_run=True)
+    r2.count("refused", 1)
+    path2 = r2.write(reports_dir, "2026-10-09")
+    assert path2 == path
+    second = path2.read_text(encoding="utf-8")
+    # Appended, not overwritten: the first report's content is still there, the
+    # two reports are separated, and the new one follows it.
+    assert second.startswith(first)
+    assert "\n---\n\n" in second
+    assert "refused: 1" in second
+    assert not tmp.exists()
+
+
+def test_write_creates_a_fresh_file_with_no_leading_separator(tmp_path):
+    r = SyncReport(dry_run=True)
+    path = r.write(tmp_path / "reports", "2026-10-10")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# sync report")
+    assert "---" not in text

@@ -167,21 +167,20 @@ if TYPE_CHECKING:  # pragma: no cover
 
 INVALID_TAG = "tinkertune/invalid"
 
-# `values.CONTENT_TYPES` is commented "# creation order (§4.2)" but lists
-# ("album", "artist", ...) — album BEFORE artist. That is backwards: an album's
-# own relation table (`values.RELATIONS["album"] == {"albumArtist": True}`)
-# means an album's `Create` carries a membership onto its artist(s), so the
-# artist note must already exist (or be `known` from earlier in this same
-# plan) when the album is created, or `_unresolvable_membership_target`
-# refuses the whole create and writes nothing (§4.2, trap 5: "an unresolvable
-# membership target refuses the whole op"). Verified empirically: sorting
-# Create ops by `CONTENT_TYPES`'s literal order refuses every album create on
-# a first sync, because no artist has been created yet. §4.2's own prose only
-# promises albums/artists/containers as a GROUP precede songs — it never
-# orders the three against each other — so this local order is the one that
-# actually satisfies every real dependency without touching the shared
-# `values.CONTENT_TYPES` constant (out of this task's file list, and other
-# tasks may rely on its existing value/order for other purposes).
+# `values.CONTENT_TYPES` lists ("album", "artist", ...) — album BEFORE artist — and
+# every other consumer only uses it as a type-membership filter or an unordered
+# enumeration, never as a creation sequence (its comment now says so). Creation
+# order is a real dependency here, though: an album's own relation table
+# (`values.RELATIONS["album"] == {"albumArtist": True}`) means an album's `Create`
+# carries a membership onto its artist(s), so the artist note must already exist
+# (or be `known` from earlier in this same plan) when the album is created, or
+# `_unresolvable_membership_target` refuses the whole create and writes nothing
+# (§4.2, trap 5: "an unresolvable membership target refuses the whole op").
+# Verified empirically: sorting Create ops by `CONTENT_TYPES`'s literal order
+# refuses every album create on a first sync, because no artist has been created
+# yet. §4.2's own prose only promises albums/artists/containers as a GROUP precede
+# songs — it never orders the three against each other — so this local order is
+# the one that actually satisfies every real dependency.
 _CREATE_ORDER = ("artist", "album", "source_container", "library_container", "song")
 
 

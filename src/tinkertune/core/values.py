@@ -114,7 +114,11 @@ RELATIONS: dict[str, dict[str, bool]] = {
     "binding": {"song": False},
 }
 
-CONTENT_TYPES = ("album", "artist", "source_container", "library_container", "song")   # creation order (§4.2)
+CONTENT_TYPES = ("album", "artist", "source_container", "library_container", "song")   # every content type (§4.2);
+# NOT a creation order — every consumer (`backends/fake.py`, `backends/trilium/backend.py`) uses this only as a
+# type-membership filter or an unordered enumeration, never as a creation sequence. An album's own relation
+# names its artist(s) at creation, so the actual dependency order is artist before album — see
+# `core/plan.py`'s local `_CREATE_ORDER`, which `build_plan` uses for that purpose instead of this tuple.
 CONFIG_TYPES = ("provider", "pair", "tag_mapping", "crate_rule", "binding")
 CONTAINER_TYPES = ("source_container", "library_container")
 

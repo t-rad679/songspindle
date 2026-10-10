@@ -1,28 +1,12 @@
 """The sync report (§4.2, §8): derived from the applied plan, written to reports/<date>-sync.md and the Last sync widget."""
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from tinkertune.core.plan import PlanReport, describe_line, summary
-
-
-def _atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
-    """Same tmp-then-`os.replace` pattern as `state.atomic.atomic_write_text` (spec
-    §8), reimplemented here rather than imported: the global constraint binding every
-    task in this plan is that `core/` imports only `tinkertune.errors` and other
-    `core/` modules — never `state` — at runtime, so this module cannot reach
-    `tinkertune.state.atomic` even though its one write wants the same durability."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding=encoding) as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+from tinkertune.state.atomic import atomic_write_text
 
 
 class SyncReport:
@@ -81,5 +65,5 @@ class SyncReport:
     def write(self, reports_dir: Path, today: str) -> Path:
         path = reports_dir / f"{today}-sync.md"
         existing = path.read_text(encoding="utf-8") if path.exists() else ""
-        _atomic_write_text(path, existing + ("\n---\n\n" if existing else "") + self.render())
+        atomic_write_text(path, existing + ("\n---\n\n" if existing else "") + self.render())
         return path
