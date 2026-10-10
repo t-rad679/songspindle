@@ -71,3 +71,5 @@ from tinkertune.cli.backend_cmd import backend as _backend_cmd   # noqa: E402
 from tinkertune.cli.unlock import unlock as _unlock_cmd           # noqa: E402
 app.command("backend")(_backend_cmd)
 app.command("unlock")(_unlock_cmd)
+from tinkertune.cli.fetch import fetch as _fetch_cmd   # noqa: E402
+app.command("fetch")(_fetch_cmd)
