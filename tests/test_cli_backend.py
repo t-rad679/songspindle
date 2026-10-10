@@ -73,6 +73,18 @@ def test_unlock_force_clears_a_live_looking_local_lock_and_names_it(tmp_path):
     assert not lock_path.exists()
 
 
+def test_unlock_force_clears_a_corrupt_local_lock(tmp_path):
+    """Pin the third `_clear_local_lock` branch (Ruling 75): a crash partway through
+    writing `state/.lock` can leave it holding unparseable JSON, and `--force` is
+    exactly the command an owner reaches for after a crash — the worst place for
+    this path to have gone untested."""
+    root = fake_project(tmp_path)
+    lock_path = root / "state" / ".lock"
+    lock_path.write_text("{ not json")
+    code, out, err = run(["unlock", "--force"], root)
+    assert code == 0 and not lock_path.exists() and "unreadable content" in out
+
+
 def test_unlock_without_force_never_touches_the_local_lock(tmp_path):
     """The half of Fix round 2 that must not regress: without --force, the local
     lock file is never inspected or removed, even one that would be reported as
