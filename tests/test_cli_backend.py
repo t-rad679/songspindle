@@ -40,6 +40,48 @@ def test_no_marker_and_no_default_trilium_exits_3(tmp_path, monkeypatch):
     assert code == 3 and "set up Trilium" in err
 
 
+def test_unlock_force_clears_an_orphaned_local_lock_when_backend_already_clear(tmp_path):
+    """Fix round 1, Fix 1 (Ruling 61): --force must not be blocked by the `cur is
+    None` early return from clearing a stale local lock file left behind after the
+    backend's own lock was already released."""
+    import json as _json
+    root = fake_project(tmp_path)
+    lock_path = root / "state" / ".lock"
+    lock_path.write_text(_json.dumps({"pid": 999999, "acquired_at": "2000-01-01T00:00:00Z"}))
+    code, out, err = run(["unlock", "--force"], root)
+    assert code == 0 and "stale local process lock" in out
+    assert not lock_path.exists()
+
+
+def test_unlock_force_does_not_clear_a_live_local_lock(tmp_path):
+    """Fix round 1, Fix 2 (Ruling 72): the local-lock removal is pid-fenced the same
+    way ProcessLock._is_stale() is — a live pid (here, this very test process) must
+    survive even a forced unlock, closing the race `Session.locked()` would
+    otherwise be exposed to between acquiring the local lock and the backend one."""
+    import json as _json
+    import os
+    from datetime import datetime, timezone
+    root = fake_project(tmp_path)
+    lock_path = root / "state" / ".lock"
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lock_path.write_text(_json.dumps({"pid": os.getpid(), "acquired_at": now}))
+    code, out, err = run(["unlock", "--force"], root)
+    assert code == 0 and "no lock held" in out
+    assert lock_path.exists()
+
+
+def test_read_token_message_names_marker_not_env_var(tmp_path):
+    """Fix round 1, Fix 3 (Ruling 72): read_token is only ever reached on the
+    marker path (step 3 already has a token before calling it), so its message
+    must point at etapi_token_file, not the env var scoped to the probe path."""
+    import pytest
+    from tinkertune.backends.trilium.etapi import read_token
+    from tinkertune.errors import UsageError
+    with pytest.raises(UsageError) as e:
+        read_token(None)
+    assert "etapi_token_file" in str(e.value) and "TINKERTUNE_ETAPI_TOKEN" not in str(e.value)
+
+
 def test_feature_gate_exits_7_naming_feature(tmp_path):
     root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.INTERACTIVE_WIDGETS})
     from tinkertune.cli._context import open_session

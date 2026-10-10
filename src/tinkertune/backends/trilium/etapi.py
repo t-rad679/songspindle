@@ -23,8 +23,18 @@ def parse_version(s: str | None) -> tuple[int, ...]:
 
 
 def read_token(path: str | None) -> str:
+    """Read the ETAPI token from `path`. On every path that reaches this function,
+    `path` is `TINKERTUNE.md`'s `etapi_token_file` (Ruling 72): a step 1/2
+    (flag/marker) selection resolves a token no other way, and a step 3
+    (default-probe) selection never calls this at all — `registry.make_backend`
+    already has a token from the probe (`$TINKERTUNE_ETAPI_TOKEN` or the default
+    token file) before `read_token` would run. So a missing `path` here always
+    means "the marker doesn't name a token file", never "the environment variable
+    isn't set" — §3 scopes that env var to the probe path, and telling an owner
+    who already has a marker to set it would not fix anything."""
     if not path:
-        raise UsageError("no ETAPI token: set etapi_token_file in TINKERTUNE.md or $TINKERTUNE_ETAPI_TOKEN")
+        raise UsageError("no ETAPI token: TINKERTUNE.md has no etapi_token_file; "
+                         "add `etapi_token_file: <path>` there, pointing at a file that holds the token")
     p = Path(path).expanduser()
     if not p.is_file():
         raise UsageError(f"ETAPI token file {p} does not exist; create a token in Trilium (Options → ETAPI) and store it there")
