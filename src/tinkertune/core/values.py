@@ -1,0 +1,256 @@
+"""The §6 attribute schema and the one canonical serialisation per type (§4.2).
+
+Every attribute has a declared type and zone. `canonical()` is applied before
+both the hash and the write, so a value read back never differs from what was
+written. Provider-scoped id labels (`spotifyTrackId`, `mixxxPath`, …) are not
+listed by name — `core/` must not know a provider — they are recognised by shape.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Iterable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from tinkertune.core.records import Memberships
+
+
+class AttrType(str, Enum):
+    TEXT = "text"
+    NUMBER = "number"
+    DATE = "date"
+    DATETIME = "datetime"
+    BOOLEAN = "boolean"
+    RELATION = "relation"
+
+
+class Zone(str, Enum):
+    SYSTEM = "system"
+    OWNER = "owner"
+
+
+@dataclass(frozen=True)
+class AttrDef:
+    name: str
+    type: AttrType
+    zone: Zone
+    multi: bool = False
+
+
+S, O = Zone.SYSTEM, Zone.OWNER
+T, N, D, DT, B, R = AttrType.TEXT, AttrType.NUMBER, AttrType.DATE, AttrType.DATETIME, AttrType.BOOLEAN, AttrType.RELATION
+
+IDENTITY_LABEL = "identity"
+SYSTEM_LABEL = "tinkertuneSystem"
+TYPE_LABEL = "tinkertuneType"
+
+_CONTAINER_BASE = (
+    AttrDef("identity", T, S), AttrDef("provider", T, S), AttrDef("providerRole", T, S), AttrDef("containerNoun", T, S),
+    AttrDef("containerId", T, S), AttrDef("containerName", T, S), AttrDef("pair", T, S, multi=True),
+    AttrDef("trackCount", N, S), AttrDef("lastFetched", DT, S), AttrDef("snapshotHash", T, S),
+)
+
+SCHEMA: dict[str, tuple[AttrDef, ...]] = {
+    "song": (
+        AttrDef("identity", T, S), AttrDef("isrc", T, S), AttrDef("title", T, S), AttrDef("artistNames", T, S, multi=True),
+        AttrDef("albumName", T, S), AttrDef("releaseDate", D, S), AttrDef("durationMs", N, S), AttrDef("normKey", T, S),
+        AttrDef("bpm", N, S), AttrDef("key", T, S), AttrDef("direction", T, S), AttrDef("pair", T, S, multi=True),
+        AttrDef("addedAt", DT, S), AttrDef("containerPosition", N, S), AttrDef("score", N, S), AttrDef("tier", T, S),
+        AttrDef("scoreBasis", T, S), AttrDef("scoredAt", DT, S), AttrDef("snapshotHash", T, S), AttrDef("tag", T, S, multi=True),
+        AttrDef("ownerTag", T, O, multi=True), AttrDef("status", T, O), AttrDef("statusNote", T, O), AttrDef("exclude", B, O),
+        AttrDef("excludeReason", T, O), AttrDef("recheckAfter", D, O), AttrDef("ownerRating", N, O),
+    ),
+    "album": (
+        AttrDef("identity", T, S), AttrDef("albumName", T, S), AttrDef("albumType", T, S), AttrDef("releaseDate", D, S),
+        AttrDef("totalTracks", N, S), AttrDef("knownTracks", N, S), AttrDef("coverUrl", T, S), AttrDef("queuedTracks", N, S),
+        AttrDef("playableTracks", N, S),
+    ),
+    "artist": (
+        AttrDef("identity", T, S), AttrDef("artistName", T, S), AttrDef("libraryCount", N, S), AttrDef("affinityPoints", N, S),
+        AttrDef("isTopArtist", B, S), AttrDef("queuedCount", N, S),
+    ),
+    "source_container": _CONTAINER_BASE + (
+        AttrDef("distinctIsrcs", N, S), AttrDef("duplicateReleases", N, S), AttrDef("episodesSkipped", N, S),
+        AttrDef("localFiles", N, S), AttrDef("oldestAdded", DT, S), AttrDef("newestAdded", DT, S),
+    ),
+    "library_container": _CONTAINER_BASE + (
+        AttrDef("trackRows", N, S), AttrDef("formats", T, S, multi=True), AttrDef("missingBpm", N, S), AttrDef("pathsVerified", N, S),
+        AttrDef("pathsMissing", N, S), AttrDef("sourceOnlyCount", N, S), AttrDef("libraryOnlyCount", N, S), AttrDef("overlapCount", N, S),
+    ),
+    "provider": (
+        AttrDef("providerName", T, O), AttrDef("adapter", T, O), AttrDef("roles", T, O, multi=True), AttrDef("nouns", T, O, multi=True),
+        AttrDef("credentialFile", T, O), AttrDef("rateLimitPerMinute", N, O), AttrDef("mixxxlibPath", T, O),
+        AttrDef("settingsPath", T, O), AttrDef("libraryRoot", T, O), AttrDef("beetsConfig", T, O),
+    ),
+    "pair": (
+        AttrDef("pairId", T, O), AttrDef("enabled", B, O), AttrDef("sourceNoun", T, O), AttrDef("sourceContainerId", T, O),
+        AttrDef("libraryNoun", T, O), AttrDef("libraryContainerId", T, O), AttrDef("note", T, O),
+    ),
+    "tag_mapping": (AttrDef("tagValue", T, O), AttrDef("enabled", B, O)),
+    "crate_rule": (
+        AttrDef("crateName", T, O), AttrDef("criteria", T, O), AttrDef("matchMode", T, O), AttrDef("enabled", B, O),
+        AttrDef("family", T, O), AttrDef("tagPrefix", T, O), AttrDef("minSize", N, O), AttrDef("maxSize", N, O),
+        AttrDef("namePattern", T, O), AttrDef("separator", T, O), AttrDef("members", N, S), AttrDef("missing", N, S),
+    ),
+    "binding": (AttrDef("kind", T, O), AttrDef("sourceItemId", T, O), AttrDef("libraryItemId", T, O, multi=True), AttrDef("note", T, O)),
+}
+
+# Relations per type: name → (multi, membership field or None). The core carries
+# memberships as a record (§4.2); config relations are plain note ids.
+RELATIONS: dict[str, dict[str, bool]] = {
+    "song": {"album": False, "artist": True, "wantedIn": True, "playableIn": True},
+    "album": {"albumArtist": True},
+    "artist": {},
+    "source_container": {"pairedContainer": True},
+    "library_container": {"pairedContainer": True},
+    "provider": {},
+    "pair": {"sourceProvider": False, "libraryProvider": False},
+    "tag_mapping": {"container": False, "pair": False},
+    "crate_rule": {"generatedCrate": False},
+    "binding": {"song": False},
+}
+
+CONTENT_TYPES = ("album", "artist", "source_container", "library_container", "song")   # creation order (§4.2)
+CONFIG_TYPES = ("provider", "pair", "tag_mapping", "crate_rule", "binding")
+CONTAINER_TYPES = ("source_container", "library_container")
+
+_PROVIDER_ID = re.compile(r"^([a-z][a-z0-9]*)(TrackId|AlbumId|ArtistId|Path)$")
+_PROVIDER_ID_MULTI = {"TrackId": True, "AlbumId": False, "ArtistId": True, "Path": True}
+_PROVIDER_ID_TYPES = {"song": ("TrackId", "AlbumId", "ArtistId", "Path"), "album": ("AlbumId",), "artist": ("ArtistId",)}
+
+
+def provider_id_labels(adapter: str) -> tuple[str, ...]:
+    return tuple(f"{adapter}{suffix}" for suffix in ("TrackId", "AlbumId", "ArtistId", "Path"))
+
+
+def attr_def(type_: str, name: str) -> AttrDef | None:
+    for d in SCHEMA.get(type_, ()):
+        if d.name == name:
+            return d
+    m = _PROVIDER_ID.match(name)
+    if m and m.group(2) in _PROVIDER_ID_TYPES.get(type_, ()):
+        return AttrDef(name, T, S, multi=_PROVIDER_ID_MULTI[m.group(2)])
+    return None
+
+
+def _num(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"number expected, got {value!r}")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return repr(value) if isinstance(value, float) else str(value)
+
+
+def _date(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    s = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    if re.fullmatch(r"\d{4}-\d{2}", s):
+        return s + "-01"
+    if re.fullmatch(r"\d{4}", s):
+        return s + "-01-01"
+    raise ValueError(f"date expected (YYYY, YYYY-MM or YYYY-MM-DD), got {value!r}")
+
+
+def _datetime(value: Any) -> str:
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        s = str(value).strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(s)
+        except ValueError as exc:
+            raise ValueError(f"datetime expected (ISO 8601), got {value!r}") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _one(d: AttrDef, value: Any) -> str:
+    if d.type is N:
+        return _num(value)
+    if d.type is D:
+        return _date(value)
+    if d.type is DT:
+        return _datetime(value)
+    if d.type is B:
+        if not isinstance(value, bool):
+            raise ValueError(f"boolean expected, got {value!r}")
+        return "true" if value else "false"
+    return str(value).strip()
+
+
+def canonical(d: AttrDef, value: Any) -> str | list[str] | None:
+    """The one serialisation per declared type. `None` means "absent"."""
+    if value is None:
+        return None
+    if d.multi:
+        if isinstance(value, (str, bytes)):
+            value = [value]
+        items = [_one(d, x) for x in value if x is not None]
+        if isinstance(value, (set, frozenset)):
+            items = sorted(items)
+        return [x for x in items if x != ""]
+    out = _one(d, value)
+    return None if out == "" else out
+
+
+def parse(d: AttrDef, raw: str | list[str] | None) -> Any:
+    if raw is None:
+        return None
+    if d.multi:
+        return [parse(AttrDef(d.name, d.type, d.zone, False), x) for x in (raw if isinstance(raw, list) else [raw])]
+    if isinstance(raw, list):
+        raw = raw[0] if raw else None
+        if raw is None:
+            return None
+    if d.type is N:
+        try:
+            return int(raw)
+        except ValueError:
+            return float(raw)
+    if d.type is B:
+        return raw == "true"
+    return raw
+
+
+def canonical_attributes(type_: str, attrs: dict[str, Any]) -> dict[str, str | list[str]]:
+    out: dict[str, str | list[str]] = {}
+    for name, value in attrs.items():
+        d = attr_def(type_, name)
+        if d is None:
+            raise ValueError(f"{type_} has no attribute {name!r}")
+        c = canonical(d, value)
+        if c is not None and c != []:
+            out[name] = c
+    return out
+
+
+def system_attributes(type_: str, attrs: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in attrs.items() if (d := attr_def(type_, k)) and d.zone is S}
+
+
+def owner_attributes(type_: str, attrs: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in attrs.items() if (d := attr_def(type_, k)) and d.zone is O}
+
+
+def system_hash(type_: str, attrs: dict[str, Any], memberships: "Memberships") -> str:
+    """Hash of the canonical system attributes and memberships (§4.2 hand-edit detection)."""
+    payload = {
+        "attributes": canonical_attributes(type_, system_attributes(type_, attrs)),
+        "memberships": memberships.as_dict(),
+    }
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def definitions(type_: str) -> Iterable[AttrDef]:
+    return SCHEMA[type_]
