@@ -104,3 +104,86 @@ def test_fetch_needs_a_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [("lib9", "L")])
     code, out, err = run(["fetch"], tmp_path, env={"TINKERTUNE_ETAPI_TOKEN": "t"})
     assert code == 3 and "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`" in err
+
+
+# ── E1 (HIGH): `fetch` is a writing command (§3, `WRITING_COMMANDS`) with no ──
+# `--dry-run` (§2.8: "every writing command has `--dry-run` printing the exact
+# write plan"), and the one with an irreversible EXTERNAL side effect — it
+# spends provider rate-limit budget (§7.3) with no way to preview it first.
+
+def _tree_hash(root: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            h.update(str(p.relative_to(root)).encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def test_dry_run_writes_nothing_byte_for_byte(tmp_path):
+    # Byte-level evidence (not just "no new files"): hash every file under the
+    # project root before and after, including state/index.json,
+    # TINKERTUNE.md and anything else — a dry run that merely skipped
+    # `write_snapshot` but touched something else (e.g. the index, a report)
+    # would still show up here.
+    root = fake_project(tmp_path)
+    before = _tree_hash(root)
+    code, out, err = run(["fetch", "--dry-run"], root)
+    after = _tree_hash(root)
+    assert code == 0, err
+    assert before == after, "fetch --dry-run must not change a single byte on disk"
+    assert not (root / "state/providers").exists(), "no snapshot directory at all should be created"
+
+
+def test_dry_run_prints_the_plan_new_vs_overwrite(tmp_path):
+    root = fake_project(tmp_path)
+    code, out, err = run(["fetch", "--dry-run"], root)
+    assert code == 0, err
+    assert "spotify:playlist:3QxQjPKOLDbjtJRUEe7VLi" in out and "(new)" in out
+    assert "mixxx:crate:1" in out and "state/providers/mixxx/snapshots/crate-1.json" in out
+    assert "[DRY RUN]" in out
+    # A real fetch afterwards must be completely unaffected by the dry run
+    # having run first (nothing cached, nothing short-circuited).
+    code, out, err = run(["fetch"], root)
+    assert code == 0 and "new" in out, err
+
+
+def test_dry_run_reports_overwrite_after_a_real_fetch_and_still_writes_nothing(tmp_path):
+    root = fake_project(tmp_path)
+    assert run(["fetch"], root)[0] == 0
+    before = _tree_hash(root)
+    code, out, err = run(["fetch", "--dry-run"], root)
+    after = _tree_hash(root)
+    assert code == 0, err
+    assert before == after
+    assert "(overwrite)" in out
+
+
+def test_dry_run_with_role_source_only_does_not_mention_library(tmp_path):
+    root = fake_project(tmp_path)
+    code, out, err = run(["fetch", "--role", "source", "--dry-run"], root)
+    assert code == 0, err
+    assert "spotify:playlist" in out
+    assert "mixxx:crate" not in out and "library" not in out.lower().replace("would fetch", "")
+
+
+def test_dry_run_all_also_previews_signals_and_writes_nothing(tmp_path):
+    root = fake_project(tmp_path)
+    before = _tree_hash(root)
+    code, out, err = run(["fetch", "--all", "--dry-run"], root)
+    after = _tree_hash(root)
+    assert code == 0, err
+    assert before == after
+    assert "signals" in out and "spotify" in out
+    assert not (root / "state/providers/spotify/signals").exists()
+
+
+def test_dry_run_still_refuses_a_signalless_adapter(tmp_path, monkeypatch):
+    # The dry run must perform the same up-front validation a real fetch does
+    # (§2.8: "the exact write plan"), not silently skip past a usage error.
+    root = fake_project(tmp_path)
+    import tinkertune.providers.fetch as f
+    monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeLibrary(p, role) if p.adapter == "mixxx" else _NoSignals(p, role))
+    code, out, err = run(["fetch", "--signals", "--dry-run"], root)
+    assert code == 2 and "declares no signals" in err

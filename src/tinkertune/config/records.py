@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from tinkertune.backends.interface import StorageBackend
 from tinkertune.core.records import Record
-from tinkertune.errors import UsageError
+from tinkertune.errors import BackendUnreachable, LockedError, UsageError
 
 DEFAULT_MIXXXLIB_PATH = "mixxxlib"
 ROLES = ("source", "library")
@@ -137,15 +137,28 @@ def _pair(r: Record, by_note: dict[str, ProviderConfig]) -> PairConfig:
 
 
 def _list_or_problem(backend: StorageBackend, type_: str, problems: list[str]) -> list[Record]:
-    """`backend.list(type_)`, converting a genuine backend failure (e.g.
-    `BackendUnreachable`, or anything else unexpected) into a problem instead of
-    propagating. `list()`/`find()` are no longer allowed to raise for malformed
-    *note content* (Ruling 49) — that case never reaches here — but a backend may
-    still raise for a real transport/auth failure, and `load_config` owns the
-    never-raises promise for its caller, so this is belt-and-braces: one type's
-    backend trouble must not stop every other type from loading."""
+    """`backend.list(type_)`, converting a malformed-*note-content* failure into a
+    problem instead of propagating, while letting a broken DEPENDENCY raise.
+
+    F1 fix (HIGH): the previous docstring here cited Ruling 49 — "`list()`/`find()`
+    no longer raise for malformed note content" — to justify a bare `except
+    Exception`, but Ruling 49 is about a hand-edited label the backend cannot parse.
+    It says nothing about the backend itself being unreachable or locked, and does
+    not reach that case. Swallowing `BackendUnreachable`/`LockedError` here is the
+    trust-boundary category error this plan has corrected five times at five other
+    boundaries: a broken DEPENDENCY raises, broken CONTENT is reported. A transport
+    or auth failure is dependency death, not a malformed note — catching it here
+    converted "Trilium is unreachable" into an empty, silently-degraded config,
+    which is an offline mode by another name (§2.10 forbids exactly that) and the
+    worst possible shape for `status`, whose whole job is reporting whether things
+    are healthy. `BackendUnreachable` and `LockedError` now propagate out of this
+    function undiminished; only the rest — a genuinely malformed note, a duplicate
+    id, anything about note CONTENT — still becomes a problem here, so one type's
+    bad note still cannot stop every other type from loading."""
     try:
         return backend.list(type_)
+    except (BackendUnreachable, LockedError):
+        raise
     except Exception as exc:
         problems.append(f"could not read {type_} notes: {exc}")
         return []
@@ -160,10 +173,13 @@ def _report_unreadable(problems: list[str], type_: str, r: Record) -> None:
 
 def load_config(backend: StorageBackend) -> LibraryConfig:
     """Read the five configuration note types (§6.2) through the Storage Backend
-    Interface into typed config. Never raises: a malformed note, a duplicate name or
-    id, an unreadable attribute, or a genuine backend failure is recorded in
-    `LibraryConfig.problems` instead of propagating — the caller always gets a
-    `LibraryConfig` back and inspects `.problems` itself."""
+    Interface into typed config. Does not raise for broken note CONTENT: a malformed
+    note, a duplicate name or id, or an unreadable attribute is recorded in
+    `LibraryConfig.problems` instead of propagating. F1 fix: it DOES raise when the
+    backend itself is the problem — `BackendUnreachable` or `LockedError` from
+    `_list_or_problem` propagate out of this function too, per §2.10 ("no offline
+    mode, no cache"); the caller only gets a `LibraryConfig` back to inspect via
+    `.problems` once the backend has actually answered."""
     cfg = LibraryConfig()
     provider_notes: dict[str, tuple[str, str]] = {}      # providerName -> (note_id, title), for duplicate reporting
     for r in _list_or_problem(backend, "provider", cfg.problems):

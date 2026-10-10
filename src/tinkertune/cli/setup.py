@@ -33,7 +33,16 @@ def _kv(items: list[str]) -> dict[str, str | list[str]]:
     out: dict[str, str | list[str]] = {}
     for item in items:
         key, sep, value = item.partition("=")
-        if not sep:
+        # B1 fix round: a leading `-` means the token is an OPTION, never a
+        # schema attribute key (every declared attribute name is a bare
+        # camelCase identifier — see `core/values.py`'s `SCHEMA`), so
+        # `--weird=value` must be refused exactly like `--dry-run` rather
+        # than silently parsed as key `"--weird"` and then silently dropped
+        # by `_typed_attrs` (which skips any key `attr_def` can't resolve).
+        # Checked unconditionally, not only when `sep` is empty, so a
+        # dash-prefixed token can never slip through `_kv` just because it
+        # happens to contain an `=`.
+        if not sep or key.startswith("-"):
             raise UsageError(f"expected key=value, got {item!r}")
         out[key] = [v for v in value.split(",") if v] if key in MULTI_KEYS else value
     return out
@@ -171,6 +180,23 @@ def setup(
         raise UsageError(f"only one of {', '.join(f for f, _ in _ADD_FLAGS)} per `setup` invocation, given at most "
                          f"once each (every one of them consumes every trailing key=value token on the command "
                          f"line, so repeating one or combining two is silently ambiguous, never additive): {offenders}")
+
+    # B1 fix (HIGH): with NO `--add-*` flag given, nothing downstream ever looks at
+    # `ctx.args` — the registration on this command (`cli/__init__.py`) sets
+    # `allow_extra_args=True, ignore_unknown_options=True` so click/typer never raises
+    # on an unrecognised token itself, and this function used to just... not check.
+    # `setup --bogus-flag`, `setup --dry-run`, and even a bare stray positional token
+    # all fell straight through to the "nothing to do" report at the bottom, exit 0.
+    # `allow_extra_args` is still needed (an active `--add-*` flag legitimately
+    # recovers its own trailing `key=value` tokens from here, since click's `nargs=1`
+    # gives us no other way to collect a variable-length tail), so the context
+    # settings stay; the gap is this function's own failure to inspect the leftovers
+    # when no `--add-*` flag claims them. Naming the first offending token (preferring
+    # one that looks like an option, so `setup --bogus-flag value` names the flag, not
+    # the value that follows it) is a usage error, always — never silently accepted.
+    if not given and ctx.args:
+        bad = next((a for a in ctx.args if a.startswith("-")), ctx.args[0])
+        raise UsageError(f"no such option: {bad!r}" if bad.startswith("-") else f"unexpected argument: {bad!r}")
 
     if write_marker:
         sel = _trilium_selection(g.cwd, write_marker, etapi_url, etapi_token_file)

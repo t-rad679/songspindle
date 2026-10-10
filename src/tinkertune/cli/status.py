@@ -14,7 +14,17 @@ def status(ctx: typer.Context,
           top: int = typer.Option(10, "--top", help="how many next-up tracks (and bundles) to show"),
           json_: bool = typer.Option(False, "--json", help="print the full status document as JSON")) -> None:
     """The burn-down by tier and state, the next tracks to research, and (with --bundles) bundle opportunities."""
-    s = open_session(ctx, writing=False, need_config=False)
+    # F1 fix (HIGH, out-of-brief-scope — see task-28-report.md): this used to pass
+    # `need_config=False`, since `status_doc` itself never reads `s.config`. But that
+    # also meant `status` never called `load_config`, so it never exercised
+    # `_list_or_problem` at all — the one command whose entire job is reporting
+    # whether things are healthy was the one command that could not detect a
+    # backend outage confined to the config note types, and would print a normal,
+    # healthy-looking dashboard while doing it (§2.10 forbids exactly this "offline
+    # mode"). `need_config` now defaults to `True` like every other command, so a
+    # `BackendUnreachable`/`LockedError` raised while reading config propagates here
+    # too, before `status_doc` ever runs.
+    s = open_session(ctx, writing=False)
     doc = status_doc(s, top, bundles)
 
     if json_:

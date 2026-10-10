@@ -176,3 +176,79 @@ def test_index_rebuild_then_sync_reports_no_hand_edits(tmp_path):
     assert all(e["hash"] and e["note_id"] for e in idx["entries"].values())
     code, out, _ = run(["sync"], root)
     assert "hand edit" not in out and "created: 0" in out
+
+
+# ── B1 (HIGH): `setup` must reject unknown options, never silently exit 0. ──
+# `allow_extra_args=True, ignore_unknown_options=True` (cli/__init__.py's
+# registration of this command) is needed so an `--add-*` flag can recover
+# its own trailing `key=value` tokens from `ctx.args`, but with NO `--add-*`
+# flag given nothing used to inspect those leftovers at all.
+
+def test_setup_dry_run_is_rejected_as_no_such_option(tmp_path):
+    # `setup` has no `--dry-run` (deliberately deferred — §3 names sync, fetch,
+    # link, transition as the writing commands this cycle; `setup` is not one
+    # of them). Pre-fix this exited 0 with the healthy "library ok" report.
+    root = fake_project(tmp_path)
+    code, out, err = run(["setup", "--dry-run"], root)
+    assert code == 2, (out, err)
+    assert "--dry-run" in err
+
+
+def test_setup_bogus_flag_alone_is_rejected(tmp_path):
+    root = fake_project(tmp_path)
+    code, out, err = run(["setup", "--bogus-flag"], root)
+    assert code == 2, (out, err)
+    assert "--bogus-flag" in err
+
+
+def test_setup_bogus_flag_with_value_is_rejected_naming_the_flag(tmp_path):
+    root = fake_project(tmp_path)
+    code, out, err = run(["setup", "--bogus-flag", "value"], root)
+    assert code == 2, (out, err)
+    assert "--bogus-flag" in err
+
+
+def test_setup_with_no_flags_at_all_still_reports_ok(tmp_path):
+    # The fix must not turn a perfectly normal, argument-less invocation into
+    # a usage error — only genuine leftovers are rejected.
+    root = fake_project(tmp_path)
+    code, out, err = run(["setup"], root)
+    assert code == 0, err
+    assert "library ok" in out
+
+
+def test_a_bare_stray_token_with_no_add_flag_is_also_rejected(tmp_path):
+    # Rule 2: ANY leftover token (not just one that looks like an option) is a
+    # usage error when no `--add-*` flag is present to claim it.
+    root = fake_project(tmp_path)
+    code, out, err = run(["setup", "foo=bar"], root)
+    assert code == 2, (out, err)
+    assert "foo=bar" in err
+
+
+def test_add_provider_still_reports_the_old_message_for_a_bare_dashed_token(tmp_path):
+    # Brief's explicit "keep the existing behaviour" pin: a stray token WITH an
+    # `--add-*` flag present, that has no `=`, must still produce `_kv`'s own
+    # "expected key=value" message rather than the new "no such option" one.
+    root = fake_project(tmp_path, providers=False)
+    code, out, err = run(["setup", "--add-provider", "providerName=spotify", "adapter=spotify",
+                          "roles=source", "nouns=playlist", "--dry-run"], root)
+    assert code == 2, (out, err)
+    assert "expected key=value, got '--dry-run'" in err
+
+
+def test_add_provider_rejects_a_dashed_token_that_contains_an_equals(tmp_path):
+    # What else the same mechanism permits: `_kv` only checked for a missing
+    # `=`, not for a leading `-`, so `--weird=value` used to parse as a
+    # perfectly legal-looking `key=value` pair with key `"--weird"` — which
+    # `_typed_attrs` then silently DROPPED (no attribute named "--weird"
+    # exists), so the whole invocation still exited 0 with no sign anything
+    # was wrong. `_kv` now refuses any key that starts with `-`, equals sign
+    # or not.
+    root = fake_project(tmp_path, providers=False)
+    code, out, err = run(["setup", "--add-provider", "providerName=spotify", "adapter=spotify",
+                          "roles=source", "nouns=playlist", "--weird=value"], root)
+    assert code == 2, (out, err)
+    assert "--weird=value" in err
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    assert not b.list("provider"), "a refused invocation must create no provider at all"

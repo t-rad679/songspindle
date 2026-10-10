@@ -8,11 +8,58 @@ from tinkertune.errors import UsageError
 from tinkertune.providers.fetch import AdapterPool, fetch_container, fetch_signals
 
 
+def _plan_container(paths, ref, role: str, out) -> str:
+    """E1: the dry-run half of what `providers.fetch.fetch_container` does for real —
+    the snapshot path and whether it already exists (i.e. would be overwritten) — but
+    computed from config and the local filesystem alone. Deliberately does NOT call
+    `adapter.describe_container`/`fetch_container`: for a real adapter (Spotify's
+    `_list_containers` pages `/me/playlists`), even the "cheap" existence check spends
+    rate-limit budget, and the whole point of `--dry-run` (§2.8) is previewing the plan
+    WITHOUT spending it (§7.3)."""
+    path = paths.snapshot_path(ref.provider.name, ref.noun, ref.container_id)
+    status = "overwrite" if path.exists() else "new"
+    out(f"  {role:<7} {ref.provider.name}:{ref.noun}:{ref.container_id} → {path.relative_to(paths.root)} ({status})")
+    return ref.provider.name
+
+
+def _dry_run_fetch(s, pair, pool: AdapterPool, roles: list[str], only_signals: bool, signals: bool, all_: bool, out) -> None:
+    out("[DRY RUN] would fetch (nothing written):")
+    counts: dict[str, int] = {}
+    if not only_signals:
+        if "source" in roles:
+            for w in wanted_containers(s.config, pair, s.backend.list("source_container")):
+                # `pool.get` only constructs the adapter (no network/subprocess call
+                # for either backend's __init__) — kept here so a role/provider
+                # mismatch (Adapter.__init__'s own UsageError) is still caught by a
+                # dry run exactly as a real fetch would catch it, before anything
+                # is written.
+                pool.get(w.ref, "source")
+                name = _plan_container(s.paths, w.ref, "source", out)
+                counts[name] = counts.get(name, 0) + 1
+        if "library" in roles:
+            pool.get(pair.library, "library")
+            name = _plan_container(s.paths, pair.library, "library", out)
+            counts[name] = counts.get(name, 0) + 1
+    if signals or all_:
+        adapter = pool.get(pair.source, "source")
+        if not adapter.describe().signals:
+            raise UsageError(f"adapter {pair.source.provider.adapter!r} declares no signals; nothing to fetch with --signals")
+        out(f"  signals  {pair.source.provider.name} → {s.paths.signals_dir(pair.source.provider.name).relative_to(s.paths.root)}/ (would refresh)")
+        counts[pair.source.provider.name] = counts.get(pair.source.provider.name, 0) + 1
+    if not counts:
+        out("  nothing to do")
+    rates = {p.name: p.rate_limit_per_minute for p in s.config.providers.values()}
+    out("requests (estimated minimum, excludes pagination): " +
+        ("  ".join(f"{n} ≥{c}" + (f" (rate {rates[n]}/min)" if rates.get(n) else "") for n, c in sorted(counts.items())) or "none")
+        + "   [DRY RUN]")
+
+
 def fetch(ctx: typer.Context,
           role: str | None = typer.Option(None, "--role", help="source|library: one side only"),
           signals: bool = typer.Option(False, "--signals", help="also refresh the source provider's listening signals"),
           all_: bool = typer.Option(False, "--all", help="both sides plus signals"),
-          force_signals: bool = typer.Option(False, "--force-signals", help="refetch the weekly-cached signals now")) -> None:
+          force_signals: bool = typer.Option(False, "--force-signals", help="refetch the weekly-cached signals now"),
+          dry_run: bool = typer.Option(False, "--dry-run", help="print the exact fetch plan; write nothing")) -> None:
     """Pull snapshots from the providers: every wanted container (pair sources and tag-mapping containers) and the pair's library container."""
     if role not in (None, "source", "library"):
         raise UsageError("--role must be source or library")
@@ -34,6 +81,9 @@ def fetch(ctx: typer.Context,
     with s.locked():
         roles = [role] if role else ["source", "library"]
         only_signals = signals and not all_ and not role
+        if dry_run:
+            _dry_run_fetch(s, pair, pool, roles, only_signals, signals, all_, typer.echo)
+            return
         if not only_signals:
             if "source" in roles:
                 for w in wanted_containers(s.config, pair, s.backend.list("source_container")):

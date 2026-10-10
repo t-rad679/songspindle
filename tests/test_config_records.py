@@ -4,7 +4,10 @@ from tinkertune.backends.interface import LibrarySpec
 from tinkertune.config.records import load_config, resolve_pair, wanted_containers
 from tinkertune.core.plan import Create
 from tinkertune.core.records import Memberships, Ref
-from tinkertune.errors import UsageError
+from tinkertune.errors import BackendUnreachable, LockedError, UsageError
+from tests.helpers import fake_project, run
+
+CONFIG_TYPES = ("provider", "pair", "tag_mapping", "crate_rule", "binding")
 
 
 @pytest.fixture
@@ -136,3 +139,67 @@ def test_bindings(backend):
     backend.create_config("binding", "not hustle", {"kind": "notMatch", "sourceItemId": "isrc:XX", "libraryItemId": ["880"]}, {})
     cfg = load_config(backend)
     assert [(b.kind, b.source_item_id, b.library_item_ids) for b in cfg.bindings] == [("match", "5smz", ("700", "701")), ("notMatch", "isrc:XX", ("880",))]
+
+
+# ── F1 (HIGH): a backend outage during the config read must raise, not be ──
+# swallowed into `LibraryConfig.problems`. `_list_or_problem`'s old `except
+# Exception` converted a transport/auth failure into an empty config exactly
+# like a malformed note — the trust-boundary category error this plan has
+# corrected five times elsewhere: a broken DEPENDENCY raises, broken CONTENT
+# is reported. §2.10: "If Trilium is unreachable the command exits 6 and does
+# nothing; there is no offline mode and no cache."
+
+def test_load_config_propagates_backend_unreachable(backend, monkeypatch):
+    def boom(type_):
+        raise BackendUnreachable(f"backend unreachable while listing {type_}")
+    monkeypatch.setattr(backend, "list", boom)
+    with pytest.raises(BackendUnreachable):
+        load_config(backend)
+
+
+def test_load_config_propagates_locked_error(backend, monkeypatch):
+    def boom(type_):
+        raise LockedError(f"library locked while listing {type_}")
+    monkeypatch.setattr(backend, "list", boom)
+    with pytest.raises(LockedError):
+        load_config(backend)
+
+
+def test_load_config_still_converts_a_genuine_content_problem(backend, monkeypatch):
+    # The fix must not widen into "nothing is ever converted to a problem any
+    # more" — only the two backend-death exceptions propagate; anything else
+    # `backend.list()` might raise about note CONTENT is still recorded in
+    # `.problems` and does not stop the other four types from loading.
+    orig_list = backend.list
+
+    def flaky(type_):
+        if type_ == "binding":
+            raise ValueError("some note's content could not be parsed")
+        return orig_list(type_)
+    monkeypatch.setattr(backend, "list", flaky)
+    cfg = load_config(backend)
+    assert any("could not read binding notes" in p for p in cfg.problems)
+    assert "world-bass" in cfg.pairs  # other (independent) types still loaded
+
+
+@pytest.mark.parametrize("type_", CONFIG_TYPES)
+def test_status_sync_validate_queue_all_exit_6_on_backend_unreachable_config(type_, tmp_path, monkeypatch):
+    # Reproduces the controller's independent repro: a backend outage confined
+    # to ONE of the five config note types must make every command that opens
+    # the library exit 6 (§10), never 0 (status, pre-fix), never 2 ("no
+    # enabled pair", sync/queue pre-fix — the one code §12 does not tell a
+    # skill to treat as "ask the owner"), never 4 (a validate finding,
+    # pre-fix) — all of those pre-fix codes come from `load_config` quietly
+    # returning an empty config instead of letting the outage propagate.
+    root = fake_project(tmp_path)
+    orig_list = FakeBackend.list
+
+    def flaky(self, t):
+        if t == type_:
+            raise BackendUnreachable(f"backend unreachable while listing {t}")
+        return orig_list(self, t)
+    monkeypatch.setattr(FakeBackend, "list", flaky)
+    for args in (["status"], ["sync", "--dry-run"], ["validate"], ["queue"]):
+        code, out, err = run(args, root)
+        assert code == 6, (args, code, out, err)
+        assert "backend unreachable" in err
