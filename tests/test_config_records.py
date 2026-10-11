@@ -109,13 +109,24 @@ def test_unreadable_tag_mapping_enabled_is_not_dropped_from_wanted_containers(ba
     assert any("enabled" in p and "white" in p for p in cfg.problems), "still reported, via tinkertune validate"
 
 
-def test_unreadable_pair_enabled_is_not_dropped_from_enabled_pairs(backend):
+# ── Defect C, pair branch (task-33 / final-fix-review.md MEDIUM C): the Defect A
+# reading above — unreadable means still-enabled — is right for a tag mapping
+# (enabled gates a removal with no sane default) but wrong for a pair (enabled
+# gates no removal at all; reading it as enabled STARTS work, possibly on a
+# container the owner deliberately switched off). For a pair, unreadable must
+# read as NOT enabled, reported with a message naming the pair and the flag.
+
+def test_unreadable_pair_enabled_is_dropped_from_enabled_pairs(backend):
     backend.corrupt_attribute(Ref("pair", "world-bass"), "enabled", "maybe")
     cfg = load_config(backend)
     pair = cfg.pairs["world-bass"]
-    assert pair.enabled is True, "an unreadable `enabled` must not be read as disabled"
-    assert pair in cfg.enabled_pairs()
-    assert any("enabled" in p and "world-bass" in p for p in cfg.problems), "still reported, via tinkertune validate"
+    assert pair.enabled is False, (
+        "a pair's `enabled` gates no removal, so an unreadable value must not silently re-enable it"
+    )
+    assert pair not in cfg.enabled_pairs()
+    assert any("enabled" in p and "world-bass" in p for p in cfg.problems), (
+        "still reported, via tinkertune validate, naming the pair and the unreadable flag"
+    )
 
 
 def test_never_written_pair_enabled_still_defaults_to_disabled(backend):

@@ -362,3 +362,47 @@ def test_notmatch_binding_is_not_reversed_by_the_norm_key_merge(tmp_path, mixxx_
     inputs2, _ = _inputs(tmp_path, b, [doc])
     ops2, _, stats2 = P.build_plan(inputs2)
     assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged inputs must apply zero operations"
+
+
+def test_two_pairs_sharing_one_library_claim_collapse_to_one_note(tmp_path, mixxx_snapshot):
+    """Task 33 / final-fix-review.md HIGH A: guard 2 blocked every merge between a
+    `library_only` entry and a non-`library_only` entry, keyed on `direction` alone.
+    That is the controller's error, twice over: guard 1 just above it already blocks
+    a merge between two entries of the SAME diff, so guard 2 only ever fires ACROSS
+    diffs — and across diffs its `direction` test is the wrong axis. Pair B's
+    `compute_diff` has no knowledge of pair A's source, so pair B calling a Mixxx
+    row `library_only` is not an adjudication against pair A's claim on that same
+    row; it is the same recording, seen from a pair that doesn't source it. Two
+    ordinary pairs sharing one Mixxx crate (`world-bass` -> playlist.json,
+    `white-pair` -> white.json, both against crate 1) reproduces it exactly:
+    `clozee::koto` (isrc FRKOTO1800001, mixxx:601) and the four-artist
+    `placeslongforgotten` recording (isrc USPLF2300001, mixxx:783/817/981) each
+    come back `both` from world-bass and `library_only` from white-pair, sharing
+    norm_key and overlapping `library_item_ids`. Before the fix: two permanent song
+    notes per recording, both claiming the same Mixxx rows, invisible to `validate`
+    and stable at 0 ops on re-sync (final-fix-review.md HIGH A). Confirmed failing
+    before the fix (two Create ops per recording, not one)."""
+    from tinkertune.core import diff as D
+    from tinkertune.core.bindings import BindingSet
+    from tests.test_diff import FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
+
+    root = fake_project(tmp_path)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    sig, hashes = _signals()
+    src1 = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    doc1 = D.compute_pair_diff("world-bass", [src1], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    src2 = _snap(FIX / "spotify" / "white.json", "spotify:white", "source")
+    doc2 = D.compute_pair_diff("white-pair", [src2], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+
+    inputs, idx = _inputs(tmp_path, b, [doc1, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    for nk in ("clozee::koto", "blvcksvm|chmura|joshteed|mfinity::placeslongforgotten"):
+        creates = [op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == nk]
+        assert len(creates) == 1, f"{nk}: two pairs sharing one Mixxx row must collapse to one song note, not {len(creates)}"
+        assert creates[0].attributes["direction"] == "both", "the richer (both) entry must win the merge, not the library_only one"
+        assert creates[0].attributes.get("mixxxTrackId"), "the merged note must carry the Mixxx row(s) it claims"
+
+    _apply(b, idx, ops, desired)
+    inputs2, _ = _inputs(tmp_path, b, [doc1, doc2])
+    ops2, _, stats2 = P.build_plan(inputs2)
+    assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged two-pair diffs must apply zero operations"

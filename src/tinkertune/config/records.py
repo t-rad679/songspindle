@@ -113,8 +113,40 @@ def _enabled(r: Record) -> bool:
       This is "refuse to disable", not "refuse to run" — a specific exit code
       naming the note was the other option the brief offered, but it would make
       every OTHER enabled pair/mapping's sync fail too for one unrelated note's
-      typo, which is worse than proceeding with this one mapping/pair left on."""
+      typo, which is worse than proceeding with this one mapping/pair left on.
+
+    Task 33 / final-fix-review.md MEDIUM C: this reading is correct for a TAG
+    MAPPING — `_enabled`'s only other caller, below — but it inverts for a PAIR.
+    See `_pair_enabled`: a pair's `enabled` gates no removal at all, so "no sane
+    default" does not transfer; reading it as enabled STARTS work (`fetch`/
+    `sync`/`queue` talking to a container) the owner may have deliberately turned
+    off, on the strength of a value this tool could not read."""
     return True if "enabled" in r.unreadable else bool(r.attributes.get("enabled", False))
+
+
+def _pair_enabled(r: Record, problems: list[str]) -> bool:
+    """Defect C, pair branch (task-30/31 residual, MEDIUM; final-fix-review.md
+    MEDIUM C): `_enabled` above is right for a tag mapping, where `enabled` gates
+    a REMOVAL (sync stripping the mapped tag values) and has no sane default — but
+    a pair's `enabled` gates no removal at all. It gates whether `fetch`/`sync`/
+    `queue` START talking to a container. Reading an unparseable value as
+    still-enabled means a typo on a pair the owner had deliberately switched OFF
+    (`#enabled=maybe` hand-typed over `enabled: False`) re-enables it, and the
+    pair then fails downstream (no source snapshot, etc.) with a message that
+    names the wrong cause entirely, instead of the one note and one attribute the
+    owner actually needs to fix.
+
+    So for a pair, the conservative direction is the other way: unreadable reads
+    as NOT enabled — nothing starts on the strength of a value never understood —
+    and the specific note and attribute are reported here (in addition to the
+    generic `_report_unreadable` pass every config type already gets), so the
+    owner is pointed at the actual pair and the actual unreadable flag, via
+    `tinkertune validate`, rather than at `sync`'s misleading downstream error."""
+    if "enabled" in r.unreadable:
+        problems.append(f"pair note {r.note_id} ({r.title}): enabled could not be read; "
+                         f"treating this pair as disabled until the value is fixed")
+        return False
+    return bool(r.attributes.get("enabled", False))
 
 
 def _provider(r: Record, problems: list[str]) -> ProviderConfig:
@@ -152,7 +184,7 @@ def _provider(r: Record, problems: list[str]) -> ProviderConfig:
     )
 
 
-def _pair(r: Record, by_note: dict[str, ProviderConfig]) -> PairConfig:
+def _pair(r: Record, by_note: dict[str, ProviderConfig], problems: list[str]) -> PairConfig:
     a = r.attributes
     pid = a.get("pairId") or r.title
 
@@ -165,7 +197,7 @@ def _pair(r: Record, by_note: dict[str, ProviderConfig]) -> PairConfig:
             raise ValueError(f"pair {pid!r}: {role}Noun and {role}ContainerId are required")
         return ContainerRef(by_note[targets[0]], str(noun), str(cid))
 
-    return PairConfig(note_id=r.note_id, pair_id=pid, enabled=_enabled(r), source=ref("source"),
+    return PairConfig(note_id=r.note_id, pair_id=pid, enabled=_pair_enabled(r, problems), source=ref("source"),
                       library=ref("library"), note=a.get("note") or "")
 
 
@@ -233,7 +265,7 @@ def load_config(backend: StorageBackend) -> LibraryConfig:
     for r in _list_or_problem(backend, "pair", cfg.problems):
         _report_unreadable(cfg.problems, "pair", r)
         try:
-            p = _pair(r, cfg.providers_by_note)
+            p = _pair(r, cfg.providers_by_note, cfg.problems)
         except ValueError as exc:
             cfg.problems.append(f"pair note {r.note_id} ({r.title}): {exc}")
             continue

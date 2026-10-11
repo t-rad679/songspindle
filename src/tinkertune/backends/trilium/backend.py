@@ -729,9 +729,19 @@ class TriliumBackend(StorageBackend):
         # id label apart from an owner label that merely shares its shape; fetched lazily
         # (see `_record`) so this still costs nothing extra when neither side has a
         # provider-id-shaped name in play.
+        #
+        # Task 33 / final-fix-review.md HIGH B: `known_adapters` belongs ONLY on
+        # `current_names` below — never on `desired`, since `op.attributes` can never be a
+        # hand-added label (same reasoning as above). Passing it to `desired`'s lookup made
+        # that lookup return `None` the instant the owning provider note's `~template`
+        # relation was hand-deleted (`_known_adapters()` reads only provider notes that
+        # still carry it), and the unguarded `.zone` dereference crashed `apply` on every
+        # later sync. Dropping it here makes this lookup ask the same shape-only question
+        # `_unknown_attribute` already asked to admit this name into `op.attributes` in the
+        # first place — the two must agree.
         candidates = set(op.attributes) | {a["name"] for a in self._owned(note) if a["type"] == "label"}
         known_adapters = self._known_adapters() if any(V.is_provider_id_shape(op.ref.type, c) for c in candidates) else frozenset()
-        desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k, known_adapters).zone is zone})
+        desired = V.canonical_attributes(op.ref.type, {k: v for k, v in op.attributes.items() if V.attr_def(op.ref.type, k).zone is zone})
         current_names = {a["name"] for a in self._owned(note) if a["type"] == "label" and (d := V.attr_def(op.ref.type, a["name"], known_adapters)) and d.zone is zone}
         changed = []
         for name in sorted(current_names | set(desired)):

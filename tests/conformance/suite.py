@@ -552,6 +552,62 @@ def check_list_includes_note_that_lost_template_relation(b: StorageBackend):
     assert matches[0].identity == SONG.identity
 
 
+def _invalidate_known_adapters(b: StorageBackend) -> None:
+    """Test-only: both backends memoise `_known_adapters()` for the life of ONE
+    backend instance (a real CLI invocation starts a fresh instance per command, so
+    this staleness never happens for real; `create_config` already clears it when it
+    actually ADDS a provider note — see that method's own comment in each backend).
+    `_drop_owned_relation` above reaches into backend internals the same way for the
+    same reason: there is no public hook for simulating, within one process, a
+    hand-edit that happened between two backend reads."""
+    b._known_adapters_cache = None
+
+
+def check_system_rewrite_survives_provider_losing_template_relation(b: StorageBackend):
+    """Task 33 / final-fix-review.md HIGH B: the Defect C fix correctly classifies a
+    note's EXISTING labels against a real configured adapter (`known_adapters`,
+    read off `provider` notes that still carry their `~template` relation) — but
+    `_write_attrs`/`_set_attributes`'s `desired` comprehension dereferenced
+    `V.attr_def(type_, k, known_adapters).zone` on `attrs`, the CALLER-SUPPLIED
+    desired state, with no `None` guard. `attrs` only ever carries names this
+    backend's own caller already computed — never a hand-added label; that is
+    `names`/`current_names`'s job three lines below, and those ARE walrus-guarded —
+    so classifying `attrs` by `known_adapters` at all was the bug, not merely the
+    missing guard. The moment a provider note's `~template` relation is hand-deleted
+    (`check_list_includes_note_that_lost_template_relation` above proves `list()`
+    must survive exactly that), `_known_adapters()` drops that adapter, and the very
+    next write of that adapter's own id label on any OTHER note — a song's
+    `spotifyTrackId`, say — crashes `apply` with `AttributeError: 'NoneType' object
+    has no attribute 'zone'`, forever, on every later sync. Confirmed failing before
+    the fix."""
+    b.open()
+    pid = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+                                                  "nouns": ["playlist"]}, {})
+    b.apply(_seed_plan(), {}, None)
+    attrs = {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "Majesty - CloZee Remix",
+             "artistNames": ["Apashe", "CloZee"], "score": 86, "tier": "A", "spotifyTrackId": ["5smzWF1G7w8qbaK3Sv2Qzk"]}
+    rep1 = b.apply([SetSystemAttributes(SONG, attrs)], {}, None)
+    assert rep1[0].action in ("updated", "unchanged"), f"the first write, with the provider note intact, must succeed: {rep1[0]}"
+    assert b.find("song", SONG.identity).attributes.get("spotifyTrackId") == ["5smzWF1G7w8qbaK3Sv2Qzk"]
+
+    _drop_owned_relation(b, pid, "template")
+    _invalidate_known_adapters(b)
+
+    # Note: once the provider note's own `~template` relation is gone, `_record()`'s
+    # READ side (unaffected by this fix, and correct per Defect C) no longer classifies
+    # `spotifyTrackId` as a known adapter id on ANY note, including this song's — that
+    # is a separate, intentional degrade (the owner's provider config is broken, so this
+    # song's existing id label reads as unclassified until it is fixed), not what this
+    # check is after. What matters here is that the write itself no longer crashes.
+    rep2 = b.apply([SetSystemAttributes(SONG, attrs)], {}, None)
+    assert rep2[0].action in ("updated", "unchanged"), (
+        f"a provider note losing its ~template relation must not crash a later sync: {rep2[0]}"
+    )
+    assert b.find("song", SONG.identity) is not None, "the song note itself must still be there, not lost to a crash"
+    rep3 = b.apply([SetSystemAttributes(SONG, attrs)], {}, None)
+    assert rep3[0].action in ("updated", "unchanged"), f"every later sync must keep succeeding, not just the first: {rep3[0]}"
+
+
 def check_observer_fires_during_apply_in_plan_order(b: StorageBackend):
     """§4.2: the index entry must be written immediately after a create returns,
     before the next operation — `observer.created()` is the only way a resumed run
@@ -684,4 +740,5 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_unreadable_attribute_is_reported_not_raised,
               check_hand_added_label_sharing_provider_id_shape_survives_system_rewrite,
               check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed,
-              check_list_includes_note_that_lost_template_relation]
+              check_list_includes_note_that_lost_template_relation,
+              check_system_rewrite_survives_provider_losing_template_relation]

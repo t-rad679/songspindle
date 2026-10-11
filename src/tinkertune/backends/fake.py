@@ -404,14 +404,24 @@ class FakeBackend(StorageBackend):
         `known_adapters` is what lets `V.attr_def` tell a genuine configured adapter's id
         label apart from an owner label that merely shares its shape; fetched lazily (see
         `_record`) so a note with no provider-id-shaped name anywhere in play costs nothing
-        extra."""
+        extra.
+
+        Task 33 / final-fix-review.md HIGH B: `known_adapters` belongs ONLY on `names`
+        below, which classifies the note's EXISTING (possibly hand-added) labels — never
+        on `desired`, built from `attrs`, which can never be a hand-added label in the
+        first place (see above). Passing it to `desired`'s lookup made that lookup return
+        `None` for a perfectly genuine id label (e.g. `spotifyTrackId`) the instant the
+        owning provider note's `~template` relation was hand-deleted (`_known_adapters()`
+        is derived from provider notes that still carry it), and the unguarded `.zone`
+        dereference crashed `apply` on every later sync. Dropping `known_adapters` here
+        makes this lookup ask the same shape-only question `_unknown_attribute` already
+        asked to admit this name into `attrs` in the first place — the two must agree."""
         candidates = set(attrs) | {l[0] for l in n.labels}
         known_adapters = self._known_adapters() if any(V.is_provider_id_shape(type_, c) for c in candidates) else frozenset()
-        desired = V.canonical_attributes(type_, {k: v for k, v in attrs.items() if zone is None or V.attr_def(type_, k, known_adapters).zone is zone})
+        desired = V.canonical_attributes(type_, {k: v for k, v in attrs.items() if zone is None or V.attr_def(type_, k).zone is zone})
         changed = []
         names = {l[0] for l in n.labels if (d := V.attr_def(type_, l[0], known_adapters)) and (zone is None or d.zone is zone)} | set(desired)
         for name in sorted(names):
-            d = V.attr_def(type_, name, known_adapters)
             want = desired.get(name)
             want_list = want if isinstance(want, list) else ([want] if want is not None else [])
             if n.label_values(name) != want_list:

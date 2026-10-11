@@ -411,11 +411,21 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     #   1. only entries from DIFFERENT diffs may merge — two entries inside ONE diff
     #      were already adjudicated apart (or together) by `collapse_source`, so this
     #      pre-pass must never re-merge two entries of the same diff;
-    #   2. a `library_only` entry never merges with a non-`library_only` entry —
-    #      `compute_diff` already decided that library row is unclaimed, so a
-    #      `source_only`/`both` entry sharing its norm_key is a separate adjudicated
-    #      fact (an unrelated ISRC match that claimed a different library group, or an
-    #      owner `notMatch` binding's pair), never the same recording;
+    #   2. a `library_only` entry merges with a non-`library_only` entry only when
+    #      their `library_item_ids` INTERSECT. Task 33 / final-fix-review.md HIGH A:
+    #      the first version of this guard tested `direction` instead — but guard 1
+    #      above already excludes same-diff pairs, so guard 2 only ever runs ACROSS
+    #      diffs, and across diffs a bare `direction` mismatch proves nothing:
+    #      `compute_diff` only knows ITS OWN pair's source, so pair B calling a Mixxx
+    #      row `library_only` is not an adjudication against pair A's `both` claim on
+    #      that same row — it is the same recording, seen from a pair that doesn't
+    #      source it (two ordinary pairs sharing one Mixxx crate reproduces this).
+    #      Testing `library_item_ids` intersection instead restates the one fact that
+    #      actually settles it — which library rows each entry claims, a fact
+    #      `compute_diff` already computed — while still refusing to merge a
+    #      `library_only` entry onto an unrelated `source_only`/`both` entry that
+    #      shares a norm_key but claims different (or no) library rows, e.g. an owner
+    #      `notMatch` binding's rejected pair;
     #   3. two entries that both carry a non-null ISRC never merge when those ISRCs
     #      differ — restates trap 4 directly.
     # Seed a norm_key → (diff index, winning entry) map from every diff's own songs,
@@ -439,7 +449,9 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         best_diff_idx, best_entry = best
         if best_diff_idx == diff_idx:                                                           # guard 1
             return e["identity"]
-        if (e["direction"] == "library_only") != (best_entry["direction"] == "library_only"):   # guard 2
+        lo, other = (e, best_entry) if e["direction"] == "library_only" else \
+                    ((best_entry, e) if best_entry["direction"] == "library_only" else (None, None))
+        if lo is not None and not (set(lo["library_item_ids"]) & set(other["library_item_ids"])):   # guard 2
             return e["identity"]
         if e["isrc"] and best_entry["isrc"] and e["isrc"] != best_entry["isrc"]:                 # guard 3
             return e["identity"]
