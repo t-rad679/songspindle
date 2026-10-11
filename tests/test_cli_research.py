@@ -9,7 +9,19 @@ pytest_plugins = ["tests.fixtures.providers"]
 @pytest.fixture
 def synced(tmp_path):
     root = fake_project(tmp_path)
-    assert run(["fetch"], root)[0] == 0 and run(["sync"], root)[0] == 0
+    # `--all` (not plain `fetch`) so the source's listening signals are actually
+    # loaded (§9.1-9.3). Plain `fetch` never touches `state/providers/*/signals/`,
+    # which starves every scored song down to whatever `container_recency` alone
+    # gives it — the whole fixture lands in tier D (measured: {A:0, B:0, C:0, D:9})
+    # and the queue/status rank-ordering tests downstream can never see a real
+    # tier spread. The already-committed signal fixtures
+    # (tests/fixtures/spotify/signals/*.json) are enough on their own to produce
+    # a real spread once they are actually fetched — no new fixture data needed.
+    # This changes only scores/tiers; it adds no containers, so the song count
+    # (9), the missing count (5) and every status/count-based assertion already
+    # in this file are unaffected (verified below and by the unchanged "5 active
+    # lease" count in test_queue_selects_orders_and_leases).
+    assert run(["fetch", "--all"], root)[0] == 0 and run(["sync"], root)[0] == 0
     return root
 
 
@@ -17,15 +29,34 @@ def _b(root):
     b = FakeBackend(path=root / "state" / "fake.json"); b.open(); return b
 
 
+# The real tier → score → ISRC order of the 5 `missing` songs this fixture produces
+# once signals are loaded (measured directly, via `core.score.order_key`): a real
+# tier spread (B, C, D, D, D), not the all-D fixture the audit found vacuous.
+QUEUE_ORDER = [
+    ("isrc:QZZEB2531151", "B", 51),
+    ("isrc:USLZJ2586638", "C", 36),
+    ("isrc:USA2P2130496", "D", 26),
+    ("key:noisrcartist::untaggedtune", "D", 5),
+    ("isrc:QZZ8A2432980", "D", 1),
+]
+
+
 def test_queue_selects_orders_and_leases(synced):
     code, out, err = run(["queue", "--limit", "3", "--json"], synced, env={"TINKERTUNE_HOLDER": "me"})
     assert code == 0, err
     d = json.loads(out)
     assert len(d["batch"]) == 3 and all(s["status"] == "missing" and "links" in s for s in d["batch"])
-    tiers = [s["tier"] for s in d["batch"]]
-    assert tiers == sorted(tiers) and d["holder"] == "me"
+    # Assert the REAL identity/tier/score sequence at this call site (core/queue.py's
+    # `candidates()`), not just that tiers happen to already be sorted — a fixture
+    # with a real tier spread means `out.sort(key=lambda s: s.identity)` (identity,
+    # not tier → score → ISRC) would now produce a visibly different, wrong order.
+    assert [(s["identity"], s["tier"], s["score"]) for s in d["batch"]] == QUEUE_ORDER[:3]
+    assert d["holder"] == "me"
     code, out, _ = run(["queue", "--limit", "3", "--json"], synced, env={"TINKERTUNE_HOLDER": "other"})
-    assert {s["identity"] for s in json.loads(out)["batch"]}.isdisjoint({s["identity"] for s in d["batch"]}), "leased songs go to nobody else"
+    other = json.loads(out)["batch"]
+    assert {s["identity"] for s in other}.isdisjoint({s["identity"] for s in d["batch"]}), "leased songs go to nobody else"
+    # "other" gets exactly the two leftover songs, in the same real order.
+    assert [(s["identity"], s["tier"], s["score"]) for s in other] == QUEUE_ORDER[3:]
     code, out, _ = run(["queue", "--show"], synced)
     # Brief says "6 active lease(s)" (3 + 3), but this fixture (tests/helpers.fake_project
     # + tests/fixtures/providers.py, both frozen since Task 20 and out of this task's
@@ -36,6 +67,31 @@ def test_queue_selects_orders_and_leases(synced):
     assert "5 active lease" in out
     code, out, _ = run(["queue", "--release"], synced, env={"TINKERTUNE_HOLDER": "me"})
     assert "released 3" in out
+
+
+def test_queue_tier_filters_to_exactly_that_tier(synced):
+    """`--tier` has no test anywhere (HIGH-2): `core/queue.py:18`'s `if tier and
+    a.get("tier") != tier:` could be replaced with `if False:` (silently ignoring
+    the flag) and nothing would notice. Tier B and D each have real candidates in
+    this fixture (see QUEUE_ORDER); assert the filter actually restricts to them.
+    Tier A has no `missing`-status candidate at all in this fixture (the one A-tier
+    song, isrc:CA5KR1841691, is already `playable`) — asserting it returns nothing
+    still kills the `if False:` mutation, which would return every tier's songs
+    regardless of what was asked for."""
+    code, out, err = run(["queue", "--tier", "B", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-b"})
+    assert code == 0, err
+    batch = json.loads(out)["batch"]
+    assert [(s["identity"], s["tier"]) for s in batch] == [("isrc:QZZEB2531151", "B")]
+
+    code, out, err = run(["queue", "--tier", "D", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-d"})
+    assert code == 0, err
+    batch = json.loads(out)["batch"]
+    assert {s["identity"] for s in batch} == {"isrc:USA2P2130496", "key:noisrcartist::untaggedtune", "isrc:QZZ8A2432980"}
+    assert all(s["tier"] == "D" for s in batch)
+
+    code, out, err = run(["queue", "--tier", "A", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-a"})
+    assert code == 0, err
+    assert json.loads(out)["batch"] == []
 
 
 def test_link_add_advances_and_rejects_by_rule(synced):

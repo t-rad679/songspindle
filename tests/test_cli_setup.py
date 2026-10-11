@@ -167,6 +167,8 @@ def test_write_marker_and_nothing_found(tmp_path, monkeypatch):
 
 
 def test_index_rebuild_then_sync_reports_no_hand_edits(tmp_path):
+    from tinkertune.core import values as V
+
     root = fake_project(tmp_path)
     run(["fetch"], root); run(["sync"], root)
     (root / "state/index.json").unlink()
@@ -174,8 +176,42 @@ def test_index_rebuild_then_sync_reports_no_hand_edits(tmp_path):
     assert code == 0 and "rebuilt" in out
     idx = json.loads((root / "state/index.json").read_text())
     assert all(e["hash"] and e["note_id"] for e in idx["entries"].values())
+
+    # The behavioural assertion below can never fire right after a rebuild on a
+    # freshly-synced library (nothing differs yet, so `hash_mismatch` is never even
+    # checked) — it cannot tell a correct rebuild from one that wrote a garbage
+    # constant for every note. Pin the actual value instead: the stored hash must
+    # equal the hash recomputed right now from each note's own system attributes
+    # and memberships (the same inputs `index rebuild` itself used).
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    recomputed = {
+        r.ref.key(): V.system_hash(r.type, r.attributes, r.memberships)
+        for type_ in V.CONTENT_TYPES
+        for r in b.list(type_)
+        if r.note_id is not None
+    }
+    assert idx["entries"].keys() == recomputed.keys()
+    for key, entry in idx["entries"].items():
+        assert entry["hash"] == recomputed[key], key
+
     code, out, _ = run(["sync"], root)
     assert "hand edit" not in out and "created: 0" in out
+
+    # Behavioural half: a stored hash that IS wrong (as the mutation above would
+    # always write) must be detected and reported the next time that note's system
+    # attributes genuinely change — not silently accepted as if nothing happened.
+    song_key = next(k for k in idx["entries"] if k.startswith("song:"))
+    song_identity = song_key.split(":", 1)[1]
+    broken = json.loads((root / "state/index.json").read_text())
+    broken["entries"][song_key]["hash"] = "sha256:deadbeef"
+    (root / "state/index.json").write_text(json.dumps(broken))
+    b2 = FakeBackend(path=root / "state" / "fake.json"); b2.open()
+    song = b2.find("song", song_identity)
+    n = b2.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "score"] + [("score", "1", False)]
+    b2._save()
+    code, out, err = run(["sync"], root)
+    assert code == 0 and "hand edit: score" in out, (out, err)
 
 
 # ── B1 (HIGH): `setup` must reject unknown options, never silently exit 0. ──

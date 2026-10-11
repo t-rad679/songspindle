@@ -67,9 +67,37 @@ def test_interrupted_sync_resumes_without_duplicates(project, monkeypatch):
     idx = json.loads((project / "state/index.json").read_text())
     assert len(idx["entries"]) == 7, "the index was written after every create, not at the end"
     monkeypatch.setattr(fakemod.FakeBackend, "_run", orig)
+
+    # MEDIUM-3 (test-strength-audit.md): simply re-running `sync` here never
+    # exercised the `known`-map resume path at all — after the interruption the 7
+    # notes are already findable, so `build_plan` sees them in `current` and emits
+    # no `Create` for them on the resumed run; disabling BOTH of `_create`'s dedup
+    # guards (the `known` short-circuit and the `find()` guard) still left this
+    # test passing. Force the real resume mechanism: hide the 7 just-created notes
+    # from `find()`/`list()` (the documented search-lag condition `hide_from_find`
+    # exists to simulate) so `build_plan` sees them as NOT yet existing and
+    # re-emits a `Create` for each — now only the on-disk index's `known` map
+    # (populated by the interrupted run's own `IndexObserver`), not `find()`
+    # (equally blind to them), can stop `_create` from duplicating them.
+    hidden_ids = {e["note_id"] for e in idx["entries"].values()}
+    orig_find, orig_list = fakemod.FakeBackend.find, fakemod.FakeBackend.list
+    def hidden_find(self, type_, identity):
+        r = orig_find(self, type_, identity)
+        return None if r and r.note_id in hidden_ids else r
+    def hidden_list(self, type_):
+        return [r for r in orig_list(self, type_) if r.note_id not in hidden_ids]
+    monkeypatch.setattr(fakemod.FakeBackend, "find", hidden_find)
+    monkeypatch.setattr(fakemod.FakeBackend, "list", hidden_list)
     code, out, err = run(["sync"], project)
     assert code == 0, err
+    monkeypatch.setattr(fakemod.FakeBackend, "find", orig_find)
+    monkeypatch.setattr(fakemod.FakeBackend, "list", orig_list)
+
     b = _backend(project)
+    artists = b.list("artist")
+    artist_ids = [a.identity for a in artists]
+    assert len(artist_ids) == len(set(artist_ids)), "the 7 interrupted artist creates must resume via `known`, never duplicate"
+    assert hidden_ids <= {a.note_id for a in artists}, "the originally-created notes must still be the ones reused, not replaced"
     ids = [s.identity for s in b.list("song")]
     assert len(ids) == len(set(ids)) and len(b.list("album")) == len({a.identity for a in b.list("album")})
     code, out, _ = run(["sync"], project)
@@ -115,6 +143,13 @@ def test_mapping_container_songs_are_wanted_tagged_and_queued(project):
     only = b.find("song", "isrc:ZZWHITE00001")
     assert only is not None and only.memberships.wanted_in == (white,) and only.attributes["tag"] == ["color/white"] and only.attributes["status"] == "missing"
     assert b.parents_of(only.note_id) >= {b.open().roles["songs"], b.find("source_container", white.identity).note_id}
+    # §14: this test is named "...and_queued" but never ran `queue` at all (test-strength
+    # audit, §14 gaps #1) — the invariant holds (verified directly: a mapping-only song
+    # does reach the queue), only the assertion was missing. One line.
+    code, out, err = run(["queue", "--json", "--limit", "20"], project)
+    assert code == 0, err
+    assert only.identity in {s["identity"] for s in json.loads(out)["batch"]}, \
+        "a song wanted only via a tag-mapping container must still reach the research queue"
     shared = [s for s in b.list("song") if len(s.memberships.wanted_in) == 2]
     assert len(shared) == 2 and all(len(b.parents_of(s.note_id)) >= 3 for s in shared), "one note, several clones"
     b.notes[only.note_id].labels.append(("ownerTag", "mine", False)); b._save()

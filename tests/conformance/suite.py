@@ -164,7 +164,38 @@ def check_memberships_add_before_remove(b: StorageBackend):
                                               "containerNoun": "playlist", "containerId": "pl2", "containerName": "White"}, Memberships())], {}, None)
     before = b.find("song", SONG.identity)
     m = Memberships(album=ALBUM, artists=(ARTIST,), wanted_in=(other,), playable_in=(LIB,))
-    rep = b.apply([SetMemberships(SONG, m)], {}, None)
+    # MEDIUM-2 (test-strength-audit.md): the only order assertion ever reverted from
+    # this check was a report-string proxy (see the docstring above) — §4.2's actual
+    # write order ("additions are applied before removals") had no assertion AT ALL
+    # for the Trilium backend; swapping `backend.py`'s two loops (additions, then
+    # removals) survived the whole suite. This membership change is deliberately
+    # shaped to add TWO branches (`other`, `LIB`) and remove ONE (`SRC`, no longer
+    # in `m`), so there is a real order to observe. `b.c` is the same
+    # backend-reaching-in seam `_drop_owned_relation`/`_owned_label_values` already
+    # use for things no `StorageBackend` method exposes; Fake has no equivalent
+    # client object (it mutates `FakeNote.parents` directly, and its own order is
+    # already pinned Fake-only in `tests/conformance/test_fake.py`), so this half
+    # only runs for a backend exposing one — i.e. Trilium, over both `FakeEtapi` and
+    # (in the live suite) a real server.
+    calls: list[str] = []
+    if hasattr(b, "c"):
+        orig_create_branch, orig_delete_branch = b.c.create_branch, b.c.delete_branch
+        def _tracked_create_branch(*a, **kw):
+            calls.append("create_branch")
+            return orig_create_branch(*a, **kw)
+        def _tracked_delete_branch(*a, **kw):
+            calls.append("delete_branch")
+            return orig_delete_branch(*a, **kw)
+        b.c.create_branch, b.c.delete_branch = _tracked_create_branch, _tracked_delete_branch
+    try:
+        rep = b.apply([SetMemberships(SONG, m)], {}, None)
+    finally:
+        if hasattr(b, "c"):
+            b.c.create_branch, b.c.delete_branch = orig_create_branch, orig_delete_branch
+    if calls:
+        assert calls.count("create_branch") == 2 and calls.count("delete_branch") == 1, calls
+        assert calls.index("delete_branch") > max(i for i, c in enumerate(calls) if c == "create_branch"), \
+            f"every branch addition must be applied before any removal (§4.2), got {calls}"
     assert rep[0].action == "updated"
     after = b.find("song", SONG.identity)
     assert after.note_id == before.note_id, "the note must survive a membership change under its own id"

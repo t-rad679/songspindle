@@ -206,7 +206,20 @@ def test_500_songs_through_the_fake_backend(tmp_path, monkeypatch, capsys):
           f"second sync {second:.2f}s, {second_ops_total} fake operations total "
           f"({second_ops_content} in the content write-plan, {second_ops_total - (second_ops_content or 0)} in the dashboard-widget refresh)")
     assert song_count >= 500
-    assert second < first
+    # LOW-1 (test-strength-audit.md): `assert second < first` was the only wall-clock
+    # assertion left in the suite, and it is a demonstrated false positive — a
+    # write-neutral mutation of `core/plan.py` (emitting a `SetSystemAttributes` for
+    # every note on every sync; the backend reports it `unchanged`, so the op-count
+    # delta correctly stays 0) still failed this line on a loaded machine
+    # (`1.903 < 0.992`). It can fail for changes that do not violate §2.11 at all, and
+    # pass for changes that do (nothing stops a slower-but-still-§2.11-violating
+    # second sync from still outrunning a slow first one). The real invariant —
+    # "a second sync over unchanged inputs writes nothing" — is the op-count
+    # assertion below; wall time is still reported via the `print` above, which is
+    # what §14's "reporting operation counts and wall time" asks for. A test that
+    # fails on a loaded machine while the invariant holds is worse than no test, so
+    # this line is deleted rather than kept or "fixed" with a tolerance that would
+    # just move the flakiness around.
     assert second_ops_content == 0, (
         f"second sync's content write-plan applied {second_ops_content} operation(s) against "
         f"unchanged inputs; §2.11 requires zero"

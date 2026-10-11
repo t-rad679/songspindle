@@ -44,6 +44,7 @@ Intersection, not equality of artist sets, because providers disagree on who is 
 | 1 | Remix notation | `Aperture (Seeker Remix)` vs `Aperture - Seeker Remix` | identical norm_title `apertureseekerremix` |
 | 2 | Artist inside title field | `Akasha Rec, 41x - Frequency` | prefix stripped → `frequency` |
 | 3 | `feat.` on different sides | artist `X feat. MOONZz` / title `Hold On (Feat. MOONZz)` | match |
+| 3b | `feat.` credit NOT at end of string (remix after it) | title `Hold On (feat. MOONZz) - Skysia Remix` | `holdonskysiaremix`, i.e. does **not** collapse onto the bare original's `holdon` |
 | 4 | Multiple releases, same track | Kailasa / 1234 / Rocketship - Skysia Remix | one logical track, all ids recorded |
 
 Trap 4 is handled by ISRC on the source side (§7.1: playlist items are grouped by ISRC before matching; every id observed is kept under `external_ids.<provider>.tracks`) and by dedup-on-`norm_key` on the library side (the `Places Long Forgotten` rows 783/817/981 collapse into one recording; `Dimension Hopping` and `Dimension Hopping (Original Mix)` likewise).

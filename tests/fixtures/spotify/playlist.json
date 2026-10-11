@@ -2,7 +2,7 @@
   "_meta": {
     "container_name": "World Bass Extended",
     "container_noun": "playlist",
-    "content_hash": "sha256:eb76ef1a3db5614780fe1b918df26fe4a19d43c24ef2fab4cf84f96b4d6f7081",
+    "content_hash": "sha256:e31a52791898c0a8bd243c7fbf6e522361cc5b825b55b1c151d33377d7e43c0f",
     "episodes_skipped": 1,
     "fetched_at": "2026-09-24T12:00:00Z",
     "item_count": 12,
@@ -184,22 +184,18 @@
     {
       "added_at": "2026-08-26T19:20:02Z",
       "album": {
-        "album_type": "single",
+        "album_type": "album",
         "artists": [
-          {
-            "name": "Jaenga",
-            "provider_artist_id": "6eANYjiwIF3p73lhirhxGI"
-          },
           {
             "name": "Skysia",
             "provider_artist_id": "5YIxufplJpHkE3S1MXQr63"
           }
         ],
-        "cover_url": "https://i.scdn.co/image/ab67616d0000b27347f174611d587c3fcafad0bc",
-        "name": "Rocketship (Skysia Remix)",
-        "provider_album_id": "4N9aGfSoUjYgoN5VFlSozl",
-        "release_date": "2026-01-09",
-        "total_tracks": 1
+        "cover_url": "https://i.scdn.co/image/ab67616d0000b2737f394b0777537a28bfb863fb",
+        "name": "Overture (Remixes)",
+        "provider_album_id": "5AKG5ykim44hcghaNND7TZ",
+        "release_date": "2024-11-15",
+        "total_tracks": 7
       },
       "artists": [
         {

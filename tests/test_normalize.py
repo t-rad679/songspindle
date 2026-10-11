@@ -26,6 +26,15 @@ def test_trap3_feat_on_different_sides_matches():
     assert a_artists == b_artists == frozenset({"clozee", "moonzz"})
     assert normalize_title("Hold On", a_artists) == normalize_title("Hold On (Feat. MOONZz)", b_artists) == "holdon"
     assert normalize_title("Hold On feat. MOONZz", b_artists) == "holdon"
+    # Every fixture title above happens to put the `feat.` credit at the end of
+    # the string, which `_BARE_FEAT` (`feat…$`) alone satisfies on its own —
+    # `_PAREN_FEAT` only earns its place in the ladder once something follows
+    # the closing paren. Without it, this remix's `norm_key` would collapse
+    # onto the bare original's ("holdon"), i.e. it would fresh-match and be
+    # deduplicated into the original it is a remix OF — exactly the
+    # merge-two-distinct-recordings failure MATCHING.md's "Dedup versus
+    # disambiguation" section forbids. See MATCHING.md trap 3's added row.
+    assert normalize_title("Hold On (feat. MOONZz) - Skysia Remix", b_artists) == "holdonskysiaremix"
 
 
 def test_trap4_multiple_releases_share_norm_key():
