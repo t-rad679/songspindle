@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 if TYPE_CHECKING:  # pragma: no cover
     from tinkertune.core.records import Memberships
@@ -121,6 +121,28 @@ CONTENT_TYPES = ("album", "artist", "source_container", "library_container", "so
 # `core/plan.py`'s local `_CREATE_ORDER`, which `build_plan` uses for that purpose instead of this tuple.
 CONFIG_TYPES = ("provider", "pair", "tag_mapping", "crate_rule", "binding")
 CONTAINER_TYPES = ("source_container", "library_container")
+
+# Out-of-band fix `FQXWvRNK3ZMr`: the natural key of each configuration type. A `~name`
+# entry is a relation (its target note id is the key part); everything else is a label.
+# `config_identity` joins the parts with `|`; `config/records.py` already keys on these.
+CONFIG_KEYS: dict[str, tuple[str, ...]] = {"provider": ("providerName",), "pair": ("pairId",), "crate_rule": ("crateName",),
+                                           "binding": ("sourceItemId",), "tag_mapping": ("~container", "tagValue")}
+
+
+def config_identity(type_: str, attributes: Mapping[str, Any], relations: Mapping[str, tuple[str, ...]]) -> str | None:
+    """A config record's identity, or None when a key part is missing (a half-filled
+    note the owner is still writing; callers fall back to the title for display)."""
+    parts: list[str] = []
+    for key in CONFIG_KEYS[type_]:
+        if key.startswith("~"):
+            targets = relations.get(key[1:], ())
+            value = targets[0] if targets else None
+        else:
+            value = attributes.get(key)
+        if value in (None, ""):
+            return None
+        parts.append(str(value))
+    return "|".join(parts)
 
 _PROVIDER_ID = re.compile(r"^([a-z][a-z0-9]*)(TrackId|AlbumId|ArtistId|Path)$")
 _PROVIDER_ID_MULTI = {"TrackId": True, "AlbumId": False, "ArtistId": True, "Path": True}

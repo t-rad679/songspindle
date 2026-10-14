@@ -137,7 +137,12 @@ class StorageBackend(ABC):
     def lock_status(self) -> LockInfo | None: ...
 
     @abstractmethod
-    def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str: ...
+    def create_config(self, type_: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        """Create a configuration note keyed by `core/values.CONFIG_KEYS` (never by
+        title), titled by `config/titles.config_title`. Idempotent: an existing note
+        with the same key is returned, and its title is converged if it drifted.
+        Raises `UsageError` when the key is incomplete."""
+        ...
 
     def tool_note_labels(self) -> dict[str, dict[str, str]]:
         """Role (songs, pipeline, albums, …) → {label name: value} for every tool-owned

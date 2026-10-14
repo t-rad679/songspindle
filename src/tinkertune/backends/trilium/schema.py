@@ -34,9 +34,6 @@ TEMPLATE_TITLES = T.TITLES
 PIPELINE_SEARCH = (f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}' "
                    "orderBy #tier, #score desc, #isrc")      # the queue's own order (§9.3)
 
-_DEF_TYPE = {V.AttrType.TEXT: "text", V.AttrType.NUMBER: "number", V.AttrType.DATE: "date",
-             V.AttrType.DATETIME: "datetime", V.AttrType.BOOLEAN: "boolean"}
-
 
 definition = T.definition
 

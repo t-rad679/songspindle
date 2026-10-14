@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tinkertune.config.records import wanted_containers
+from tinkertune.config.titles import canonical_config_titles
 from tinkertune.core import features as F
 from tinkertune.core.features import Capability
 from tinkertune.core.links import validate_link
@@ -64,6 +65,7 @@ class ValidateContext:
     note_ids: dict[str, str]                      # type:identity key → note id, for clone checks
     index_status: dict[str, str]                  # song identity → status last written by the tool
     roles: dict[str, str]
+    config_titles: dict[str, tuple[str, str, str]]  # note id → (type, current title, canonical title)
 
 
 def context_from_session(session) -> ValidateContext:
@@ -74,7 +76,7 @@ def context_from_session(session) -> ValidateContext:
                            roles_labels=session.backend.tool_note_labels(), links_reader=session.backend.read_links,
                            parents_reader=session.backend.parents_of,
                            note_ids={f"{t}:{r.identity}": r.note_id for t in records for r in records[t]}, index_status=idx_status,
-                           roles=session.library.roles)
+                           roles=session.library.roles, config_titles=canonical_config_titles(session.backend))
 
 
 def run_checks(ctx: ValidateContext) -> list[Finding]:
@@ -172,6 +174,9 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
         add("TINKERTUNE.md", "version-drift", f"running backend version {ctx.version} differs from the recorded {ctx.recorded_version}")
     for p in ctx.config.problems:
         add("configuration", "config-problem", p)
+    for nid, (type_, current, want) in ctx.config_titles.items():
+        if current != want:
+            add(f"{type_} {nid}", "config-title-drift", f"title {current!r} should be {want!r}; run `tinkertune setup --refresh-views`")
     for pair in ctx.config.pairs.values():
         for role, ref_ in (("source", pair.source), ("library", pair.library)):
             if role not in ref_.provider.roles:

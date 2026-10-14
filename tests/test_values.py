@@ -125,8 +125,8 @@ def test_unreadable_enabled_is_excluded_from_attributes_and_reported(tmp_path):
     b = FakeBackend(path=tmp_path / "fake.json")
     b.setup(LibrarySpec("Test Library", None))
     b.open()
-    b.create_config("tag_mapping", "TM1", {"tagValue": "color/white", "enabled": True}, {"container": "placeholder-note-id"})
-    b.corrupt_attribute(Ref("tag_mapping", "TM1"), "enabled", "maybe")
+    b.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": "placeholder-note-id"})
+    b.corrupt_attribute(Ref("tag_mapping", "placeholder-note-id|color/white"), "enabled", "maybe")
 
     records = b.list("tag_mapping")
     assert len(records) == 1
@@ -155,8 +155,8 @@ def test_unreadable_enabled_is_now_read_as_still_enabled_by_config_records(tmp_p
     b = FakeBackend(path=tmp_path / "fake.json")
     b.setup(LibrarySpec("Test Library", None))
     b.open()
-    b.create_config("tag_mapping", "TM1", {"tagValue": "color/white", "enabled": True}, {"container": "placeholder-note-id"})
-    b.corrupt_attribute(Ref("tag_mapping", "TM1"), "enabled", "maybe")
+    b.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": "placeholder-note-id"})
+    b.corrupt_attribute(Ref("tag_mapping", "placeholder-note-id|color/white"), "enabled", "maybe")
 
     cfg = load_config(b)
     assert len(cfg.tag_mappings) == 1
@@ -164,7 +164,10 @@ def test_unreadable_enabled_is_now_read_as_still_enabled_by_config_records(tmp_p
         "an unreadable `enabled` must not be treated as disabled — there is no sane "
         "default for a flag that gates a destructive action"
     )
-    assert any("enabled" in p and "TM1" in p for p in cfg.problems), (
+    # The problem message names the note by its (now canonical, tool-owned) title, not
+    # the title the old test gave it — the mapping's "container" is a placeholder id
+    # that doesn't resolve to a real note, so the title falls back to "? → color/white".
+    assert any("enabled" in p and "color/white" in p for p in cfg.problems), (
         "the owner must still be told via `tinkertune validate`, even though the "
         "mapping is no longer silently treated as disabled"
     )
@@ -180,7 +183,7 @@ def test_never_written_enabled_still_defaults_to_disabled(tmp_path):
     b = FakeBackend(path=tmp_path / "fake.json")
     b.setup(LibrarySpec("Test Library", None))
     b.open()
-    b.create_config("tag_mapping", "TM2", {"tagValue": "color/blue"}, {"container": "placeholder-note-id"})
+    b.create_config("tag_mapping", {"tagValue": "color/blue"}, {"container": "placeholder-note-id"})
 
     records = b.list("tag_mapping")
     assert records[0].unreadable == (), "nothing was written, so nothing failed to parse"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium import templates as T
+from tinkertune.config.titles import canonical_config_titles
 from tinkertune.core.render import bundles_html, burn_down_html, next_up_html
 from tinkertune.errors import NoLibraryError
 
@@ -228,4 +229,8 @@ def refresh(b) -> list[str]:
         if role in roles and b.c.get_content(roles[role]) != html:
             b.c.put_content(roles[role], html)
             touched.append(role)
+    for nid, (_type, current, want) in canonical_config_titles(b).items():
+        if current != want:
+            b.c.patch_note(nid, title=want)
+            touched.append(f"config:{nid}")
     return sorted(set(touched))

@@ -33,7 +33,7 @@ The first cycle delivers what TuneTracker does today, on the new foundation: dif
 ## 2. Standing constraints
 
 1.  **Code writes, agents read.** Every note write goes through the tinkertune command and the Storage Backend Interface. Skills read through MCP servers and record through the command.
-2.  **Ownership zones are disjoint and enforced at the interface** (§4.2). System attributes are rewritten each sync; owner attributes and note bodies are written once at creation; links are append-only; notes are never deleted or renamed.
+2.  **Ownership zones are disjoint and enforced at the interface** (§4.2). System attributes are rewritten each sync; owner attributes and note bodies are written once at creation; links are append-only; notes are never deleted; content notes are never renamed, and a configuration note's title is tool-owned — `setup` writes its canonical form and converges it when it drifts (revision 6).
 3.  **Deterministic core.** Below a provider snapshot everything is a pure function over files on disk and the backend's current attributes. Same inputs, same write plan.
 4.  **Provider-neutral core.** Only adapters know a provider. Container notes are keyed by role (source, library), never by the provider's noun.
 5.  **Backend-neutral core.** Only backends know Trilium or Obsidian. Rules, matching and ranking never see a backend, and the core never asks a backend for a representation detail such as a branch.
@@ -192,6 +192,8 @@ Per [Data Model](#root/xFj3HNvX7zpe/dEEBaWC0keZc/oeMzyxX9Pgp2). Label names are 
 | **Tag Mapping** | `~container` (a source container note), `tagValue`, `enabled`, `~pair` (which pair's library the want is measured against; defaults to the only enabled pair, required when several are enabled) |
 | **Crate Rule** | `crateName`, `criteria`, `matchMode`, `enabled`, `~generatedCrate`; family form: `family`, `tagPrefix`, `minSize`, `maxSize`, `namePattern`, `separator`; system-written `members`, `missing` (second cycle) |
 | **Binding** | `kind` (`match` or `notMatch`), `sourceItemId`, `libraryItemId` (multi), `~song`, `note` |
+
+Each type's identity is its natural key — `providerName`, `pairId`, `~container` + `tagValue`, `crateName`, `sourceItemId` — never its title. Titles are canonical and tool-owned (`Spotify (source)`, `Worldbass: Spotify playlist → Mixxx crate`, `World Bass → color/white`): `setup --add-*` writes them, `setup --refresh-views` repairs them, `validate` reports drift as `config-title-drift`. (Revision 6; supersedes the title-keyed idempotency guard, contract amendment 6.)
 
 Configuration notes are read through the interface and written only by `setup` (initial examples) and, for the two system counts on rules, by `crates plan`.
 
