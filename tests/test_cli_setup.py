@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.backends.interface import LibrarySpec
@@ -162,8 +164,11 @@ def test_write_marker_and_nothing_found(tmp_path, monkeypatch):
     code, out, err = run(["setup", "--write-marker", lib_id, "--etapi-url", "http://127.0.0.1:37840/etapi", "--etapi-token-file", "~/.config/tinkertune/etapi-token"], root,
                          env={"TINKERTUNE_ETAPI_TOKEN": "t"})
     assert code == 0, err
-    text = (root / "TINKERTUNE.md").read_text()
+    marker = Path(os.environ["XDG_CONFIG_HOME"]) / "tinkertune" / "TINKERTUNE.md"
+    assert not (root / "TINKERTUNE.md").exists(), "setup no longer writes the marker into the cwd"
+    text = marker.read_text()
     assert f"library: {lib_id}" in text and "etapi_url: http://127.0.0.1:37840/etapi" in text and "trilium_version: fake-1" in text and "backend: trilium" in text
+    assert str(marker) in out
 
 
 def test_index_rebuild_then_sync_reports_no_hand_edits(tmp_path):

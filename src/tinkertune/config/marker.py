@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Mapping
 
 import yaml
 
@@ -45,11 +46,37 @@ class Marker:
         return d
 
 
-def find_marker(cwd: Path) -> Path | None:
+@dataclass(frozen=True)
+class FoundMarker:
+    path: Path            # the TINKERTUNE.md that was found
+    state_root: Path      # where state/ and reports/ live for it
+
+
+def user_config_dir(env: Mapping[str, str]) -> Path | None:
+    """`$XDG_CONFIG_HOME/tinkertune`, else `$HOME/.config/tinkertune`, else None. Derived
+    from `env` alone (never `os.environ` or `expanduser`) so a caller that passes an
+    empty mapping gets no user-level fallback at all — that is what keeps the test-suite
+    away from the owner's real marker."""
+    base = env.get("XDG_CONFIG_HOME") or (f"{env['HOME']}/.config" if env.get("HOME") else None)
+    return Path(base) / "tinkertune" if base else None
+
+
+def user_state_dir(env: Mapping[str, str]) -> Path | None:
+    base = env.get("XDG_STATE_HOME") or (f"{env['HOME']}/.local/state" if env.get("HOME") else None)
+    return Path(base) / "tinkertune" if base else None
+
+
+def find_marker(cwd: Path, env: Mapping[str, str]) -> FoundMarker | None:
+    """§3 step 2: the cwd or nearest ancestor first (a per-directory marker keeps its
+    state beside it), then the user-level path (out-of-band fix W6JFGbZAKiOt: nothing
+    about the tool is per-project — one library, one Mixxx database, one account)."""
     for d in [cwd, *cwd.parents]:
         p = d / MARKER_NAME
         if p.is_file():
-            return p
+            return FoundMarker(p, d)
+    user = user_config_dir(env)
+    if user is not None and (user / MARKER_NAME).is_file():
+        return FoundMarker(user / MARKER_NAME, user_state_dir(env) or user)
     return None
 
 

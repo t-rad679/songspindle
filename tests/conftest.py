@@ -6,7 +6,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
+def _clean_env(monkeypatch, tmp_path):
     """No test may pick up the owner's real library or token."""
     for var in ("TINKERTUNE_ETAPI_TOKEN", "TINKERTUNE_HOLDER", "TINKERTUNE_TEST_ETAPI_URL"):
         monkeypatch.delenv(var, raising=False)
@@ -18,6 +18,11 @@ def _clean_env(monkeypatch):
         Path("/nonexistent/tinkertune-test-token-do-not-create"),
         raising=False,
     )
+    # Out-of-band fix W6JFGbZAKiOt: the marker has a user-level home now. No test may
+    # see the owner's real ~/.config/tinkertune/TINKERTUNE.md or write state under
+    # ~/.local/state; point both XDG roots at this test's own temp dir.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
 
 
 @pytest.fixture

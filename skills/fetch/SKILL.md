@@ -11,7 +11,10 @@ Mixxx database. It writes canonical-record snapshot JSON under `state/` and noth
 ## Where things are
 
 - **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Project directory:** holds `TINKERTUNE.md`, `state/`, `reports/`. Run commands from here.
+- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
+  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+  directory.
 - **The library itself lives in Trilium**, read with the Trilium MCP tools, never written by
   this skill directly — `tinkertune` is the only writer (§2.1).
 
@@ -19,7 +22,7 @@ Mixxx database. It writes canonical-record snapshot JSON under `state/` and noth
 
 `tinkertune backend` says what is active. Before running anything that writes:
 
-- **exit 3** — no `TINKERTUNE.md` here. Ask the owner which library to use, or offer
+- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
   `tinkertune:setup`.
 - **exit 5** — locked. Say who holds it and when it expires; never `unlock --force` without
   the owner.

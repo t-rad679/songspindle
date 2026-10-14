@@ -1,19 +1,20 @@
-"""Every local path the command uses (§8), next to TINKERTUNE.md."""
+"""Every local path the command uses (§8): the marker under `root`, state/ and reports/ under `state_root`."""
 from __future__ import annotations
 
 from pathlib import Path
 
 
 class StatePaths:
-    def __init__(self, root: Path):
-        self.root = Path(root)
+    def __init__(self, root: Path, state_root: Path | None = None):
+        self.root = Path(root)                                       # holds TINKERTUNE.md
+        self.state_root = Path(state_root) if state_root else self.root   # holds state/ and reports/
 
     @property
     def marker_path(self) -> Path: return self.root / "TINKERTUNE.md"
     @property
-    def state_dir(self) -> Path: return self.root / "state"
+    def state_dir(self) -> Path: return self.state_root / "state"
     @property
-    def reports_dir(self) -> Path: return self.root / "reports"
+    def reports_dir(self) -> Path: return self.state_root / "reports"
     @property
     def index_path(self) -> Path: return self.state_dir / "index.json"
     @property

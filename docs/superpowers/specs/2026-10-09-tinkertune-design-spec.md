@@ -48,10 +48,10 @@ The first cycle delivers what TuneTracker does today, on the new foundation: dif
 
 Per [Backend Selection and Library Marker](#root/xFj3HNvX7zpe/dEEBaWC0keZc/Ucpj7U7r9lbG).
 
-*   **`TINKERTUNE.md`** in the project directory marks a TinkerTune library. Frontmatter: `backend: trilium | obsidian`; for Trilium `library: <noteId>`, `etapi_url`, `etapi_token_file` (a path, never the token), `trilium_version` (recorded at setup); for Obsidian `vault: <path>`. The body is the owner's. `etapi_url` is `http://localhost:8080/etapi` while Trilium runs on this machine and the sync server's URL once it moves to the desktop.
+*   **`TINKERTUNE.md`** marks a TinkerTune library. Its home is `$XDG_CONFIG_HOME/tinkertune/` (`~/.config/tinkertune/`); a copy in a project directory is still honoured and keeps its state beside it. Frontmatter: `backend: trilium | obsidian`; for Trilium `library: <noteId>`, `etapi_url`, `etapi_token_file` (a path, never the token), `trilium_version` (recorded at setup); for Obsidian `vault: <path>`. The body is the owner's. `etapi_url` is `http://localhost:8080/etapi` while Trilium runs on this machine and the sync server's URL once it moves to the desktop.
 *   **In Trilium** the library note carries `#tinkertuneLibrary` and is never root.
-*   **Order, first match wins:** (1) `--trilium` / `--obsidian`, both is an error; (2) `TINKERTUNE.md` in the cwd or nearest ancestor; (3) Trilium reachable at `http://localhost:8080/etapi` within two seconds with a token from `$TINKERTUNE_ETAPI_TOKEN` or `~/.config/tinkertune/etapi-token`, then `#tinkertuneLibrary` search; (4) nothing.
-*   **Step 3 serves read-only commands and `setup` only.** A writing command (`sync`, `fetch`, `link`, `transition`) without a marker exits 3 with the message "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`", so `state/` is never created in a stray directory. With several labelled libraries, step 3 exits 3 listing them and the skill asks which. In case 4 the command exits 3 and the `setup` skill asks whether to set up Trilium or an Obsidian vault.
+*   **Order, first match wins:** (1) `--trilium` / `--obsidian`, both is an error; (2) `TINKERTUNE.md` in the cwd or nearest ancestor, else at `~/.config/tinkertune/TINKERTUNE.md`; (3) Trilium reachable at `http://localhost:8080/etapi` within two seconds with a token from `$TINKERTUNE_ETAPI_TOKEN` or `~/.config/tinkertune/etapi-token`, then `#tinkertuneLibrary` search; (4) nothing.
+*   **Step 3 serves read-only commands and `setup` only.** A writing command (`sync`, `fetch`, `link`, `transition`) without a marker exits 3 with the message "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`", so `state/` is never created in a stray directory. With several labelled libraries, step 3 exits 3 listing them and the skill asks which. In case 4 the command exits 3 and the `setup` skill asks whether to set up Trilium or an Obsidian vault.
 *   **Capabilities** are declared by the backend and checked per feature before a command does anything (§4.4).
 *   `tinkertune backend` prints which backend and library were chosen, by which step, the Trilium version, the backend's capabilities, and whether a lock is held and by whom.
 
@@ -226,7 +226,7 @@ Adapter capabilities are consumed in three places: **scoring** renormalises weig
 
 ## 8. State
 
-Per [State and Persistence](#root/xFj3HNvX7zpe/dEEBaWC0keZc/3SeWh4qDNqin). Next to `TINKERTUNE.md`:
+Per [State and Persistence](#root/xFj3HNvX7zpe/dEEBaWC0keZc/3SeWh4qDNqin). Under `$XDG_STATE_HOME/tinkertune/` (`~/.local/state/tinkertune/`) for the user-level marker, or next to a per-directory `TINKERTUNE.md`:
 
 ```
 state/
@@ -322,7 +322,7 @@ docs/             README, PROVIDERS, MATCHING (verbatim from TuneTracker), SCORI
 *   **Conformance suite** for backends: create, find, attributes, memberships, system note, links, views, lock, capability declaration; the Fake backend passes it by definition; the Trilium backend passes it against a throwaway Trilium instance when `TINKERTUNE_TEST_ETAPI_URL` is set, otherwise the suite is skipped, never faked.
 *   **Timing test:** a 500-song fixture through the Fake backend and, when the live suite runs, through Trilium, reporting operation counts and wall time, so ETAPI volume is measured before anyone optimises it.
 *   **Independence tests** as in TuneTracker: no provider name in `core/`, and no backend name or capability check in `core/` outside `features.py`.
-*   **Selection order** tests cover every branch of §3, including the two-flags error, the several-libraries case, and a writing command without a marker.
+*   **Selection order** tests cover every branch of §3, including the two-flags error, the several-libraries case, and a writing command without a marker, and the user-level marker fallback with its separate state root.
 
 ## 15. Open items carried forward
 

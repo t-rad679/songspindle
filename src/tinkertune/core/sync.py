@@ -111,7 +111,7 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
         widgets = [SetSystemNote(LIBRARY_REF, "Last sync", last_sync_html(report)),
                    SetSystemNote(LIBRARY_REF, "Validation findings", validation_html([f.as_dict() for f in findings]))]
         session.backend.apply(widgets, {}, None)
-        out(f"report: {path.relative_to(session.paths.root)}")
+        out(f"report: {path.relative_to(session.paths.state_root)}")
     counts = summary(applied)
     # Defect B (task-30/31): this line used to hardcode exactly `created`/`updated`/
     # `unchanged`/`refused`, so a sync whose only operation hit `"existing"` (a `Create`

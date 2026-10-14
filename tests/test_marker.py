@@ -1,6 +1,6 @@
 from pathlib import Path
 import pytest
-from tinkertune.config.marker import Marker, find_marker, read_marker, write_marker
+from tinkertune.config.marker import Marker, find_marker, read_marker, user_config_dir, user_state_dir, write_marker
 from tinkertune.errors import UsageError
 
 
@@ -18,12 +18,32 @@ def test_round_trip(tmp_path):
     assert "The World Bass pair" in p.read_text() and read_marker(p).backend_version == "0.106.1"
 
 
-def test_find_marker_walks_up(tmp_path):
-    (tmp_path / "TINKERTUNE.md").write_text("---\nbackend: trilium\nlibrary: x\n---\n")
-    sub = tmp_path / "a" / "b"
+def test_find_marker_walks_up_then_falls_back_to_the_user_level_path(tmp_path):
+    (tmp_path / "proj" / "TINKERTUNE.md").parent.mkdir()
+    (tmp_path / "proj" / "TINKERTUNE.md").write_text("---\nbackend: trilium\nlibrary: x\n---\n")
+    sub = tmp_path / "proj" / "a" / "b"
     sub.mkdir(parents=True)
-    assert find_marker(sub) == tmp_path / "TINKERTUNE.md"
-    assert find_marker(tmp_path.parent) is None or find_marker(tmp_path.parent) != tmp_path / "TINKERTUNE.md"
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "cfg"), "XDG_STATE_HOME": str(tmp_path / "st")}
+    hit = find_marker(sub, env)
+    assert hit.path == tmp_path / "proj" / "TINKERTUNE.md" and hit.state_root == tmp_path / "proj", "a per-directory marker keeps its state next to it"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    assert find_marker(elsewhere, env) is None
+    # Out-of-band fix W6JFGbZAKiOt: nothing about the tool is per-project, so the marker
+    # has a user-level home and state lives under XDG_STATE_HOME.
+    (tmp_path / "cfg" / "tinkertune").mkdir(parents=True)
+    (tmp_path / "cfg" / "tinkertune" / "TINKERTUNE.md").write_text("---\nbackend: trilium\nlibrary: y\n---\n")
+    hit = find_marker(elsewhere, env)
+    assert hit.path == tmp_path / "cfg" / "tinkertune" / "TINKERTUNE.md" and hit.state_root == tmp_path / "st" / "tinkertune"
+    assert find_marker(sub, env).path == tmp_path / "proj" / "TINKERTUNE.md", "the cwd walk still wins"
+
+
+def test_user_level_paths_come_from_env_only(tmp_path):
+    assert user_config_dir({}) is None and user_state_dir({}) is None, "no HOME, no XDG: no user-level fallback (keeps tests hermetic)"
+    assert user_config_dir({"HOME": "/h"}) == Path("/h/.config/tinkertune")
+    assert user_state_dir({"HOME": "/h"}) == Path("/h/.local/state/tinkertune")
+    assert user_config_dir({"HOME": "/h", "XDG_CONFIG_HOME": "/x"}) == Path("/x/tinkertune")
+    assert find_marker(tmp_path, {}) is None
 
 
 def test_bad_marker(tmp_path):

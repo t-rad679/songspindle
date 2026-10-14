@@ -103,7 +103,7 @@ def test_fetch_needs_a_marker(tmp_path, monkeypatch):
     import tinkertune.backends.registry as reg
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [("lib9", "L")])
     code, out, err = run(["fetch"], tmp_path, env={"TINKERTUNE_ETAPI_TOKEN": "t"})
-    assert code == 3 and "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`" in err
+    assert code == 3 and "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`" in err
 
 
 # ── E1 (HIGH): `fetch` is a writing command (§3, `WRITING_COMMANDS`) with no ──

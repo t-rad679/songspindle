@@ -123,6 +123,16 @@ def _trilium_selection(cwd: Path, library_id: str | None, etapi_url: str | None,
     return Selection(1, "trilium", cwd, None, library_id, etapi_url or default_url(os.environ), token_file, token)
 
 
+def _marker_path() -> Path:
+    """Where `setup` writes the marker: the user-level path (out-of-band fix
+    W6JFGbZAKiOt). `os.environ` is the real environment here, so HOME always exists."""
+    d = M.user_config_dir(os.environ)
+    if d is None:
+        raise UsageError("cannot locate the user config directory: neither $XDG_CONFIG_HOME nor $HOME is set")
+    d.mkdir(parents=True, exist_ok=True)
+    return d / M.MARKER_NAME
+
+
 def _warn_if_old(version: str | None) -> None:
     """§5.4: the version floor is enforced in `open()`, never here — a `setup` against a
     too-old Trilium still succeeds and records that version in the marker, after which
@@ -138,7 +148,7 @@ def setup(
     ctx: typer.Context,
     parent: str | None = typer.Option(None, "--parent", help="create a library note under this parent (Trilium only)"),
     title: str = typer.Option("TinkerTune", "--title", help="title for the new library note"),
-    write_marker: str | None = typer.Option(None, "--write-marker", help="point TINKERTUNE.md at an already-labelled library"),
+    write_marker: str | None = typer.Option(None, "--write-marker", help="point the user-level TINKERTUNE.md at an already-labelled library"),
     refresh_views: bool = typer.Option(False, "--refresh-views", help="recreate tool-owned labels/widgets this backend defines"),
     add_provider: list[str] = typer.Option([], "--add-provider", help="key=value … (providerName, adapter, roles, nouns, …); give this flag once per invocation"),
     add_pair: list[str] = typer.Option([], "--add-pair", help="key=value … (pairId, sourceProvider, libraryProvider, …); give this flag once per invocation"),
@@ -208,8 +218,9 @@ def setup(
         backend = registry.make_backend(sel)
         lib = backend.open()  # verifies #tinkertuneLibrary (§5.1)
         _warn_if_old(lib.version)
-        M.write_marker(g.cwd / M.MARKER_NAME, M.Marker("trilium", lib.library_id, sel.etapi_url, sel.etapi_token_file, lib.version))
-        typer.echo(f"wrote {M.MARKER_NAME} for {lib.title} [{lib.library_id}]")
+        path = _marker_path()
+        M.write_marker(path, M.Marker("trilium", lib.library_id, sel.etapi_url, sel.etapi_token_file, lib.version))
+        typer.echo(f"wrote {path} for {lib.title} [{lib.library_id}]")
         return
 
     if parent:
@@ -229,9 +240,11 @@ def setup(
             )
         lib = backend.setup(LibrarySpec(title, parent))
         _warn_if_old(lib.version)
-        M.write_marker(g.cwd / M.MARKER_NAME, M.Marker("trilium", lib.library_id, sel.etapi_url, sel.etapi_token_file, lib.version))
+        path = _marker_path()
+        M.write_marker(path, M.Marker("trilium", lib.library_id, sel.etapi_url, sel.etapi_token_file, lib.version))
         typer.echo(f"created library {lib.title} [{lib.library_id}]; roles: {', '.join(sorted(lib.roles))}")
         typer.echo("widget layout and table columns are arranged once in the Trilium UI (docs/TRILIUM.md)")
+        typer.echo(f"wrote {path}")
         return
 
     s = open_session(ctx, writing=False, allow_none=True)
