@@ -31,17 +31,6 @@ TEMPLATE_TITLES = T.TITLES
 # none, so the Pipeline board showed every song-type note in the whole Trilium
 # instance, not just this library's.
 
-# Task 11 fix round 2: the same ancestor-scoping gap existed in the three dashboard
-# widgets' own `api.searchForNotes` queries — unscoped, they aggregate every
-# matching note in the whole Trilium instance, not just this library's, under
-# exactly the condition §3 anticipates (several labelled libraries coexisting in one
-# instance). The widgets are plain `.jsx` text, not Python f-strings, and dense with
-# their own `{...}` braces (JS object literals, JSX expressions), so `str.format()`
-# is not usable the way `PIPELINE_SEARCH`'s substitution is — `views._rendered_jsx`
-# does a plain `str.replace()` of this sentinel for `b.library_id` instead, at both
-# `setup()` and `refresh()` time.
-LIBRARY_ID_TOKEN = "__TINKERTUNE_LIBRARY_ID__"
-
 PIPELINE_SEARCH = (f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}' "
                    "orderBy #tier, #score desc, #isrc")      # the queue's own order (§9.3)
 
@@ -92,10 +81,16 @@ TYPE_COLLECTION = {"song": "songs", "album": "albums", "artist": "artists", "sou
                    "tag_mapping": "tagMappings", "crate_rule": "crateRules", "binding": "bindings"}
 COLLAPSED_ROLES = ("songs", "albums", "artists", "sourceContainers", "libraryContainers")   # "children hidden from the tree"
 
-RENDER_WIDGETS = {"widget:burnDown": ("Burn-down", "burn-down.jsx"), "widget:nextUp": ("Next up", "next-up.jsx"),
-                  "widget:bundles": ("Bundles", "bundles.jsx")}
-TEXT_WIDGETS = {"widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links"}
+# Out-of-band fix `KMnwA76udYNE`, confirmed on Trilium 0.106.0: the render-note sandbox
+# cannot resolve `preact/hooks`, and without hooks nothing re-renders after the async
+# search resolves (docs/TRILIUM.md). All six widgets are therefore tool-written text
+# notes, as fresh as the last `sync` or `setup --refresh-views`.
+TEXT_WIDGETS = {"widget:burnDown": "Burn-down", "widget:nextUp": "Next up", "widget:bundles": "Bundles",
+                "widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links"}
 WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()}
+# The first cycle created these three as `render` notes with a `.jsx` child; `refresh`
+# converts them in place and archives the child.
+LEGACY_RENDER_ROLES = ("widget:burnDown", "widget:nextUp", "widget:bundles")
 
 
 def template_attributes(type_: str, adapters: tuple[str, ...]) -> list[tuple[str, str, str]]:

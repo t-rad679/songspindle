@@ -134,7 +134,7 @@ Per [Trilium Storage Backend](#root/xFj3HNvX7zpe/CHNzgA9VkH5p/Yp8JSyRrUQsz) and 
 ├── Artists                    collection, Table view, children hidden from the tree
 ├── Source Containers          collection; one note per source container
 ├── Library Containers         collection; one note per library container
-└── <widgets>                  dashboard widgets: 3 render notes (+ JSX child each), 3 text notes
+└── <widgets>                  dashboard widgets: six text notes the tool rewrites on every sync
 ```
 
 Each song note has two children: **Sync details** (`#tinkertuneSystem`, text, rewritten whole each sync) and **Links** (`#tinkertuneSystem`, code note, `application/json`, append-only). The Trilium backend renders a song's memberships as relations **and** as **clones** under its album note, each artist note, and every container note it is wanted in or playable in; the backend owns that clone set, and the canonical Songs branch is never removed. Album, artist and container notes are collections with Table view, children hidden from the tree, so they show their cloned songs as a table without showing them in the tree. **The clones are a deliberate second copy of membership** beside the relations: the backend writes both from the same memberships record, and `validate` checks that they agree.
@@ -145,7 +145,7 @@ Every instance carries `~template` to its type's template under `TINKERTUNE/Temp
 
 ### 5.3 Views and dashboard
 
-Setup creates the collections and views above, and the dashboard's six first-cycle widgets: **Burn-down**, **Next up**, **Bundles** as Preact render notes (a `render` note with a `text/jsx` child, the `~renderNote` relation set through ETAPI, reading song and album labels via Trilium's frontend search API); **Last sync**, **Validation findings**, **Quick links** as text notes the tool rewrites on every run. Widgets read only labels the schema carries. **What the tool can and cannot configure:** view type, grouping label, hidden-children and search string are labels and are set by the tool; Table column selection, order and widths, and widget layout, are stored as attachments and are the owner's to arrange once in the UI. `setup --refresh-views` recreates the tool-owned notes and labels and touches nothing the owner added. `validate` warns when a tool-owned view has lost a label it needs.
+Setup creates the collections and views above, and the dashboard's six widgets — **Burn-down**, **Next up**, **Bundles**, **Last sync**, **Validation findings**, **Quick links** — as text notes the tool rewrites on every sync and on `setup --refresh-views`, compared before each write (revision 6: the first three were Preact render notes until Trilium 0.106.0's sandbox proved unable to resolve `preact/hooks`). **What the tool can and cannot configure:** view type, grouping label, hidden-children and search string are labels and are set by the tool; Table column selection, order and widths, and widget layout, are stored as attachments and are the owner's to arrange once in the UI. `setup --refresh-views` recreates the tool-owned notes and labels and touches nothing the owner added. `validate` warns when a tool-owned view has lost a label it needs.
 
 ### 5.4 Lock and version
 

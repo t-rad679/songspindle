@@ -12,7 +12,7 @@ from tinkertune.core import validate as VAL
 from tinkertune.core.bindings import BindingSet
 from tinkertune.core.plan import IndexObserver, PlanInputs, PlanReport, SetSystemNote, build_plan, summary
 from tinkertune.core.records import LIBRARY_REF
-from tinkertune.core.render import last_sync_html, validation_html
+from tinkertune.core.render import bundles_html, burn_down_html, last_sync_html, next_up_html, validation_html
 from tinkertune.core.report import SyncReport
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import ProviderError
@@ -103,12 +103,20 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
             D.write_diff(session.paths, d["_meta"]["pair"], d)
         applied = session.backend.apply(ops, known, IndexObserver(session.index, desired))
         session.index.save()
-    findings = [] if skip_validate else VAL.run_checks(VAL.context_from_session(session))
+    ctx = None if skip_validate else VAL.context_from_session(session)
+    findings = [] if ctx is None else VAL.run_checks(ctx)
     report = SyncReport(dry_run).from_plan(applied, stats, diffs, [f.as_dict() for f in findings])
     if not dry_run:
         VAL.write_findings(session.paths, findings)
         path = report.write(session.paths.reports_dir, today)
-        widgets = [SetSystemNote(LIBRARY_REF, "Last sync", last_sync_html(report)),
+        # Post-apply records: the widgets must show what this sync just wrote. Reuse the
+        # validate context's bulk read when there is one rather than listing twice.
+        songs = ctx.records["song"] if ctx else session.backend.list("song")
+        albums = ctx.records["album"] if ctx else session.backend.list("album")
+        widgets = [SetSystemNote(LIBRARY_REF, "Burn-down", burn_down_html(songs)),
+                   SetSystemNote(LIBRARY_REF, "Next up", next_up_html(songs)),
+                   SetSystemNote(LIBRARY_REF, "Bundles", bundles_html(albums, songs)),
+                   SetSystemNote(LIBRARY_REF, "Last sync", last_sync_html(report)),
                    SetSystemNote(LIBRARY_REF, "Validation findings", validation_html([f.as_dict() for f in findings]))]
         session.backend.apply(widgets, {}, None)
         out(f"report: {path.relative_to(session.paths.root)}")

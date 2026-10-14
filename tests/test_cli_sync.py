@@ -49,6 +49,18 @@ def test_sync_twice_second_applies_nothing(project):
     assert code == 0 and "created: 0" in out and "updated: 0" in out, out
     report = sorted((project / "reports").glob("*-sync.md"))[-1].read_text()
     assert "## Operations" not in report.split("---")[-1]
+    from tinkertune.core.records import LIBRARY_REF
+    from tinkertune.core.render import bundles_html, burn_down_html, next_up_html
+    b = _backend(project)
+    songs, albums = b.list("song"), b.list("album")
+    assert b.read_system_note(LIBRARY_REF, "Burn-down") == burn_down_html(songs)
+    assert b.read_system_note(LIBRARY_REF, "Next up") == next_up_html(songs)
+    assert b.read_system_note(LIBRARY_REF, "Bundles") == bundles_html(albums, songs)
+    before = {t: b.read_system_note(LIBRARY_REF, t) for t in ("Burn-down", "Next up", "Bundles")}
+    code, out, err = run(["sync"], project)
+    assert code == 0, err
+    b = _backend(project)
+    assert {t: b.read_system_note(LIBRARY_REF, t) for t in before} == before, "derived purely from song data: byte-identical on a second sync"
 
 
 def test_interrupted_sync_resumes_without_duplicates(project, monkeypatch):

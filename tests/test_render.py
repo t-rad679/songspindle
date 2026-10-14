@@ -1,4 +1,5 @@
-from tinkertune.core.render import album_title, song_body_html, song_title, sync_details_html
+from tinkertune.core.records import Memberships, Record, Ref
+from tinkertune.core.render import album_title, bundles_html, burn_down_html, next_up_html, song_body_html, song_title, sync_details_html
 
 ENTRY = {"identity": "isrc:X", "isrc": "X", "title": "Majesty - CloZee Remix", "artists": [{"name": "Apashe", "provider_artist_id": "1"}],
          "album": {"name": "Majesty (CloZee Remix)"}, "direction": "source_only", "added_at": "2026-08-26T19:20:02Z", "wanted_in": ["spotify:pl"],
@@ -28,3 +29,45 @@ def test_sync_details_has_signal_and_sources_tables():
 def test_body_is_written_once_and_small():
     html = song_body_html(ENTRY)
     assert html.startswith("<h1>Apashe - Majesty (CloZee Remix)</h1>") and "Spotify" not in html and len(html) < 400
+
+
+def _song(identity, note_id, title, tier, score, status="missing", album=None, isrc=None, artists=("X",)):
+    return Record(type="song", identity=identity, note_id=note_id, title=title,
+                  attributes={"tier": tier, "score": score, "status": status, "isrc": isrc, "artistNames": list(artists)},
+                  memberships=Memberships(album=Ref("album", album) if album else None, wanted_in=(Ref("source_container", "spotify:pl1"),)))
+
+
+def _album(identity, note_id, name, known):
+    return Record(type="album", identity=identity, note_id=note_id, title=name,
+                  attributes={"albumName": name, "knownTracks": known}, memberships=Memberships())
+
+
+SONGS = [_song("isrc:B", "nB", "B - Two", "A", 80, album="al1", isrc="B"),
+         _song("isrc:A", "nA", "A - One", "A", 90, album="al1", isrc="A"),
+         _song("isrc:C", "nC", "C - Three", "B", 60, status="playable"),
+         _song("isrc:D", "nD", "D - Four", "C", 40, album="al2", isrc="D")]
+ALBUMS = [_album("al1", "nal1", "Release One", 10), _album("al2", "nal2", "Release Two", 3)]
+
+
+def test_widget_html_is_deterministic_and_links_notes():
+    # Out-of-band fix `KMnwA76udYNE`: these widgets are compared before they are written,
+    # so identical records MUST give byte-identical HTML — or every sync rewrites them.
+    assert burn_down_html(SONGS) == burn_down_html(list(reversed(SONGS)))
+    assert next_up_html(SONGS) == next_up_html(list(reversed(SONGS)))
+    assert bundles_html(ALBUMS, SONGS) == bundles_html(list(reversed(ALBUMS)), list(reversed(SONGS)))
+    bd = burn_down_html(SONGS)
+    assert bd.startswith("<table>") and "<th>Tier</th>" in bd and "<th>missing</th>" in bd
+    assert "<tr><td>A</td><td>2</td>" in bd            # tier A: two missing
+    assert "<tr><th>all</th><th>3</th>" in bd          # three missing in all
+    nu = next_up_html(SONGS)
+    assert nu.index("A - One") < nu.index("B - Two") < nu.index("D - Four"), "tier, then score desc"
+    assert 'href="#root/nA"' in nu and "C - Three" not in nu, "playable songs are not next up"
+    bu = bundles_html(ALBUMS, SONGS)
+    assert 'href="#root/nal1"' in bu and "Release One" in bu and "Release Two" not in bu, "a bundle needs two queued tracks"
+    assert "<th>Known tracks</th>" in bu and "<td>10</td>" in bu
+
+
+def test_widget_html_empty_states():
+    assert "Nothing missing" in next_up_html([])
+    assert "No release covers more than one queued track" in bundles_html([], [])
+    assert "<tr><th>all</th><th>0</th>" in burn_down_html([])

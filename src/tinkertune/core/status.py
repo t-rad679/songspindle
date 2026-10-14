@@ -56,7 +56,7 @@ def bundles(albums: list[Record], songs: list[Record]) -> list[dict[str, Any]]:
                     "total_tracks": a.attributes.get("totalTracks"), "release_date": a.attributes.get("releaseDate"),
                     "tracks": [{"title": s.attributes.get("title"), "tier": s.attributes.get("tier"), "score": s.attributes.get("score"), "status": s.attributes.get("status")}
                                for s in sorted(queued, key=lambda s: -(s.attributes.get("score") or 0))]})
-    out.sort(key=lambda g: (-g["queued"], -max(t["score"] or 0 for t in g["tracks"]), g["album"] or ""))
+    out.sort(key=lambda g: (-g["queued"], -max(t["score"] or 0 for t in g["tracks"]), g["album"] or "", g["identity"]))
     return out
 
 

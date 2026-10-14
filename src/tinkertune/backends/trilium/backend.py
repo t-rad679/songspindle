@@ -116,7 +116,7 @@ class TriliumBackend(StorageBackend):
             claims.setdefault(role, set()).add(note_id)
             roles[role] = note_id
 
-        recurse_roles = self._RECURSE_ROLES | frozenset(S.RENDER_WIDGETS)
+        recurse_roles = self._RECURSE_ROLES
 
         def _visit(note: dict) -> None:
             role = type_owned = None

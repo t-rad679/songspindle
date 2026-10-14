@@ -117,3 +117,45 @@ def validation_html(findings: list[dict[str, Any]]) -> str:
     items = "".join(f"<li>{_e(f.get('ref') or f.get('path'))}: [{_e(f.get('check'))}] {_e(f.get('message'))}</li>" for f in findings[:200])
     more = f"<p>… and {len(findings) - 200} more</p>" if len(findings) > 200 else ""
     return f"<p>{len(findings)} finding(s)</p><ul>{items}</ul>{more}"
+
+
+# ── dashboard widgets derived from records (out-of-band fix KMnwA76udYNE) ──
+# Written by `sync` and `setup --refresh-views` through `SetSystemNote`, which compares
+# before writing: the HTML must be byte-identical for identical records. Every
+# collection below is sorted by `core/status.py`; nothing here reads a clock.
+from tinkertune.core import status as ST                      # noqa: E402
+from tinkertune.core.records import Record                    # noqa: E402
+from tinkertune.core.state_machine import STATES              # noqa: E402
+
+
+def _note_link(r: Record | None, text: Any) -> str:
+    if r is None or not r.note_id:
+        return _e(text)
+    return f'<a href="#root/{_e(r.note_id)}">{_e(text)}</a>'
+
+
+def burn_down_html(songs: list[Record]) -> str:
+    rows = ST.burn_down(songs)
+    head = "".join(f"<th>{_e(s)}</th>" for s in STATES)
+    body = "".join(f"<tr><td>{t}</td>" + "".join(f"<td>{rows[t][s]}</td>" for s in STATES) + "</tr>" for t in ST.TIERS)
+    total = "<tr><th>all</th>" + "".join(f"<th>{sum(rows[t][s] for t in ST.TIERS)}</th>" for s in STATES) + "</tr>"
+    return f"<table><thead><tr><th>Tier</th>{head}</tr></thead><tbody>{body}{total}</tbody></table>"
+
+
+def next_up_html(songs: list[Record], limit: int = 15) -> str:
+    q = ST.next_up(songs, limit)
+    if not q:
+        return "<p>Nothing missing. Run <code>tinkertune sync</code> after a fetch.</p>"
+    items = "".join(f"<li><b>{_e(s.attributes.get('tier') or 'D')} {_e(s.attributes.get('score'))}</b> {_note_link(s, s.title)} "
+                    f"<small>{_e(', '.join(s.attributes.get('artistNames') or []))}</small></li>" for s in q)
+    return f"<ol>{items}</ol>"
+
+
+def bundles_html(albums: list[Record], songs: list[Record], limit: int = 15) -> str:
+    groups = ST.bundles(albums, songs)[:limit]
+    if not groups:
+        return "<p>No release covers more than one queued track.</p>"
+    by_id = {a.identity: a for a in albums}
+    rows = "".join(f"<tr><td>{g['queued']}</td><td>{_note_link(by_id.get(g['identity']), g['album'] or g['title'])}</td>"
+                   f"<td>{_e((by_id[g['identity']].attributes.get('knownTracks')) if g['identity'] in by_id else '')}</td></tr>" for g in groups)
+    return f"<table><thead><tr><th>Queued</th><th>Release</th><th>Known tracks</th></tr></thead><tbody>{rows}</tbody></table>"

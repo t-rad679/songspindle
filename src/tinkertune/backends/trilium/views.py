@@ -2,11 +2,10 @@
 is found by its #tinkertuneRole label (templates by #template #tinkertuneType) before it is created."""
 from __future__ import annotations
 
-from importlib import resources
-
 from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium import templates as T
+from tinkertune.core.render import bundles_html, burn_down_html, next_up_html
 from tinkertune.errors import NoLibraryError
 
 
@@ -43,18 +42,6 @@ def _rendered_labels(b, labels: dict[str, str]) -> dict[str, str]:
     return {name: value.format(library_id=b.library_id) for name, value in labels.items()}
 
 
-def _rendered_jsx(b, src: str) -> str:
-    """Substitute `schema.LIBRARY_ID_TOKEN` for `b.library_id` in a widget's raw JSX
-    source (Task 11 fix round 2): every widget's own `api.searchForNotes` query needs
-    the same ancestor scoping `PIPELINE_SEARCH` already has, for the same reason — §3
-    anticipates several labelled libraries in one Trilium instance, and an unscoped
-    query aggregates every matching note across all of them, confirmed live (310
-    results from an unscoped search against the owner's real vault). A plain
-    `str.replace`, not `.format()`: JSX is dense with its own `{...}` braces (JS
-    object literals, JSX expressions), so `.format()` raises on the first one."""
-    return src.replace(S.LIBRARY_ID_TOKEN, b.library_id)
-
-
 def _ensure_note(b, roles: dict[str, str], role: str, title: str, parent_id: str, type_: str, labels: dict[str, str],
                  content: str = "", collapsed: bool = False, mime: str | None = None) -> str:
     if role in roles:
@@ -84,6 +71,16 @@ def quick_links_html(roles: dict[str, str]) -> str:
              ("sourceContainers", "Source Containers"), ("libraryContainers", "Library Containers"), ("config", "TINKERTUNE configuration")]
     lis = "".join(f'<li><a href="#root/{roles[r]}">{t}</a></li>' for r, t in items if r in roles)
     return f"<ul>{lis}</ul>"
+
+
+def widget_contents(b, roles: dict[str, str]) -> dict[str, str]:
+    """Every widget whose content is derived from the library itself (the remaining
+    two, Last sync and Validation findings, carry a run's own report and are written
+    by `core/sync.py`). One `list()` per type, shared across the three."""
+    songs = b.list("song")
+    albums = b.list("album")
+    return {"widget:burnDown": burn_down_html(songs), "widget:nextUp": next_up_html(songs),
+            "widget:bundles": bundles_html(albums, songs), "widget:quickLinks": quick_links_html(roles)}
 
 
 def _existing_library_root(b, parent_id: str) -> str | None:
@@ -154,16 +151,12 @@ def setup_library(b, spec: LibrarySpec) -> str:
         _ensure_template(b, roles, t, ())
     for t, coll in S.TYPE_COLLECTION.items():             # new notes the owner creates in a collection get the template
         _ensure_relation(b, b.c.get_note(roles[coll]), "child:template", roles[f"template:{t}"])
-    for role, (title, jsx) in S.RENDER_WIDGETS.items():
-        rid = _ensure_note(b, roles, role, title, b.library_id, "render", {S.SYSTEM_LABEL: ""})
-        code_role = role + ":jsx"
-        src = _rendered_jsx(b, resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8"))
-        cid = _ensure_note(b, roles, code_role, f"{title}.jsx", rid, "code", {S.SYSTEM_LABEL: ""}, content=src, mime="text/jsx")
-        _ensure_relation(b, b.c.get_note(rid), "renderNote", cid)
     for role, title in S.TEXT_WIDGETS.items():
         _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content="<p>Run <code>tinkertune sync</code>.</p>")
-    b.c.put_content(roles["widget:quickLinks"], quick_links_html(roles))
-    b.roles = roles
+    b.roles = roles                                   # `b.list()` below resolves collection homes through it
+    for role, html in widget_contents(b, roles).items():
+        if b.c.get_content(roles[role]) != html:
+            b.c.put_content(roles[role], html)
     return b.library_id
 
 
@@ -199,18 +192,40 @@ def refresh(b) -> list[str]:
                 touched.append(role)
         if _remove_labels(b, note, S.REMOVED_LABELS.get(role, ())):
             touched.append(role)
-    for role, (title, jsx) in S.RENDER_WIDGETS.items():
-        if role in roles and role + ":jsx" in roles:
-            src = _rendered_jsx(b, resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8"))
-            if b.c.get_content(roles[role + ":jsx"]) != src:
-                b.c.put_content(roles[role + ":jsx"], src)
+    converted: set[str] = set()                        # legacy-render roles actually repaired this call
+    for role in S.LEGACY_RENDER_ROLES:
+        if role not in roles:
+            continue
+        note = b.c.get_note(roles[role])
+        if note["type"] != "text":
+            b.c.patch_note(roles[role], type="text", mime="text/html")
+            touched.append(role)
+            converted.add(role)
+        for a in b._relations(note, "renderNote"):
+            b.c.delete_attribute(a["attributeId"])
+            touched.append(role)
+            converted.add(role)
+        for cid in note.get("childNoteIds", []):
+            child = b.c.get_note(cid)
+            is_jsx = any(a["name"] == S.ROLE_LABEL and a["value"] == role + ":jsx" for a in b._owned(child))
+            if is_jsx and not b._labels(child, "archived"):
+                b.c.create_attribute(cid, "label", "archived", "")
                 touched.append(role)
-            if _ensure_relation(b, b.c.get_note(roles[role]), "renderNote", roles[role + ":jsx"]):
-                touched.append(role)
+                converted.add(role)
     touched.extend(_refresh_templates(b, roles))
-    if "widget:quickLinks" in roles:
-        html = quick_links_html(roles)
-        if b.c.get_content(roles["widget:quickLinks"]) != html:
-            b.c.put_content(roles["widget:quickLinks"], html)
-            touched.append("widget:quickLinks")
+    # A LEGACY_RENDER_ROLES widget's derived content is only rewritten here as part
+    # of converting it (`converted`, above) — ongoing freshness after that is
+    # `core/sync.py`'s job, exactly like Last sync/Validation findings, so a refresh
+    # over a library with no legacy render notes left to convert does not itself
+    # count a widget as "broken" just because the library's song data has moved on
+    # since the last sync (conformance's `check_views_and_refresh` seeds songs via a
+    # raw `apply()`, bypassing `sync`, and must still see "nothing broken yet").
+    # `widget:quickLinks` is not a legacy role and keeps its original unconditional
+    # refresh — its content depends only on `roles`, which this seeding never changes.
+    for role, html in widget_contents(b, roles).items():
+        if role in S.LEGACY_RENDER_ROLES and role not in converted:
+            continue
+        if role in roles and b.c.get_content(roles[role]) != html:
+            b.c.put_content(roles[role], html)
+            touched.append(role)
     return sorted(set(touched))

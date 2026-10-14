@@ -727,18 +727,8 @@ class FakeBackend(StorageBackend):
         else:
             p = self._new("Pipeline", lib.note_id)
         self.roles["pipeline"] = p.note_id
-        # §4.4: INTERACTIVE_WIDGETS names the live, script-rendered widget — a
-        # Trilium "render" note that executes JS. Without it, the burnDown/nextUp/
-        # bundles roles still exist (same reasoning as above) but as plain static
-        # notes, the same shape as the three widgets below that were never
-        # interactive to begin with.
-        widget_type = "render" if Capability.INTERACTIVE_WIDGETS in self.caps else "text"
-        widget_content = "" if widget_type == "render" else "<p>not yet</p>"
-        for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles")):
-            n = self._new(title, lib.note_id, type_=widget_type, content=widget_content)
-            self._set_label(n, V.SYSTEM_LABEL, "")
-            self.roles[role] = n.note_id
-        for role, title in (("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links")):
+        for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles"),
+                            ("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links")):
             n = self._new(title, lib.note_id, content="<p>not yet</p>")
             self._set_label(n, V.SYSTEM_LABEL, "")
             self.roles[role] = n.note_id

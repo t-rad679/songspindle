@@ -1,33 +1,8 @@
-from importlib import resources
 import pytest
 from tinkertune.backends.trilium import views
 from tinkertune.backends.trilium.backend import TriliumBackend
 from tinkertune.backends.interface import LibrarySpec
 from tests.fake_etapi import FakeEtapi
-
-
-@pytest.mark.parametrize("name,labels", [("burn-down.jsx", ("tier", "status")), ("next-up.jsx", ("tier", "score", "status")),
-                                         ("bundles.jsx", ("queuedTracks", "albumName"))])
-def test_widgets_read_only_schema_labels(name, labels):
-    src = resources.files("tinkertune.backends.trilium").joinpath("widgets", name).read_text()
-    assert "export default function" in src and "api.searchForNotes" in src
-    for l in labels:
-        assert l in src
-    assert "pending" not in src
-
-
-@pytest.mark.parametrize("name", ["burn-down.jsx", "next-up.jsx", "bundles.jsx"])
-def test_widgets_scope_their_own_search_by_ancestor_and_handle_rejection(name):
-    """Fix round 2: every widget's own `api.searchForNotes` needs the same
-    ancestor scoping `PIPELINE_SEARCH` has — §3 anticipates several labelled
-    libraries in one Trilium instance, and an unscoped query aggregates every
-    matching note across all of them (confirmed live: 310 results from an
-    unscoped search against the owner's real vault). `views._rendered_jsx`
-    substitutes the library id for this sentinel at write time. Also: a
-    rejected search must not leave the widget stuck on "Loading…" forever."""
-    src = resources.files("tinkertune.backends.trilium").joinpath("widgets", name).read_text()
-    assert "note.ancestors.noteId" in src and "__TINKERTUNE_LIBRARY_ID__" in src
-    assert ".catch(" in src
 
 
 def test_setup_is_idempotent_and_refresh_restores_labels():
@@ -57,14 +32,12 @@ def test_setup_is_idempotent_and_refresh_restores_labels():
     assert labels["label:score"] == "promoted,single,number" and labels["label:direction"] == "promoted,single,text"
     assert labels["label:addedAt"] == "promoted,single,datetime" and labels["label:tag"] == "promoted,multi,text"
     assert not any(a["isInheritable"] for a in pipeline["attributes"] if a["noteId"] == pipeline["noteId"]), "no label is inheritable (§5.2)"
-    render = etapi.get_note(lib.roles["widget:burnDown"])
-    assert render["type"] == "render" and any(a["name"] == "renderNote" for a in render["attributes"])
-    assert etapi.notes[lib.roles["widget:burnDown:jsx"]]["mime"] == "text/jsx"
-    # Fix round 2: the widget's own JSX gets the same ancestor-scoping substitution
-    # the Pipeline board's searchString already gets, via `views._rendered_jsx`.
-    stored_jsx = etapi.get_content(lib.roles["widget:burnDown:jsx"])
-    assert "__TINKERTUNE_LIBRARY_ID__" not in stored_jsx, "the sentinel must be substituted, never shipped literally"
-    assert f"note.ancestors.noteId = '{lib.library_id}'" in stored_jsx
+    for role in ("widget:burnDown", "widget:nextUp", "widget:bundles"):
+        w = etapi.get_note(lib.roles[role])
+        assert w["type"] == "text" and not any(a["name"] == "renderNote" for a in w["attributes"])
+        assert w.get("childNoteIds", []) == []
+    assert etapi.get_content(lib.roles["widget:burnDown"]).startswith("<table>")
+    assert "Nothing missing" in etapi.get_content(lib.roles["widget:nextUp"])
 
 
 def test_refresh_converges_a_board_shaped_pipeline_to_the_table():
@@ -89,15 +62,30 @@ def test_refresh_converges_a_board_shaped_pipeline_to_the_table():
     assert b.refresh_views() == [], "once converged, nothing is left to repair"
 
 
-def test_refresh_repairs_widget_jsx_if_library_id_substitution_is_corrupted():
+def test_refresh_converts_a_legacy_render_widget_in_place():
+    """The owner's library (`iwILnAKRLFnd`) still holds the first cycle's three `render`
+    notes with a `.jsx` child each. Convert the note itself (same id, same role, same
+    dashboard slot), drop the tool-owned `~renderNote` relation, and archive the orphaned
+    child — never delete it (§2.2; Side Note t6EjUDdcXLht defers deletion to cycle 2)."""
     etapi = FakeEtapi()
     parent, _ = etapi.create_note("root", "P", "text")
     b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
     lib = b.setup(LibrarySpec("L", parent["noteId"]))
-    etapi.put_content(lib.roles["widget:burnDown:jsx"], "export default function() { return <p>stale</p>; }")
+    wid = lib.roles["widget:burnDown"]
+    etapi.patch_note(wid, type="render", mime="")
+    jsx, _ = etapi.create_note(wid, "Burn-down.jsx", "code", "export default function() {}", mime="text/jsx")
+    etapi.create_attribute(jsx["noteId"], "label", "tinkertuneRole", "widget:burnDown:jsx")
+    etapi.create_attribute(jsx["noteId"], "label", "tinkertuneSystem", "")
+    etapi.create_attribute(wid, "relation", "renderNote", jsx["noteId"])
+    etapi.put_content(wid, "")
     assert b.refresh_views() == ["widget:burnDown"]
-    stored_jsx = etapi.get_content(lib.roles["widget:burnDown:jsx"])
-    assert f"note.ancestors.noteId = '{lib.library_id}'" in stored_jsx
+    w = etapi.get_note(wid)
+    assert w["type"] == "text" and w["mime"] == "text/html"
+    assert not any(a["name"] == "renderNote" for a in w["attributes"])
+    assert etapi.get_content(wid).startswith("<table>")
+    assert jsx["noteId"] in etapi.notes, "the orphaned jsx note is archived, never deleted"
+    assert any(a["name"] == "archived" for a in etapi.get_note(jsx["noteId"])["attributes"])
+    assert b.refresh_views() == []
 
 
 def test_quick_links_html_names_every_surface():

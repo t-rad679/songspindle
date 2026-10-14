@@ -46,13 +46,11 @@ notes; every other skill assumes a library and at least one enabled pair already
    Trilium is not on the default `http://localhost:8080/etapi`). This creates the library note
    tree, the tool-owned roles (Songs, Albums, Artists, Containers, Pipeline, the dashboard
    widgets), and writes `TINKERTUNE.md` for this project directory.
-4. **Relay the manual dashboard step from `docs/TRILIUM.md`.** The widget layout and Table
-   view columns are owner arrangement, made once and never touched by the tool again — tell
-   the owner to open the library note, confirm the six dashboard widgets render (Burn-down,
-   Next up, Bundles, Last sync, Validation findings, Quick links), arrange the layout once, and
-   watch for a JSX error mentioning `preact/hooks` on the three live widgets — that specific
-   failure mode is still an open, unresolved item (`docs/TRILIUM.md`'s Fallback section), not
-   something this skill can fix for them.
+4. **Relay the manual dashboard step from `docs/TRILIUM.md`.** Widget layout and Table view
+   columns are owner arrangement, made once and never touched by the tool again — tell the
+   owner to open the library note, confirm the six text widgets are there (Burn-down, Next up,
+   Bundles, Last sync, Validation findings, Quick links; the first three show empty states
+   until the first sync), and arrange the layout once.
 5. **Ask for the first provider** (name, adapter `spotify`|`mixxx`, the role it plays, and the
    container nouns it exposes), then create it:
    ```

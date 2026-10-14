@@ -97,9 +97,9 @@ operations total (0 in the content write-plan, 1 in the dashboard-widget refresh
 (500-record Spotify-shaped playlist against a 300-row Mixxx-shaped library, 150 of them
 shared) — the second sync, over unchanged inputs, is faster and its diff-driven write plan
 (§9.4) applies exactly zero operations; the one remaining operation is the "Last sync"
-dashboard widget rewriting its own embedded timestamp, which is not idempotent by design
-(it reports when sync last ran) and is reported separately rather than folded into the §9.4
-figure.
+dashboard widget rewriting its own embedded timestamp (it reports when sync last ran); the
+other five widgets, Burn-down, Next up and Bundles included, are derived purely from library
+data and report `unchanged` on a second sync.
 
 The live Trilium conformance suite (`tests/conformance/test_trilium_live.py`) never runs
 against fixtures and never runs by accident — it is skipped unless all three of
