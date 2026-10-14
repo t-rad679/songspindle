@@ -141,7 +141,7 @@ Each song note has two children: **Sync details** (`#tinkertuneSystem`, text, re
 
 ### 5.2 Attributes
 
-Every instance carries `~template` to its type's template under `TINKERTUNE/Templates`; the template defines the type's promoted attributes with their types (`number` for scores and counts, `date` for dates), so Table views sort correctly. **No label is inheritable.** Titles are set at creation and never changed; title drift against the provider is reported, as in TuneTracker. Mapped tags are the multi-valued label `tag`, system-owned; owner tags are the multi-valued label `ownerTag`, never written by the tool (§6.3).
+Every instance carries `~template` to its type's template under `TINKERTUNE/Templates`; the template defines the type's promoted attributes with their types (`number` for scores and counts, `date` for dates), so Table views sort correctly. **No label is inheritable.** Titles are set at creation and never changed; title drift against the provider is reported, as in TuneTracker. Mapped tags are the multi-valued label `tag`, system-owned; owner tags are the multi-valued label `ownerTag`, never written by the tool (§6.3). Template definitions are files in the repository (`backends/trilium/templates/<type>.json`, generated from the schema); `setup` copies them in and `setup --refresh-views` re-applies every attribute they declare. (Revision 6.)
 
 ### 5.3 Views and dashboard
 

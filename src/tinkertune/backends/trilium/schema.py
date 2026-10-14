@@ -3,6 +3,7 @@ mark tool-owned notes. Only this package may name a provider's id labels (core/ 
 from __future__ import annotations
 
 from tinkertune.core import values as V
+from tinkertune.backends.trilium import templates as T
 
 ROLE_LABEL = "tinkertuneRole"          # on every tool-owned note except templates (a template's labels are inherited)
 TYPE_LABEL = V.TYPE_LABEL              # "tinkertuneType", on templates → inherited by instances
@@ -10,9 +11,7 @@ LIBRARY_LABEL = "tinkertuneLibrary"
 LOCK_LABEL = "tinkertuneLock"
 SYSTEM_LABEL = V.SYSTEM_LABEL
 
-TEMPLATE_TITLES = {"song": "Song", "album": "Album", "artist": "Artist", "source_container": "Source Container",
-                   "library_container": "Library Container", "provider": "Provider", "pair": "Pair",
-                   "tag_mapping": "Tag Mapping", "crate_rule": "Crate Rule", "binding": "Binding"}
+TEMPLATE_TITLES = T.TITLES
 
 # Task 11 fix: the Pipeline board's searchString used to filter templates out with
 # `#!template` — a search TERM meaning "lacks an owned-or-inherited `template`
@@ -50,9 +49,7 @@ _DEF_TYPE = {V.AttrType.TEXT: "text", V.AttrType.NUMBER: "number", V.AttrType.DA
              V.AttrType.DATETIME: "datetime", V.AttrType.BOOLEAN: "boolean"}
 
 
-def definition(d: V.AttrDef) -> str:
-    """A Trilium promoted-attribute definition string for a SCHEMA attribute."""
-    return f"promoted,{'multi' if d.multi else 'single'},{_DEF_TYPE[d.type]}"
+definition = T.definition
 
 
 # Out-of-band fix `yVsmcktig5ds`: the Pipeline answers "what do I work on next", which is
@@ -102,20 +99,14 @@ WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()}
 
 
 def template_attributes(type_: str, adapters: tuple[str, ...]) -> list[tuple[str, str, str]]:
-    """(attribute type, name, value) for a template note: #template, #tinkertuneType, the promoted
-    definitions for every §6 attribute and relation, and #viewType=table on the collection-like types."""
-    out: list[tuple[str, str, str]] = [("label", "template", ""), ("label", TYPE_LABEL, type_)]
-    defs = list(V.SCHEMA[type_])
+    """The template file's attributes plus the promoted definitions for every configured
+    adapter's id labels (`spotifyTrackId`, …), which depend on the providers in this
+    library and so cannot live in a static file."""
+    out = list(T.load(type_).attributes)
     if type_ in ("song", "album", "artist"):
         for adapter in adapters:
             for name in V.provider_id_labels(adapter):
                 d = V.attr_def(type_, name)
                 if d:
-                    defs.append(d)
-    for d in defs:
-        out.append(("label", f"label:{d.name}", definition(d)))
-    for rel, multi in V.RELATIONS[type_].items():
-        out.append(("label", f"relation:{rel}", f"promoted,{'multi' if multi else 'single'}"))
-    if type_ in ("album", "artist", "source_container", "library_container"):
-        out.append(("label", "viewType", "table"))
+                    out.append(("label", f"label:{d.name}", definition(d)))
     return out

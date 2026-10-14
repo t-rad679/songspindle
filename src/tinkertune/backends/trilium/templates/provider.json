@@ -1,0 +1,68 @@
+{
+ "type": "provider",
+ "title": "Provider",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "provider"
+  ],
+  [
+   "label",
+   "label:providerName",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:adapter",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:roles",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:nouns",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:credentialFile",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:rateLimitPerMinute",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:mixxxlibPath",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:settingsPath",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryRoot",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:beetsConfig",
+   "promoted,single,text"
+  ]
+ ]
+}

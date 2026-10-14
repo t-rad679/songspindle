@@ -1,0 +1,43 @@
+{
+ "type": "binding",
+ "title": "Binding",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "binding"
+  ],
+  [
+   "label",
+   "label:kind",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:sourceItemId",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryItemId",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:note",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "relation:song",
+   "promoted,single"
+  ]
+ ]
+}

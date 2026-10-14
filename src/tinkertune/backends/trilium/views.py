@@ -6,6 +6,7 @@ from importlib import resources
 
 from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
+from tinkertune.backends.trilium import templates as T
 from tinkertune.errors import NoLibraryError
 
 
@@ -70,7 +71,8 @@ def _ensure_template(b, roles: dict[str, str], type_: str, adapters: tuple[str, 
     role = f"template:{type_}"
     if role in roles:
         return roles[role]
-    note, _ = b.c.create_note(roles["templates"], S.TEMPLATE_TITLES[type_], "text", "")
+    t = T.load(type_)
+    note, _ = b.c.create_note(roles["templates"], t.title, t.note_type, t.content)
     for kind, name, value in S.template_attributes(type_, adapters):
         b.c.create_attribute(note["noteId"], kind, name, value)
     roles[role] = note["noteId"]
@@ -165,27 +167,20 @@ def setup_library(b, spec: LibrarySpec) -> str:
     return b.library_id
 
 
-def _refresh_provider_id_labels(b, roles: dict[str, str]) -> list[str]:
-    """The provider-id promoted label definitions (`spotifyTrackId` and friends) are
-    nobody's at `setup()` time (Ruling 29): `setup_library` passes `adapters=()`
-    because no provider notes exist yet when `setup()` first creates the Providers
-    collection, and the caller cannot know the eventual adapter list. The information
-    exists once providers are configured — `list("provider")`'s `adapter` attribute —
-    so derive it here, every refresh, and (re)apply the promoted-attribute-definition
-    labels onto the song/album/artist templates (the three `_PROVIDER_ID_TYPES` in
-    `core/values.py`). Idempotent and additive: an adapter a provider no longer uses
-    is never un-promoted here, same as every other `_ensure_label` in this module
-    (`refresh` only ever repairs what COLLECTION_ROLES/RENDER_WIDGETS currently
-    declare; it does not prune what an owner-driven config change made obsolete)."""
+def _refresh_templates(b, roles: dict[str, str]) -> list[str]:
+    """Re-apply every attribute the template files declare to every template note, plus
+    the provider-id labels derived from the configured adapters (Ruling 29: nobody knows
+    the adapter list at `setup()` time). Additive: an attribute the files no longer
+    declare is never removed here."""
     touched: list[str] = []
     adapters = tuple(sorted({r.attributes["adapter"] for r in b.list("provider") if r.attributes.get("adapter")}))
-    for type_ in ("song", "album", "artist"):
+    for type_ in S.TEMPLATE_TITLES:
         role = f"template:{type_}"
         if role not in roles:
             continue
         note = b.c.get_note(roles[role])
         for kind, name, value in S.template_attributes(type_, adapters):
-            if _ensure_label(b, note, name, value):
+            if kind == "label" and _ensure_label(b, note, name, value):
                 touched.append(role)
     return touched
 
@@ -212,7 +207,7 @@ def refresh(b) -> list[str]:
                 touched.append(role)
             if _ensure_relation(b, b.c.get_note(roles[role]), "renderNote", roles[role + ":jsx"]):
                 touched.append(role)
-    touched.extend(_refresh_provider_id_labels(b, roles))
+    touched.extend(_refresh_templates(b, roles))
     if "widget:quickLinks" in roles:
         html = quick_links_html(roles)
         if b.c.get_content(roles["widget:quickLinks"]) != html:

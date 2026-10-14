@@ -1,0 +1,38 @@
+{
+ "type": "tag_mapping",
+ "title": "Tag Mapping",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "tag_mapping"
+  ],
+  [
+   "label",
+   "label:tagValue",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:enabled",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "relation:container",
+   "promoted,single"
+  ],
+  [
+   "label",
+   "relation:pair",
+   "promoted,single"
+  ]
+ ]
+}

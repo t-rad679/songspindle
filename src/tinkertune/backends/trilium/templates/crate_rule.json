@@ -1,0 +1,83 @@
+{
+ "type": "crate_rule",
+ "title": "Crate Rule",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "crate_rule"
+  ],
+  [
+   "label",
+   "label:crateName",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:criteria",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:matchMode",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:enabled",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:family",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:tagPrefix",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:minSize",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:maxSize",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:namePattern",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:separator",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:members",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:missing",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "relation:generatedCrate",
+   "promoted,single"
+  ]
+ ]
+}

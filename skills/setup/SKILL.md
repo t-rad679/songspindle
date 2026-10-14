@@ -74,8 +74,11 @@ notes; every other skill assumes a library and at least one enabled pair already
    — that the *next* `sync` needs to resolve the container (`wanted_containers()` reads
    `provider`/`containerNoun` straight off the note to build its reference), so all three
    should be set together even though only one of them gates `--add-tag-mapping` itself.
-   Either the owner creates that note themselves in the Trilium UI from the Source Container
-   template, or explain these three attributes so they can set them by hand. Once it exists:
+   The owner creates that note in the Trilium UI under **Source Containers** (the collection
+   applies the Source Container template automatically). The template's full attribute list is
+   the file `src/tinkertune/backends/trilium/templates/source_container.json` in this
+   repository — read it from there rather than describing attributes from memory; the three the
+   owner must fill in are `provider`, `containerNoun` and `containerId`. Once it exists:
    ```
    tinkertune setup --add-tag-mapping container=<containerId> tagValue=<value> pair=<pairId> enabled=true
    ```

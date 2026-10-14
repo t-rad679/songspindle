@@ -1,0 +1,53 @@
+{
+ "type": "artist",
+ "title": "Artist",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "artist"
+  ],
+  [
+   "label",
+   "label:identity",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:artistName",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryCount",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:affinityPoints",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:isTopArtist",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:queuedCount",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "viewType",
+   "table"
+  ]
+ ]
+}

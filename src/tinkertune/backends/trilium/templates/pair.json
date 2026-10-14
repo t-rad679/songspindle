@@ -1,0 +1,63 @@
+{
+ "type": "pair",
+ "title": "Pair",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "tinkertuneType",
+   "pair"
+  ],
+  [
+   "label",
+   "label:pairId",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:enabled",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:sourceNoun",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:sourceContainerId",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryNoun",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryContainerId",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:note",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "relation:sourceProvider",
+   "promoted,single"
+  ],
+  [
+   "label",
+   "relation:libraryProvider",
+   "promoted,single"
+  ]
+ ]
+}
