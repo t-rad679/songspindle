@@ -134,7 +134,7 @@ Per [Trilium Storage Backend](#root/xFj3HNvX7zpe/CHNzgA9VkH5p/Yp8JSyRrUQsz) and 
 ├── Artists                    collection, Table view, children hidden from the tree
 ├── Source Containers          collection; one note per source container
 ├── Library Containers         collection; one note per library container
-└── <widgets>                  dashboard widgets: six text notes the tool rewrites on every sync
+└── <widgets>                  dashboard widgets: six text notes the tool writes (§5.3: five on every sync)
 ```
 
 Each song note has two children: **Sync details** (`#tinkertuneSystem`, text, rewritten whole each sync) and **Links** (`#tinkertuneSystem`, code note, `application/json`, append-only). The Trilium backend renders a song's memberships as relations **and** as **clones** under its album note, each artist note, and every container note it is wanted in or playable in; the backend owns that clone set, and the canonical Songs branch is never removed. Album, artist and container notes are collections with Table view, children hidden from the tree, so they show their cloned songs as a table without showing them in the tree. **The clones are a deliberate second copy of membership** beside the relations: the backend writes both from the same memberships record, and `validate` checks that they agree.
