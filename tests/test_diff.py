@@ -125,3 +125,55 @@ def test_load_container_and_write_read(tmp_path):
     assert snap.identity == "spotify:3QxQjPKOLDbjtJRUEe7VLi" and len(snap.records) == 10
     D.write_diff(paths, "p", {"_meta": {"schema": 2}, "songs": []})
     assert D.read_diff(paths, "p")["_meta"]["schema"] == 2
+
+
+def _lib_snap(identity: str, rows: list[tuple[str, str]]) -> D.ContainerSnap:
+    """A library container holding `rows` as (item_id, filetype), all one recording."""
+    records = [{"provider": "mixxx", "provider_item_id": i, "isrc": None, "title": "Dizzy Spell",
+                "artists": [{"name": "Lsdream", "provider_artist_id": None}], "album": None,
+                "duration_ms": 200000, "added_at": "2026-01-01T00:00:00Z", "position": n,
+                "local_path": f"/music/{i}.{ft}", "filetype": ft, "bpm": 140.0, "key": "Am"}
+               for n, (i, ft) in enumerate(rows, start=1)]
+    return D.ContainerSnap(identity=identity, role="library", provider="mixxx", noun="crate",
+                           container_id=identity.split(":", 1)[1], name=identity, meta={},
+                           records=records, content_hash="h", fetched_at="2026-01-01T00:00:00Z",
+                           tag_values=(), is_pair_source=False)
+
+
+def _ident(snap: D.ContainerSnap) -> str:
+    # An empty source container: this is about the library-only tail, but
+    # `compute_pair_diff` reads `wanted[0].provider` for the score basis.
+    src = D.ContainerSnap(identity="spotify:empty", role="source", provider="spotify", noun="playlist",
+                          container_id="empty", name="empty", meta={}, records=[], content_hash="h",
+                          fetched_at="2026-01-01T00:00:00Z", tag_values=(), is_pair_source=True)
+    doc = D.compute_pair_diff("p", [src], snap, {}, {}, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None)
+    lib_only = [e for e in doc["songs"] if e["direction"] == "library_only"]
+    assert len(lib_only) == 1, f"expected one collapsed recording, got {len(lib_only)}"
+    return lib_only[0]["identity"]
+
+
+def test_duplicate_format_group_takes_the_mp3_id_as_its_identity():
+    """Owner decision 2026-10-14: the MP3 row represents a recording held in several
+    formats, because some Pioneer CDJs cannot play FLAC. Lowest-id alone would pick
+    the FLAC here (993 < 1007)."""
+    assert _ident(_lib_snap("mixxx:*", [("993", "flac"), ("1007", "mp3")])) == "mixxx:1007"
+
+
+def test_two_containers_holding_different_subsets_of_one_format_group_agree_on_identity():
+    """The defect the MP3 preference was introduced to fix, observed on the owner's
+    real library as 52 duplicate song notes. `lib_entry` derives identity from the
+    lowest item id IN THE GROUP AS THIS CONTAINER SEES IT, so a whole-library
+    container holding {993 flac, 1007 mp3} picked `mixxx:993` while a crate holding
+    only {1007 mp3} picked `mixxx:1007` — one recording, two permanent notes, and
+    invisible to `validate` because neither has an ISRC to collide on. Ranking the
+    format first makes the choice a property of the row, not of the subset."""
+    whole = _ident(_lib_snap("mixxx:*", [("993", "flac"), ("1007", "mp3")]))
+    crate = _ident(_lib_snap("mixxx:1", [("1007", "mp3")]))
+    assert whole == crate == "mixxx:1007"
+
+
+def test_a_format_group_with_no_mp3_still_falls_back_to_lowest_id():
+    """Ruling 150's arbitrariness is narrowed, not removed: with no MP3 the choice is
+    still lowest id, and two containers holding different subsets can still disagree.
+    Pinned so the limitation is a decision on record rather than a surprise."""
+    assert _ident(_lib_snap("mixxx:*", [("816", "flac"), ("774", "aiff")])) == "mixxx:774"
