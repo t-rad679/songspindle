@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import pytest
 from tinkertune.config.selection import DEFAULT_ETAPI_URL, Flags, select
@@ -100,3 +101,49 @@ def test_setup_counts_as_read_only_for_selection(tmp_path):
     assert s.step == 3
     s = select(Flags(), tmp_path, {}, _probe_with([]), writing=False, allow_none=True)
     assert s.step == 4 and s.backend is None
+
+
+def test_step_3_probes_the_url_from_the_environment(tmp_path, monkeypatch):
+    """§3 describes `etapi_url` as varying by machine, but only step 2 could express
+    that — step 3 probed the `DEFAULT_ETAPI_URL` constant, so on a host whose Trilium
+    is not on 8080 the marker-less path could never find a library and §3's promise
+    that step 3 "serves read-only commands and `setup`" was unreachable. Observed on
+    the owner's machine, whose Trilium listens on 37840: every command outside the
+    checkout exited 3."""
+    seen = []
+
+    def probe(url, token):
+        seen.append(url)
+        return [("lib9", "TinkerTune Library")]
+
+    monkeypatch.setenv("TINKERTUNE_ETAPI_TOKEN", "tok")
+    monkeypatch.setenv("TINKERTUNE_ETAPI_URL", "http://localhost:37840/etapi")
+    s = select(Flags(), tmp_path, os.environ, probe, writing=False)
+    assert seen == ["http://localhost:37840/etapi"]
+    assert s.step == 3 and s.etapi_url == "http://localhost:37840/etapi"
+
+
+def test_step_3_falls_back_to_the_constant_when_the_variable_is_unset_or_blank(tmp_path, monkeypatch):
+    seen = []
+
+    def probe(url, token):
+        seen.append(url)
+        return [("lib9", "x")]
+
+    monkeypatch.setenv("TINKERTUNE_ETAPI_TOKEN", "tok")
+    monkeypatch.delenv("TINKERTUNE_ETAPI_URL", raising=False)
+    select(Flags(), tmp_path, os.environ, probe, writing=False)
+    monkeypatch.setenv("TINKERTUNE_ETAPI_URL", "   ")
+    select(Flags(), tmp_path, os.environ, probe, writing=False)
+    assert seen == [DEFAULT_ETAPI_URL, DEFAULT_ETAPI_URL]
+
+
+def test_the_unreachable_message_names_the_url_actually_probed(tmp_path, monkeypatch):
+    """The error told the owner to check 8080 even when it had probed somewhere else,
+    which is the one line they have to act on."""
+    from tinkertune.errors import NoLibraryError
+
+    monkeypatch.setenv("TINKERTUNE_ETAPI_TOKEN", "tok")
+    monkeypatch.setenv("TINKERTUNE_ETAPI_URL", "http://localhost:37840/etapi")
+    with pytest.raises(NoLibraryError, match="37840"):
+        select(Flags(), tmp_path, os.environ, lambda u, t: [], writing=False)

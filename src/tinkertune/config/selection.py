@@ -11,6 +11,7 @@ from tinkertune.errors import BackendUnreachable, CapabilityUnsupported, NoLibra
 DEFAULT_ETAPI_URL = "http://localhost:8080/etapi"
 DEFAULT_TOKEN_FILE = Path("~/.config/tinkertune/etapi-token").expanduser()
 TOKEN_ENV = "TINKERTUNE_ETAPI_TOKEN"
+URL_ENV = "TINKERTUNE_ETAPI_URL"
 NO_MARKER_MESSAGE = "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
 
 Probe = Callable[[str, str], list[tuple[str, str]]]
@@ -32,6 +33,20 @@ class Selection:
     etapi_url: str | None
     etapi_token_file: str | None   # path; None when the token came from the environment
     etapi_token: str | None        # only set at step 3 (from env or default file)
+
+
+def default_url(env: Mapping[str, str]) -> str:
+    """The ETAPI URL to use when no marker names one: `$TINKERTUNE_ETAPI_URL`, else
+    `DEFAULT_ETAPI_URL`.
+
+    §3 describes `etapi_url` as varying by machine -- "`http://localhost:8080/etapi`
+    while Trilium runs on this machine and the sync server's URL once it moves to the
+    desktop" -- but only step 2 could express that, because it reads the URL out of
+    the marker. Step 3 probed the constant, so on any host whose Trilium is not on
+    8080 the marker-less path could never find a library, and §3's promise that step 3
+    "serves read-only commands and `setup`" was unreachable there. The token already
+    had `$TINKERTUNE_ETAPI_TOKEN`; this is the missing half of that pair."""
+    return (env.get(URL_ENV) or "").strip() or DEFAULT_ETAPI_URL
 
 
 def default_token(env: Mapping[str, str]) -> str | None:
@@ -60,10 +75,11 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
         raise NoLibraryError(NO_MARKER_MESSAGE)
     # step 3: the default Trilium
     token = default_token(env)
+    url = default_url(env)
     candidates: list[tuple[str, str]] = []
     if token:
         try:
-            candidates = probe(DEFAULT_ETAPI_URL, token)
+            candidates = probe(url, token)
         except BackendUnreachable:
             candidates = []
     if candidates:
@@ -71,9 +87,9 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
             raise NoLibraryError("several TinkerTune libraries are labelled #tinkertuneLibrary; pass one with `setup --write-marker`:",
                                  choices=tuple(f"{nid}: {title}" for nid, title in candidates))
         nid, _ = candidates[0]
-        return Selection(3, "trilium", None, None, nid, DEFAULT_ETAPI_URL, str(DEFAULT_TOKEN_FILE) if not env.get(TOKEN_ENV) else None, token)
+        return Selection(3, "trilium", None, None, nid, url, str(DEFAULT_TOKEN_FILE) if not env.get(TOKEN_ENV) else None, token)
     if allow_none:
         return Selection(4, None, None, None, None, None, None, token)
     raise NoLibraryError("no TinkerTune library found: no TINKERTUNE.md here and no #tinkertuneLibrary note reachable at "
-                         f"{DEFAULT_ETAPI_URL}; set up Trilium or an Obsidian vault with `tinkertune setup`",
+                         f"{url}; set up Trilium or an Obsidian vault with `tinkertune setup`",
                          choices=("set up Trilium", "set up an Obsidian vault"))

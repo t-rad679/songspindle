@@ -17,7 +17,7 @@ from tinkertune.backends.trilium.etapi import parse_version
 from tinkertune.backends.trilium import schema as S
 from tinkertune.cli._context import open_session
 from tinkertune.config import marker as M
-from tinkertune.config.selection import DEFAULT_ETAPI_URL, DEFAULT_TOKEN_FILE, TOKEN_ENV, Selection
+from tinkertune.config.selection import DEFAULT_ETAPI_URL, DEFAULT_TOKEN_FILE, TOKEN_ENV, Selection, default_url
 from tinkertune.core import features as F
 from tinkertune.core import values as V
 from tinkertune.errors import NoLibraryError, UsageError
@@ -115,7 +115,12 @@ def _existing_library_under(backend: TriliumBackend, parent_id: str) -> str | No
 
 def _trilium_selection(cwd: Path, library_id: str | None, etapi_url: str | None, etapi_token_file: str | None) -> Selection:
     token_file, token = _resolve_token(etapi_token_file)
-    return Selection(1, "trilium", cwd, None, library_id, etapi_url or DEFAULT_ETAPI_URL, token_file, token)
+    # `--etapi-url` wins, then `$TINKERTUNE_ETAPI_URL`, then the constant — the same
+    # order `config/selection.default_url` uses for step 3, so the URL `setup` bakes
+    # into TINKERTUNE.md is the one the marker-less path would have found. Without
+    # this an owner whose Trilium is not on 8080 has to pass `--etapi-url` to every
+    # `setup` invocation or silently write a marker pointing at nothing.
+    return Selection(1, "trilium", cwd, None, library_id, etapi_url or default_url(os.environ), token_file, token)
 
 
 def _warn_if_old(version: str | None) -> None:
