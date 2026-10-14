@@ -9,13 +9,14 @@ from tinkertune.backends.interface import (REQUIRED_ROLES, Library, LibrarySpec,
                                            StorageBackend)
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token  # noqa: F401 (read_token re-exported)
+from tinkertune.config.titles import config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
 from tinkertune.core.links import normalize_url
 from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
-from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError
+from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError, UsageError
 
 
 def _q(s: str) -> str:
@@ -376,7 +377,9 @@ class TriliumBackend(StorageBackend):
                 # the owner's edit is reported, never silently dropped.
                 unreadable.append(name)
         rels = {name: tuple(a["value"] for a in owned if a["type"] == "relation" and a["name"] == name) for name in V.RELATIONS[type_]}
-        identity = attrs.get(V.IDENTITY_LABEL, note["title"])
+        identity = attrs.get(V.IDENTITY_LABEL) if type_ in V.CONTENT_TYPES else (V.config_identity(type_, attrs, rels) or note["title"])
+        if identity is None:
+            identity = note["title"]
         self._identity[note["noteId"]] = (type_, identity)
         mem = Memberships()
         if type_ in V.CONTENT_TYPES:
@@ -455,10 +458,10 @@ class TriliumBackend(StorageBackend):
 
     def find(self, type_: str, identity: str) -> Record | None:
         if type_ in V.CONFIG_TYPES:
-            # Config types carry no `identity` attribute in SCHEMA at all (`_record`
-            # falls back to the note's title for them, same as `create_config`'s
-            # idempotency guard) — the `#identity=` search below cannot find them.
-            nid = self._find_config_by_title(type_, identity)
+            # Config types carry no `identity` attribute in SCHEMA at all — their
+            # identity is their natural key (`core/values.CONFIG_KEYS`), not a label the
+            # `#identity=` search below could match.
+            nid = self._find_config(type_, identity)
             return self._record(self.c.get_note(nid), type_) if nid else None
         # No `#!template` term — see `list()`/`_load_roles`. A template-definition note
         # never owns an `identity` label at all, so the owned-identity re-check below
@@ -1021,29 +1024,43 @@ class TriliumBackend(StorageBackend):
         return self._lock_label()[1]
 
     # ── config ──
-    def _find_config_by_title(self, type_: str, title: str) -> str | None:
-        # No `#!template` term — see `list()`/`_load_roles`. Scope by `ancestor=
-        # self.library_id`, exactly as `list()`/`find()` do — NOT by the narrower
-        # per-type collection role (`roles["providers"]`, …). Confirmed live against a
-        # real Trilium: `ancestorNoteId` scoped to a collection note that was itself
-        # created moments earlier in the same burst does not yet see a child created
-        # right after it (the ancestor-closure index lags independently of the
-        # attribute index), while the same search scoped to the library note — created
-        # earlier still — finds it immediately. `FakeEtapi` has no such lag, so this
-        # only surfaced on the live conformance run.
+    def _config_identity_of(self, note: dict, type_: str) -> str:
+        attrs = {a["name"]: a["value"] for a in self._owned(note) if a["type"] == "label"}
+        rels = {name: tuple(a["value"] for a in self._relations(note, name)) for name in V.RELATIONS[type_]}
+        return V.config_identity(type_, attrs, rels) or note["title"]
+
+    def _find_config(self, type_: str, identity: str) -> str | None:
+        # Scoped by `ancestor=self.library_id`, never the per-type collection: a
+        # collection created moments earlier is not yet in the ancestor-closure index
+        # (confirmed live), while the library note is. Parent check keeps the match
+        # inside the collection anyway.
         home = self.roles[S.TYPE_COLLECTION[type_]]
         for n in self._search(f"#{S.TYPE_LABEL}={type_}", ancestor=self.library_id, fast=True):
-            if n["title"] == title and home in n.get("parentNoteIds", []):
+            if self._owns_template_label(n) or home not in n.get("parentNoteIds", []):
+                continue
+            if self._config_identity_of(n, type_) == identity:
                 return n["noteId"]
         return None
 
-    def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
-        # Config types carry no `identity` attribute in SCHEMA, so idempotency (§2.11:
-        # re-running `setup` must not duplicate every provider/pair note) is guarded by
-        # title instead (contract amendment 6) — unlike every other create, which is
-        # guarded by identity via `find()`.
-        existing = self._find_config_by_title(type_, title)
+    def _relation_names(self, relations: dict[str, str]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for rel, nid in relations.items():
+            n = self.c.get_note(nid)
+            pn = self._labels(n, "providerName")
+            out[rel] = pn[0]["value"] if pn else n["title"]
+        return out
+
+    def create_config(self, type_: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        # Out-of-band fix FQXWvRNK3ZMr (supersedes contract amendment 6): idempotency is
+        # guarded by the type's natural key, and the title is a name the tool owns.
+        identity = V.config_identity(type_, attributes, {k: (v,) for k, v in relations.items()})
+        if identity is None:
+            raise UsageError(f"{type_} needs {' and '.join(V.CONFIG_KEYS[type_])}")
+        title = config_title(type_, attributes, self._relation_names(relations))
+        existing = self._find_config(type_, identity)
         if existing is not None:
+            if self.c.get_note(existing)["title"] != title:
+                self.c.patch_note(existing, title=title)
             return existing
         note, _ = self.c.create_note(self.roles[S.TYPE_COLLECTION[type_]], title, "text", "")
         nid = note["noteId"]
@@ -1067,7 +1084,7 @@ class TriliumBackend(StorageBackend):
         # as it created the ~30 tool-owned notes — do NOT re-derive it by searching
         # `ancestor=self.library_id`. During `setup()` the library note is the NEWEST
         # note in the whole tree; this is exactly the ancestor-closure search lag
-        # confirmed live for `create_config` (`_find_config_by_title`'s fix), except
+        # confirmed live for `create_config` (`_find_config`'s fix), except
         # here it is unconditional, not a timing coincidence: searching for something
         # this very process just created, scoped to an ancestor it ALSO just created,
         # reproduced `NoLibraryError` right after a successful setup, and — because

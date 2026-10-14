@@ -105,7 +105,7 @@ def test_refresh_promotes_provider_id_labels_once_a_provider_exists():
     lib = b.setup(LibrarySpec("L", parent["noteId"]))
     song_tmpl_before = etapi.get_note(lib.roles["template:song"])
     assert not any(a["name"] == "label:spotifyTrackId" for a in song_tmpl_before["attributes"])
-    b.create_config("provider", "Spotify", {"providerName": "Spotify", "adapter": "spotify", "roles": ["source"],
+    b.create_config("provider", {"providerName": "Spotify", "adapter": "spotify", "roles": ["source"],
                                             "nouns": ["playlist"]}, {})
     assert b.refresh_views() == ["template:album", "template:artist", "template:song"]
     assert b.refresh_views() == [], "once promoted, a second refresh has nothing left to repair"

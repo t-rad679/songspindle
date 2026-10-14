@@ -19,12 +19,12 @@ def fake_project(tmp_path: Path, caps: frozenset[Capability] | None = None, prov
     b.setup(LibrarySpec("Test Library", None))
     if providers:
         b.open()
-        sp = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+        sp = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                     "nouns": ["playlist"], "credentialFile": str(tmp_path / "spotify.json")}, {})
-        mx = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+        mx = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                                   "nouns": ["crate", "playlist", "library"], "mixxxlibPath": "mixxxlib",
                                                   "libraryRoot": str(tmp_path / "music"), "beetsConfig": str(tmp_path / "beets.yaml")}, {})
-        b.create_config("pair", "world-bass", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist",
+        b.create_config("pair", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist",
                                                "sourceContainerId": "3QxQjPKOLDbjtJRUEe7VLi", "libraryNoun": "crate", "libraryContainerId": "1"},
                         {"sourceProvider": sp, "libraryProvider": mx})
     caps_yaml = "".join(f"  - {c.value}\n" for c in sorted(caps, key=lambda c: c.value))

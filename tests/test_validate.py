@@ -2,6 +2,7 @@ import json
 import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core.features import Capability
+from tinkertune.errors import UsageError
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -93,9 +94,15 @@ def test_without_multi_parent_no_clone_checks(tmp_path):
 def test_config_findings(synced):
     b = _b(synced)
     sp = next(p for p in b.list("provider") if p.attributes["providerName"] == "spotify")
-    b.create_config("pair", "wrong", {"pairId": "wrong", "enabled": False, "sourceNoun": "playlist", "sourceContainerId": "x", "libraryNoun": "crate",
+    b.create_config("pair", {"pairId": "wrong", "enabled": False, "sourceNoun": "playlist", "sourceContainerId": "x", "libraryNoun": "crate",
                                       "libraryContainerId": "1"}, {"sourceProvider": sp.note_id, "libraryProvider": sp.note_id})
-    b.create_config("tag_mapping", "orphan", {"tagValue": "x", "enabled": True}, {})
+    with pytest.raises(UsageError):
+        b.create_config("tag_mapping", {"tagValue": "x", "enabled": True}, {})          # no container: no key, refused
+    # the orphan mapping the old title-keyed note could be: no ~container at all, so
+    # `config/records.py` reports it as a config-problem (needs ~container and tagValue).
+    orphan = b._new("orphan", b.roles["tagMappings"])
+    orphan.relations.append(("template", b.roles["template:tag_mapping"]))
+    b._save()
     code, checks, _ = _checks(synced)
     assert "pair-role" in checks and "config-problem" in checks
 
@@ -133,7 +140,7 @@ def test_stale_tag_from_disabled_tag_mapping_is_reported(synced):
     sp = next(p for p in b.list("provider") if p.attributes["providerName"] == "spotify")
     pair = next(p for p in b.list("pair") if p.attributes["pairId"] == "world-bass")
     src_container = next(c for c in b.list("source_container") if c.attributes["providerRole"] == "source")
-    b.create_config("tag_mapping", "loved", {"tagValue": "loved", "enabled": True},
+    b.create_config("tag_mapping", {"tagValue": "loved", "enabled": True},
                     {"container": src_container.note_id, "pair": pair.note_id})
     song = b.list("song")[0]
     n = b.notes[song.note_id]
@@ -167,7 +174,7 @@ def test_stale_mapped_tag_when_pair_disabled_but_mapping_still_enabled(synced):
     b = _b(synced)
     pair = next(p for p in b.list("pair") if p.attributes["pairId"] == "world-bass")
     src_container = next(c for c in b.list("source_container") if c.attributes["providerRole"] == "source")
-    b.create_config("tag_mapping", "loved2", {"tagValue": "loved2", "enabled": True},
+    b.create_config("tag_mapping", {"tagValue": "loved2", "enabled": True},
                     {"container": src_container.note_id, "pair": pair.note_id})
     song = b.list("song")[0]
     n = b.notes[song.note_id]

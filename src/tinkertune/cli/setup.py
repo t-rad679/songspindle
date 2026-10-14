@@ -255,7 +255,7 @@ def setup(
         name = values.get("providerName")
         if not name:
             raise UsageError("--add-provider needs providerName=<name>")
-        note_id = s.backend.create_config("provider", str(name), _typed_attrs("provider", values), {})
+        note_id = s.backend.create_config("provider", _typed_attrs("provider", values), {})
         typer.echo(f"provider: {name} [{note_id}]")
         did_something = True
 
@@ -273,7 +273,7 @@ def setup(
             if prov is None:
                 raise UsageError(f"no provider named {name!r}; known: {', '.join(sorted(s.config.providers)) or 'none'}")
             relations[role] = prov.note_id
-        note_id = s.backend.create_config("pair", str(pair_id), _typed_attrs("pair", values), relations)
+        note_id = s.backend.create_config("pair", _typed_attrs("pair", values), relations)
         typer.echo(f"pair: {pair_id} [{note_id}]")
         did_something = True
 
@@ -294,7 +294,7 @@ def setup(
             relations["pair"] = pair.note_id
         tag_value = values.get("tagValue", "")
         note_title = f"{container.title} → {tag_value}"
-        note_id = s.backend.create_config("tag_mapping", note_title, _typed_attrs("tag_mapping", values), relations)
+        note_id = s.backend.create_config("tag_mapping", _typed_attrs("tag_mapping", values), relations)
         typer.echo(f"tag mapping: {note_title} [{note_id}]")
         did_something = True
 

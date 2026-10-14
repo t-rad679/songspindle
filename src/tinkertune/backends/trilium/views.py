@@ -6,6 +6,7 @@ from importlib import resources
 
 from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
+from tinkertune.config.titles import canonical_config_titles
 from tinkertune.errors import NoLibraryError
 
 
@@ -198,4 +199,8 @@ def refresh(b) -> list[str]:
         if b.c.get_content(roles["widget:quickLinks"]) != html:
             b.c.put_content(roles["widget:quickLinks"], html)
             touched.append("widget:quickLinks")
+    for nid, (_type, current, want) in canonical_config_titles(b).items():
+        if current != want:
+            b.c.patch_note(nid, title=want)
+            touched.append(f"config:{nid}")
     return sorted(set(touched))

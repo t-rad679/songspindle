@@ -119,12 +119,12 @@ def _setup_timing_project(tmp_path) -> Path:
     root = fake_project(tmp_path, providers=False)
     b = FakeBackend(path=root / "state" / "fake.json")
     b.open()
-    sp = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    sp = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                  "nouns": ["playlist"]}, {})
-    mx = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+    mx = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                                "nouns": ["library"], "mixxxlibPath": "mixxxlib",
                                                "libraryRoot": str(tmp_path / "music"), "beetsConfig": str(tmp_path / "beets.yaml")}, {})
-    b.create_config("pair", "timing", {"pairId": "timing", "enabled": True, "sourceNoun": "playlist",
+    b.create_config("pair", {"pairId": "timing", "enabled": True, "sourceNoun": "playlist",
                                        "sourceContainerId": PLAYLIST_CONTAINER_ID, "libraryNoun": "library", "libraryContainerId": "*"},
                     {"sourceProvider": sp, "libraryProvider": mx})
     return root

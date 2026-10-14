@@ -51,11 +51,11 @@ def test_malformed_note_attribute_is_reported_not_raised(tmp_path):
     b = FakeBackend(path=tmp_path / "fake.json")
     b.setup(LibrarySpec("Test Library", None))
     b.open()
-    good_id = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+    good_id = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                                      "nouns": ["crate", "playlist", "library"]}, {})
-    bad_id = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    bad_id = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                       "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
-    b.corrupt_attribute(Ref("provider", "Spotify"), "rateLimitPerMinute", "thirty")   # the owner's hand-edit
+    b.corrupt_attribute(Ref("provider", "spotify"), "rateLimitPerMinute", "thirty")   # the owner's hand-edit
 
     providers = b.list("provider")   # must not raise, and must not drop or corrupt the OTHER note
 

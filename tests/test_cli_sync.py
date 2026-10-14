@@ -135,7 +135,7 @@ def test_mapping_container_songs_are_wanted_tagged_and_queued(project):
     white = Ref("source_container", "spotify:white")
     b.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source", "containerNoun": "playlist",
                                              "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
-    b.create_config("tag_mapping", "white", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})
+    b.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})
     run(["fetch"], project)
     code, out, err = run(["sync"], project)
     assert code == 0, err

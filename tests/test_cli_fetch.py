@@ -40,7 +40,7 @@ def test_fetch_includes_tag_mapping_containers(tmp_path):
     white = Ref("source_container", "spotify:white")
     b.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source", "containerNoun": "playlist",
                                              "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
-    b.create_config("tag_mapping", "white", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})
+    b.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})
     code, out, err = run(["fetch", "--role", "source"], root)
     # white.json (Task 18) replaces the old 2-record slice of playlist.json with a
     # committed 3-record fixture, so the "White" container now reports 3 records.

@@ -11,12 +11,13 @@ from typing import Any
 
 from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, Library, LibrarySpec, LinksDoc,
                                            LockInfo, PlanObserver, StorageBackend)
+from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
 from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships,
                                   SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
-from tinkertune.errors import LockedError, NoLibraryError
+from tinkertune.errors import LockedError, NoLibraryError, UsageError
 
 ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceContainers": "source_container",
               "libraryContainers": "library_container", "providers": "provider", "pairs": "pair", "tagMappings": "tag_mapping",
@@ -106,8 +107,7 @@ class FakeBackend(StorageBackend):
                 t = template_type.get(tid)
                 if t is None:
                     continue
-                ident = n.label_values(V.IDENTITY_LABEL)
-                self._identity_index[(t, ident[0] if ident else n.title)] = n.note_id
+                self._identity_index[(t, self._record(n, t).identity)] = n.note_id
 
     # ── primitives ──
     def _new(self, title: str, parent: str | None, type_: str = "text", mime: str = "text/html", content: str = "",
@@ -230,7 +230,8 @@ class FakeBackend(StorageBackend):
             c = self.notes[cid]
             if c.label_values(V.SYSTEM_LABEL):
                 children[c.title] = c.note_id
-        return Record(type=type_, identity=attrs.get(V.IDENTITY_LABEL, n.title), note_id=n.note_id, title=n.title, attributes=attrs,
+        identity = attrs.get(V.IDENTITY_LABEL, n.title) if type_ in V.CONTENT_TYPES else (V.config_identity(type_, attrs, rels) or n.title)
+        return Record(type=type_, identity=identity, note_id=n.note_id, title=n.title, attributes=attrs,
                       memberships=mem, relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
                       system_children=children, inheritable_labels=tuple(l[0] for l in n.labels if l[2]),
                       has_template=bool(n.relation_targets("template")), unreadable=tuple(unreadable))
@@ -265,9 +266,6 @@ class FakeBackend(StorageBackend):
         return sorted((self._record(self.notes[nid], type_) for nid in ids), key=lambda r: (r.identity, r.note_id))
 
     def find(self, type_: str, identity: str) -> Record | None:
-        # `_identity_index` falls back to the note's title for a config type (provider,
-        # pair, …), which has no `identity` attr in SCHEMA at all — see `_rebuild_indexes`
-        # and `_create`/`create_config`, which populate it the same way.
         note_id = self._identity_index.get((type_, identity))
         if note_id is None or note_id in self._hidden_from_find:
             return None
@@ -756,6 +754,10 @@ class FakeBackend(StorageBackend):
             if n.label_values("viewType") != [want]:
                 self._set_label(n, "viewType", want)
                 touched.append(role)
+        for nid, (_type, current, want) in canonical_config_titles(self).items():
+            if current != want:
+                self.notes[nid].title = want
+                touched.append(f"config:{nid}")
         self._save()
         return touched
 
@@ -790,20 +792,30 @@ class FakeBackend(StorageBackend):
     def lock_status(self) -> LockInfo | None:
         return self._lock_label()
 
-    def create_config(self, type_: str, title: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
-        # Config types have no `identity` attr in SCHEMA, so `find()` resolves them by
-        # title (via `_record()`'s fallback). Guard this the same way every other create
-        # is guarded, or re-running `setup` duplicates every provider/pair/mapping note
-        # (§2.11: idempotent under interruption).
-        existing = self.find(type_, title)
+    def create_config(self, type_: str, attributes: dict[str, Any], relations: dict[str, str]) -> str:
+        identity = V.config_identity(type_, attributes, {k: (v,) for k, v in relations.items()})
+        if identity is None:
+            raise UsageError(f"{type_} needs {' and '.join(V.CONFIG_KEYS[type_])}")
+        names = {}
+        for rel, nid in relations.items():
+            target = self.notes.get(nid)
+            if target is None:
+                continue  # a relation target that doesn't resolve to a real note yet: title falls back to "?"
+            pn = target.label_values("providerName")
+            names[rel] = pn[0] if pn else target.title
+        title = config_title(type_, attributes, names)
+        existing = self.find(type_, identity)
         if existing:
+            if self.notes[existing.note_id].title != title:
+                self.notes[existing.note_id].title = title
+                self._save()
             return existing.note_id
         n = self._new(title, self.roles[TYPE_ROLES[type_]])
         n.relations.append(("template", self.roles[f"template:{type_}"]))
         self._write_attrs(n, type_, attributes, None)
-        self._identity_index[(type_, title)] = n.note_id
         for rel, target in relations.items():
             n.relations.append((rel, target))
+        self._identity_index[(type_, identity)] = n.note_id
         if type_ == "provider":
             self._known_adapters_cache = None  # Defect C: a freshly configured adapter must be seen, not stale-cached
         self._save()

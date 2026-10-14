@@ -15,14 +15,14 @@ def backend():
     b = FakeBackend()
     b.setup(LibrarySpec("L", None))
     b.open()
-    sp = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"], "nouns": ["playlist"],
+    sp = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"], "nouns": ["playlist"],
                                                 "credentialFile": "~/.spotify.json"}, {})
-    mx = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+    mx = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                               "nouns": ["crate", "playlist", "library"], "libraryRoot": "/music", "beetsConfig": "~/.config/beets/config.yaml"}, {})
-    b.create_config("pair", "world-bass", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl1",
+    b.create_config("pair", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl1",
                                            "libraryNoun": "crate", "libraryContainerId": "1", "note": "look-alike: 'World Bass (old)'"},
                     {"sourceProvider": sp, "libraryProvider": mx})
-    b.create_config("pair", "disabled", {"pairId": "disabled", "enabled": False, "sourceNoun": "playlist", "sourceContainerId": "pl0",
+    b.create_config("pair", {"pairId": "disabled", "enabled": False, "sourceNoun": "playlist", "sourceContainerId": "pl0",
                                          "libraryNoun": "library", "libraryContainerId": "*"}, {"sourceProvider": sp, "libraryProvider": mx})
     return b
 
@@ -50,7 +50,7 @@ def test_two_enabled_pairs_need_an_explicit_id(backend):
     cfg = load_config(backend)
     sp = cfg.providers["spotify"].note_id
     mx = cfg.providers["mixxx"].note_id
-    backend.create_config("pair", "second", {"pairId": "second", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl2",
+    backend.create_config("pair", {"pairId": "second", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl2",
                                              "libraryNoun": "library", "libraryContainerId": "*"}, {"sourceProvider": sp, "libraryProvider": mx})
     cfg = load_config(backend)
     with pytest.raises(UsageError):
@@ -58,7 +58,7 @@ def test_two_enabled_pairs_need_an_explicit_id(backend):
 
 
 def test_bad_pair_is_a_problem_not_a_crash(backend):
-    backend.create_config("pair", "broken", {"pairId": "broken", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "x",
+    backend.create_config("pair", {"pairId": "broken", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "x",
                                              "libraryNoun": "crate", "libraryContainerId": "1"}, {})
     cfg = load_config(backend)
     assert "broken" not in cfg.pairs and any("broken" in p for p in cfg.problems)
@@ -71,9 +71,9 @@ def test_tag_mappings_and_wanted_containers(backend):
     backend.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source",
                                                    "containerNoun": "playlist", "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
     wnote = backend.find("source_container", white.identity).note_id
-    backend.create_config("tag_mapping", "white → color/white", {"tagValue": "color/white", "enabled": True},
+    backend.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True},
                           {"container": wnote, "pair": pair.note_id})
-    backend.create_config("tag_mapping", "blue (disabled)", {"tagValue": "color/blue", "enabled": False}, {"container": wnote})
+    backend.create_config("tag_mapping", {"tagValue": "color/blue", "enabled": False}, {"container": wnote})
     cfg = load_config(backend)
     assert len(cfg.tag_mappings) == 2
     wc = wanted_containers(cfg, pair, backend.list("source_container"))
@@ -95,9 +95,9 @@ def test_unreadable_tag_mapping_enabled_is_not_dropped_from_wanted_containers(ba
     backend.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source",
                                                    "containerNoun": "playlist", "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
     wnote = backend.find("source_container", white.identity).note_id
-    backend.create_config("tag_mapping", "white → color/white", {"tagValue": "color/white", "enabled": True},
+    backend.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True},
                           {"container": wnote, "pair": pair.note_id})
-    backend.corrupt_attribute(Ref("tag_mapping", "white → color/white"), "enabled", "maybe")
+    backend.corrupt_attribute(Ref("tag_mapping", f"{wnote}|color/white"), "enabled", "maybe")
 
     cfg = load_config(backend)
     assert len(cfg.tag_mappings) == 1
@@ -124,7 +124,10 @@ def test_unreadable_pair_enabled_is_dropped_from_enabled_pairs(backend):
         "a pair's `enabled` gates no removal, so an unreadable value must not silently re-enable it"
     )
     assert pair not in cfg.enabled_pairs()
-    assert any("enabled" in p and "world-bass" in p for p in cfg.problems), (
+    # The problem message names the pair by its (now canonical, tool-owned) title, not
+    # its pairId identity — `_pair_enabled` reports `r.title`, and the title is
+    # "World-bass: Spotify playlist → Mixxx crate" (only the first letter capped).
+    assert any("enabled" in p and "World-bass" in p for p in cfg.problems), (
         "still reported, via tinkertune validate, naming the pair and the unreadable flag"
     )
 
@@ -132,9 +135,9 @@ def test_unreadable_pair_enabled_is_dropped_from_enabled_pairs(backend):
 def test_never_written_pair_enabled_still_defaults_to_disabled(backend):
     # Distinguishes the two input cases: never written (no sane default violated —
     # there is nothing to misread) stays disabled, unlike written-but-unreadable above.
-    backend.create_config("pair", "never-flipped-on", {"pairId": "never-flipped-on", "sourceNoun": "playlist", "sourceContainerId": "pl9",
+    backend.create_config("pair", {"pairId": "never-flipped-on", "sourceNoun": "playlist", "sourceContainerId": "pl9",
                                                         "libraryNoun": "library", "libraryContainerId": "*"},
-                          {"sourceProvider": backend.find("provider", "Spotify").note_id, "libraryProvider": backend.find("provider", "Mixxx").note_id})
+                          {"sourceProvider": backend.find("provider", "spotify").note_id, "libraryProvider": backend.find("provider", "mixxx").note_id})
     cfg = load_config(backend)
     assert cfg.pairs["never-flipped-on"].enabled is False
     assert not any("never-flipped-on" in p for p in cfg.problems), "a field nobody wrote is not a problem to report"
@@ -147,7 +150,7 @@ def test_tag_mapping_pair_defaults_to_the_only_enabled_pair(backend):
     backend.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source",
                                                    "containerNoun": "playlist", "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
     wnote = backend.find("source_container", white.identity).note_id
-    backend.create_config("tag_mapping", "white", {"tagValue": "color/white", "enabled": True}, {"container": wnote})
+    backend.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": wnote})
     cfg = load_config(backend)
     assert cfg.tag_mappings[0].pair_note_id is None
     wc = wanted_containers(cfg, cfg.pairs["world-bass"], backend.list("source_container"))
@@ -162,11 +165,11 @@ def test_non_positive_rate_limit_is_recorded_but_provider_and_pair_survive(backe
     # ("the adapter decides", Ruling 48 — safe, since the adapter's default is
     # never unlimited). Pin that the pair *survives*, not only the problem
     # string, since that was the behaviour Fix 1 was repairing.
-    sp = backend.create_config("provider", "Broken Spotify", {"providerName": "broken-spotify", "adapter": "spotify",
+    sp = backend.create_config("provider", {"providerName": "broken-spotify", "adapter": "spotify",
                                                                "roles": ["source"], "nouns": ["playlist"], "rateLimitPerMinute": 0}, {})
-    mx = backend.create_config("provider", "Side Mixxx", {"providerName": "side-mixxx", "adapter": "mixxx",
+    mx = backend.create_config("provider", {"providerName": "side-mixxx", "adapter": "mixxx",
                                                            "roles": ["library"], "nouns": ["crate"]}, {})
-    backend.create_config("pair", "broken-rate-pair", {"pairId": "broken-rate-pair", "enabled": True, "sourceNoun": "playlist",
+    backend.create_config("pair", {"pairId": "broken-rate-pair", "enabled": True, "sourceNoun": "playlist",
                                                        "sourceContainerId": "x", "libraryNoun": "crate", "libraryContainerId": "1"},
                           {"sourceProvider": sp, "libraryProvider": mx})
     cfg = load_config(backend)
@@ -185,7 +188,7 @@ def test_resolve_pair_points_at_validate_when_problems_recorded():
     b = FakeBackend()
     b.setup(LibrarySpec("L", None))
     b.open()
-    b.create_config("pair", "broken", {"pairId": "broken", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "x",
+    b.create_config("pair", {"pairId": "broken", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "x",
                                        "libraryNoun": "crate", "libraryContainerId": "1"}, {})
     cfg = load_config(b)
     assert cfg.problems and cfg.pairs == {}
@@ -195,8 +198,8 @@ def test_resolve_pair_points_at_validate_when_problems_recorded():
 
 
 def test_bindings(backend):
-    backend.create_config("binding", "majesty", {"kind": "match", "sourceItemId": "5smz", "libraryItemId": ["700", "701"]}, {})
-    backend.create_config("binding", "not hustle", {"kind": "notMatch", "sourceItemId": "isrc:XX", "libraryItemId": ["880"]}, {})
+    backend.create_config("binding", {"kind": "match", "sourceItemId": "5smz", "libraryItemId": ["700", "701"]}, {})
+    backend.create_config("binding", {"kind": "notMatch", "sourceItemId": "isrc:XX", "libraryItemId": ["880"]}, {})
     cfg = load_config(backend)
     assert [(b.kind, b.source_item_id, b.library_item_ids) for b in cfg.bindings] == [("match", "5smz", ("700", "701")), ("notMatch", "isrc:XX", ("880",))]
 

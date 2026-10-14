@@ -395,20 +395,20 @@ def check_views_and_refresh(b: StorageBackend):
 
 def check_config_create_and_list(b: StorageBackend):
     b.open()
-    pid = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    pid = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                  "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
-    lid = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+    lid = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                                "nouns": ["crate", "playlist", "library"]}, {})
-    b.create_config("pair", "world-bass", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl1",
+    b.create_config("pair", {"pairId": "world-bass", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl1",
                                            "libraryNoun": "crate", "libraryContainerId": "1"}, {"sourceProvider": pid, "libraryProvider": lid})
     pairs = b.list("pair")
     assert len(pairs) == 1 and pairs[0].attributes["enabled"] is True
     assert pairs[0].relations == {"sourceProvider": (pid,), "libraryProvider": (lid,)}
     assert {p.attributes["providerName"] for p in b.list("provider")} == {"spotify", "mixxx"}
     # re-running a setup-time create_config (as a re-run of `setup` would) must not
-    # duplicate the note (§2.11: idempotent under interruption); config types have no
-    # `identity` in SCHEMA, so this is the one create guarded by title, not identity.
-    pid2 = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    # duplicate the note (§2.11: idempotent under interruption); config identity is
+    # the natural key, never the title.
+    pid2 = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                   "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
     assert pid2 == pid and len(b.list("provider")) == 2
 
@@ -423,11 +423,11 @@ def check_unreadable_attribute_is_reported_not_raised(b: StorageBackend):
     aborts the whole call on the first failure makes one bad note take down every
     other note of that type too — this check is falsifiable exactly that way."""
     b.open()
-    pid = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    pid = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                   "nouns": ["playlist"], "rateLimitPerMinute": 30}, {})
-    lid = b.create_config("provider", "Mixxx", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
+    lid = b.create_config("provider", {"providerName": "mixxx", "adapter": "mixxx", "roles": ["library"],
                                                "nouns": ["crate", "playlist", "library"]}, {})
-    bad_ref = Ref("provider", "Spotify")       # config identity falls back to title
+    bad_ref = Ref("provider", "spotify")   # config identity is the natural key (providerName)
     b.corrupt_attribute(bad_ref, "rateLimitPerMinute", "thirty")      # test hook: simulate the owner's hand-edit
     providers = b.list("provider")
     assert len(providers) == 2, "a malformed attribute on one note must not make every other note of that type unreadable"
@@ -437,7 +437,7 @@ def check_unreadable_attribute_is_reported_not_raised(b: StorageBackend):
     assert bad.unreadable == ("rateLimitPerMinute",)
     assert bad.attributes.get("providerName") == "spotify", "every OTHER attribute on the bad note must still read fine"
     assert good.unreadable == () and good.attributes.get("providerName") == "mixxx", "the good note must be completely unaffected"
-    found = b.find("provider", "Spotify")
+    found = b.find("provider", "spotify")
     assert found is not None and found.unreadable == ("rateLimitPerMinute",) and "rateLimitPerMinute" not in found.attributes
 
 
@@ -473,7 +473,7 @@ def check_hand_added_label_sharing_provider_id_shape_survives_system_rewrite(b: 
     and still be rewritten to exact — the fix must stop GUESSING at an unconfigured
     prefix without stopping recognition of a real one."""
     b.open()
-    b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                             "nouns": ["playlist"]}, {})
     b.apply(_seed_plan(), {}, None)
     song = b.find("song", SONG.identity)
@@ -581,7 +581,7 @@ def check_system_rewrite_survives_provider_losing_template_relation(b: StorageBa
     has no attribute 'zone'`, forever, on every later sync. Confirmed failing before
     the fix."""
     b.open()
-    pid = b.create_config("provider", "Spotify", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
+    pid = b.create_config("provider", {"providerName": "spotify", "adapter": "spotify", "roles": ["source"],
                                                   "nouns": ["playlist"]}, {})
     b.apply(_seed_plan(), {}, None)
     attrs = {"identity": SONG.identity, "isrc": "CA5KR1841691", "title": "Majesty - CloZee Remix",
