@@ -129,7 +129,7 @@ Per [Trilium Storage Backend](#root/xFj3HNvX7zpe/CHNzgA9VkH5p/Yp8JSyRrUQsz) and 
 │   ├── Crate Rules            one note per rule (evaluated in cycle two)
 │   └── Bindings               one note per binding
 ├── Songs                      collection, Table view, children hidden from the tree; canonical home of every song
-├── Pipeline                   saved search over Songs, Board view grouped by #status
+├── Pipeline                   saved search over Songs, Table view (status, tier, score, direction, addedAt, tag), ordered tier → score → ISRC
 ├── Albums                     collection, Table view, children hidden from the tree
 ├── Artists                    collection, Table view, children hidden from the tree
 ├── Source Containers          collection; one note per source container
@@ -260,7 +260,7 @@ Unchanged from TuneTracker's `docs/DESIGN.md` §6–§12 except where this secti
 
 `tinkertune sync [--dry-run] [--freeze-scores]` opens the library, reads current records in bulk, computes the diff from snapshots (every wanted container, pair sources and mapping containers alike, against its pair's library container), applies bindings, builds the write plan (§4.2) covering songs, albums, artists, containers, memberships, tags, Sync details notes and the dashboard text widgets, applies only the operations whose target differs from the current state, writes the report, then runs validate. A second sync over unchanged inputs applies zero operations.
 
-State machine: `missing → sourced` (agent, via `link add`), `sourced → acquired` (owner), `missing → acquired` (owner, bought without research), `acquired → imported` (agent, after beets import verified), `imported → playable` (agent, row in the paired library container), `sourced → missing` (owner, every link rejected), any → `unavailable` (needs `statusNote` and `recheckAfter`). `tinkertune transition NOTE STATUS --actor owner|agent` refuses anything else with exit 8. **Exception:** sync advances `status` to `playable` when the song's row is in the paired library container, and reports it. Where the backend has `collection_views`, the Pipeline board is a Board view by `status`; a drag along an owner edge equals an owner transition; any other drag stays (the label is the owner's) but `validate` reports it and the next sync tags the note `tinkertune/invalid`.
+State machine: `missing → sourced` (agent, via `link add`), `sourced → acquired` (owner), `missing → acquired` (owner, bought without research), `acquired → imported` (agent, after beets import verified), `imported → playable` (agent, row in the paired library container), `sourced → missing` (owner, every link rejected), any → `unavailable` (needs `statusNote` and `recheckAfter`). `tinkertune transition NOTE STATUS --actor owner|agent` refuses anything else with exit 8. **Exception:** sync advances `status` to `playable` when the song's row is in the paired library container, and reports it. Where the backend has `collection_views`, the Pipeline is a Table view sorted tier → score desc → ISRC, with `status`, `tier`, `score`, `direction`, `addedAt` and `tag` declared as columns; the Board view (grouped by `status`) remains a view the owner can switch to, not the default, and a drag on it is not a transition affordance the tool supports: `validate` reports a status moved along a non-owner edge and the next sync tags the note `tinkertune/invalid`. (Revision 6.)
 
 ### 9.5 Validate and status
 

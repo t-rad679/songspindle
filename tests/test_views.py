@@ -45,13 +45,18 @@ def test_setup_is_idempotent_and_refresh_restores_labels():
     assert [a["value"] for a in etapi.get_note(lib.roles["songs"])["attributes"] if a["name"] == "viewType"] == ["table"]
     pipeline = etapi.get_note(lib.roles["pipeline"])
     labels = {a["name"]: a["value"] for a in pipeline["attributes"]}
-    assert pipeline["type"] == "search" and labels["viewType"] == "board" and labels["board:groupBy"] == "status"
-    # This task's own defect (see schema.PIPELINE_SEARCH's comment): the plan's
-    # original searchString, `#tinkertuneType=song #!template`, is replaced with
-    # `#identity` (a label only a real instance ever owns, never a template note,
-    # owned or inherited) plus an ancestor constraint scoping the board to this
-    # library, confirmed against a real Trilium 0.106.0 instance before landing.
-    assert labels["searchString"] == f"#tinkertuneType=song #identity note.ancestors.noteId = '{lib.library_id}'"
+    # Out-of-band fix `yVsmcktig5ds`: the Pipeline is a Table (tier and score visible),
+    # sorted the way the queue is (§9.3); the board stays available as a view switch.
+    assert pipeline["type"] == "search" and labels["viewType"] == "table" and labels["board:groupBy"] == "status"
+    assert "hidePromotedAttributes" not in labels, "a table with promoted attributes hidden has no columns at all"
+    assert labels["searchString"] == (f"#tinkertuneType=song #identity note.ancestors.noteId = '{lib.library_id}' "
+                                      "orderBy #tier, #score desc, #isrc")
+    # Trilium help, Collections → Table → "Use in search": a saved search's table columns
+    # are promoted-attribute definitions on the search note itself.
+    assert labels["label:status"] == "promoted,single,text" and labels["label:tier"] == "promoted,single,text"
+    assert labels["label:score"] == "promoted,single,number" and labels["label:direction"] == "promoted,single,text"
+    assert labels["label:addedAt"] == "promoted,single,datetime" and labels["label:tag"] == "promoted,multi,text"
+    assert not any(a["isInheritable"] for a in pipeline["attributes"] if a["noteId"] == pipeline["noteId"]), "no label is inheritable (§5.2)"
     render = etapi.get_note(lib.roles["widget:burnDown"])
     assert render["type"] == "render" and any(a["name"] == "renderNote" for a in render["attributes"])
     assert etapi.notes[lib.roles["widget:burnDown:jsx"]]["mime"] == "text/jsx"
@@ -60,6 +65,28 @@ def test_setup_is_idempotent_and_refresh_restores_labels():
     stored_jsx = etapi.get_content(lib.roles["widget:burnDown:jsx"])
     assert "__TINKERTUNE_LIBRARY_ID__" not in stored_jsx, "the sentinel must be substituted, never shipped literally"
     assert f"note.ancestors.noteId = '{lib.library_id}'" in stored_jsx
+
+
+def test_refresh_converges_a_board_shaped_pipeline_to_the_table():
+    """The owner's real Pipeline note (`EbmooTjE8Zth`) was created by the first cycle as a
+    board and later switched in the UI: it carries `hidePromotedAttributes`, an
+    INHERITABLE `label:status` definition the board UI added, and `viewType=table`
+    already. `refresh` must end with exactly the declared label set, non-inheritable."""
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
+    lib = b.setup(LibrarySpec("L", parent["noteId"]))
+    pid = lib.roles["pipeline"]
+    etapi.create_attribute(pid, "label", "hidePromotedAttributes", "")
+    for a in [a for a in etapi.get_note(pid)["attributes"] if a["name"] == "label:status" and a["noteId"] == pid]:
+        etapi.delete_attribute(a["attributeId"])
+    etapi.create_attribute(pid, "label", "label:status", "promoted,alias=Status,single,select,options=playable;missing", inheritable=True)
+    assert b.refresh_views() == ["pipeline"]
+    owned = [a for a in etapi.get_note(pid)["attributes"] if a["noteId"] == pid]
+    names = {a["name"]: a for a in owned}
+    assert "hidePromotedAttributes" not in names
+    assert names["label:status"]["value"] == "promoted,single,text" and not names["label:status"]["isInheritable"]
+    assert b.refresh_views() == [], "once converged, nothing is left to repair"
 
 
 def test_refresh_repairs_widget_jsx_if_library_id_substitution_is_corrupted():

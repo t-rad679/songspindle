@@ -31,7 +31,6 @@ TEMPLATE_TITLES = {"song": "Song", "album": "Album", "artist": "Artist", "source
 # substituted by `views._rendered_labels` from `b.library_id`): the old string had
 # none, so the Pipeline board showed every song-type note in the whole Trilium
 # instance, not just this library's.
-PIPELINE_SEARCH = f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}'"
 
 # Task 11 fix round 2: the same ancestor-scoping gap existed in the three dashboard
 # widgets' own `api.searchForNotes` queries — unscoped, they aggregate every
@@ -44,6 +43,33 @@ PIPELINE_SEARCH = f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{libr
 # `setup()` and `refresh()` time.
 LIBRARY_ID_TOKEN = "__TINKERTUNE_LIBRARY_ID__"
 
+PIPELINE_SEARCH = (f"#{TYPE_LABEL}=song #identity note.ancestors.noteId = '{{library_id}}' "
+                   "orderBy #tier, #score desc, #isrc")      # the queue's own order (§9.3)
+
+_DEF_TYPE = {V.AttrType.TEXT: "text", V.AttrType.NUMBER: "number", V.AttrType.DATE: "date",
+             V.AttrType.DATETIME: "datetime", V.AttrType.BOOLEAN: "boolean"}
+
+
+def definition(d: V.AttrDef) -> str:
+    """A Trilium promoted-attribute definition string for a SCHEMA attribute."""
+    return f"promoted,{'multi' if d.multi else 'single'},{_DEF_TYPE[d.type]}"
+
+
+# Out-of-band fix `yVsmcktig5ds`: the Pipeline answers "what do I work on next", which is
+# tier and score, so it is a Table. A saved search's table columns are promoted-attribute
+# definitions on the search note itself (Trilium help, Collections → Table → Use in
+# search); `title` is a predefined column. Column order and widths are the owner's
+# attachment (§5.3) and are never written here.
+PIPELINE_COLUMNS = ("status", "tier", "score", "direction", "addedAt", "tag")
+
+
+def pipeline_labels() -> dict[str, str]:
+    labels = {"searchString": PIPELINE_SEARCH, "viewType": "table", "board:groupBy": "status"}
+    for name in PIPELINE_COLUMNS:
+        labels[f"label:{name}"] = definition(V.attr_def("song", name))
+    return labels
+
+
 # role → (title, parent role or None for the library, note type, labels)
 COLLECTION_ROLES: dict[str, tuple[str, str | None, str, dict[str, str]]] = {
     "config": ("TINKERTUNE", None, "text", {}),
@@ -54,13 +80,16 @@ COLLECTION_ROLES: dict[str, tuple[str, str | None, str, dict[str, str]]] = {
     "crateRules": ("Crate Rules", "config", "book", {"viewType": "table"}),
     "bindings": ("Bindings", "config", "book", {"viewType": "table"}),
     "songs": ("Songs", None, "book", {"viewType": "table"}),
-    "pipeline": ("Pipeline", None, "search", {"searchString": PIPELINE_SEARCH, "viewType": "board", "board:groupBy": "status",
-                                             "hidePromotedAttributes": ""}),
+    "pipeline": ("Pipeline", None, "search", pipeline_labels()),
     "albums": ("Albums", None, "book", {"viewType": "table"}),
     "artists": ("Artists", None, "book", {"viewType": "table"}),
     "sourceContainers": ("Source Containers", None, "book", {"viewType": "table"}),
     "libraryContainers": ("Library Containers", None, "book", {"viewType": "table"}),
 }
+# Labels `refresh` deletes from a tool-owned view note when it finds them: the first
+# cycle wrote `hidePromotedAttributes` to keep board cards clean; on a table it hides
+# every column.
+REMOVED_LABELS: dict[str, tuple[str, ...]] = {"pipeline": ("hidePromotedAttributes",)}
 TYPE_COLLECTION = {"song": "songs", "album": "albums", "artist": "artists", "source_container": "sourceContainers",
                    "library_container": "libraryContainers", "provider": "providers", "pair": "pairs",
                    "tag_mapping": "tagMappings", "crate_rule": "crateRules", "binding": "bindings"}
@@ -70,9 +99,6 @@ RENDER_WIDGETS = {"widget:burnDown": ("Burn-down", "burn-down.jsx"), "widget:nex
                   "widget:bundles": ("Bundles", "bundles.jsx")}
 TEXT_WIDGETS = {"widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links"}
 WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()}
-
-_DEF_TYPE = {V.AttrType.TEXT: "text", V.AttrType.NUMBER: "number", V.AttrType.DATE: "date",
-             V.AttrType.DATETIME: "datetime", V.AttrType.BOOLEAN: "boolean"}
 
 
 def template_attributes(type_: str, adapters: tuple[str, ...]) -> list[tuple[str, str, str]]:
@@ -87,8 +113,7 @@ def template_attributes(type_: str, adapters: tuple[str, ...]) -> list[tuple[str
                 if d:
                     defs.append(d)
     for d in defs:
-        multi = "multi" if d.multi else "single"
-        out.append(("label", f"label:{d.name}", f"promoted,{multi},{_DEF_TYPE[d.type]}"))
+        out.append(("label", f"label:{d.name}", definition(d)))
     for rel, multi in V.RELATIONS[type_].items():
         out.append(("label", f"relation:{rel}", f"promoted,{'multi' if multi else 'single'}"))
     if type_ in ("album", "artist", "source_container", "library_container"):

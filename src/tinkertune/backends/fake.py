@@ -721,8 +721,8 @@ class FakeBackend(StorageBackend):
         # capability), just as a plain note with no view behaviour attached.
         if views:
             p = self._new("Pipeline", lib.note_id, type_="search")
-            self._set_label(p, "searchString", f"#{V.TYPE_LABEL}=song")
-            self._set_label(p, "viewType", "board")
+            self._set_label(p, "searchString", f"#{V.TYPE_LABEL}=song orderBy #tier, #score desc, #isrc")
+            self._set_label(p, "viewType", "table")
             self._set_label(p, "board:groupBy", "status")
         else:
             p = self._new("Pipeline", lib.note_id)
@@ -751,7 +751,7 @@ class FakeBackend(StorageBackend):
         if Capability.COLLECTION_VIEWS not in self.caps:
             return []                         # nothing to repair: this backend has no view mechanism
         touched = []
-        for role, want in (("songs", "table"), ("albums", "table"), ("artists", "table"), ("pipeline", "board")):
+        for role, want in (("songs", "table"), ("albums", "table"), ("artists", "table"), ("pipeline", "table")):
             n = self.notes[self.roles[role]]
             if n.label_values("viewType") != [want]:
                 self._set_label(n, "viewType", want)

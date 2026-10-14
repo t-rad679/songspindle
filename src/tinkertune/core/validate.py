@@ -37,7 +37,8 @@ REQUIRED = {"song": ("identity", "title", "direction", "status"), "album": ("ide
             "library_container": ("identity", "provider", "providerRole", "containerNoun", "containerId", "containerName")}
 VIEW_LABELS = {"songs": {"viewType": "table"}, "albums": {"viewType": "table"}, "artists": {"viewType": "table"},
                "sourceContainers": {"viewType": "table"}, "libraryContainers": {"viewType": "table"},
-               "pipeline": {"viewType": "board", "board:groupBy": "status", "searchString": None}}
+               "pipeline": {"viewType": "table", "board:groupBy": "status", "searchString": None}}
+VIEW_FORBIDDEN_LABELS = {"pipeline": ("hidePromotedAttributes",)}   # hides every table column
 
 
 @dataclass
@@ -162,6 +163,11 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
         for name, value in want.items():
             if name not in have or (value is not None and have[name] != value):
                 add(f"view {role}", "view-label-missing", f"tool-owned view lost label #{name}" + (f"={value}" if value else "") + "; run `tinkertune setup --refresh-views`")
+    for role, names in VIEW_FORBIDDEN_LABELS.items():
+        have = ctx.roles_labels.get(role)
+        for name in names:
+            if have is not None and name in have:
+                add(f"view {role}", "view-label-stale", f"tool-owned view still carries #{name}; run `tinkertune setup --refresh-views`")
     if ctx.recorded_version and ctx.version and ctx.recorded_version != ctx.version:
         add("TINKERTUNE.md", "version-drift", f"running backend version {ctx.version} differs from the recorded {ctx.recorded_version}")
     for p in ctx.config.problems:

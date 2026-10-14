@@ -73,6 +73,15 @@ def test_structure_checks(synced):
     assert {"no-template", "inheritable-label", "duplicate-isrc", "view-label-missing"} <= set(checks)
 
 
+def test_pipeline_with_promoted_attributes_hidden_is_a_finding(synced):
+    b = _b(synced)
+    n = b.notes[b.roles["pipeline"]]
+    n.labels.append(("hidePromotedAttributes", "", False))
+    b._save()
+    code, checks, out = _checks(synced)
+    assert "view-label-stale" in checks
+
+
 def test_clone_versus_relation(synced):
     b = _b(synced)
     song = next(s for s in b.list("song") if s.memberships.album)

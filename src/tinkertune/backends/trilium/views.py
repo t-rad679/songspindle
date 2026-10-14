@@ -10,7 +10,25 @@ from tinkertune.errors import NoLibraryError
 
 
 def _ensure_label(b, note: dict, name: str, value: str) -> bool:
+    """Make the owned label `name` exactly `value`, non-inheritable (§5.2). An
+    inheritable one (the Trilium board UI adds `label:status` that way) is deleted and
+    recreated, since `isInheritable` cannot be patched through `_set_label`."""
+    cur = b._labels(note, name)
+    if any(a.get("isInheritable") for a in cur):
+        for a in cur:
+            b.c.delete_attribute(a["attributeId"])
+        b.c.create_attribute(note["noteId"], "label", name, value)
+        return True
     return b._set_label(note, name, [value])
+
+
+def _remove_labels(b, note: dict, names: tuple[str, ...]) -> bool:
+    removed = False
+    for name in names:
+        for a in b._labels(note, name):
+            b.c.delete_attribute(a["attributeId"])
+            removed = True
+    return removed
 
 
 def _ensure_relation(b, note: dict, name: str, target: str) -> bool:
@@ -184,6 +202,8 @@ def refresh(b) -> list[str]:
         for name, value in _rendered_labels(b, labels).items():
             if _ensure_label(b, note, name, value):
                 touched.append(role)
+        if _remove_labels(b, note, S.REMOVED_LABELS.get(role, ())):
+            touched.append(role)
     for role, (title, jsx) in S.RENDER_WIDGETS.items():
         if role in roles and role + ":jsx" in roles:
             src = _rendered_jsx(b, resources.files("tinkertune.backends.trilium").joinpath("widgets", jsx).read_text(encoding="utf-8"))

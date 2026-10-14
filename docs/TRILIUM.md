@@ -55,8 +55,8 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
 4. Arrange widget layout and Table view columns once (§5.3: these are attachments/owner
    arrangement, never touched by the tool).
 5. Run `tinkertune setup --refresh-views` and confirm the arrangement from step 4 survived.
-6. Drag a card on the Pipeline board to a different status column and confirm `validate`
-   reports an illegal edge when the drag was not an owner-sanctioned transition (§9.4).
+6. Open the Pipeline: it is a Table ordered by tier then score. Column order and widths are
+   yours to arrange once; `setup --refresh-views` never touches them.
 
 ## Fallback: the sandbox cannot resolve `preact/hooks`
 
