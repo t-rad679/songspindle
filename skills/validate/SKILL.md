@@ -12,7 +12,10 @@ It also runs automatically at the end of every `sync`, and its results are writt
 ## Where things are
 
 - **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Project directory:** holds `TINKERTUNE.md`, `state/`, `reports/`. Run commands from here.
+- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
+  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+  directory.
 - **The library itself lives in Trilium**, read with the Trilium MCP tools; `tinkertune` is
   the only writer (§2.1) — this skill never calls an MCP write tool, and `validate` itself
   never writes a note either.
@@ -21,7 +24,7 @@ It also runs automatically at the end of every `sync`, and its results are writt
 
 `tinkertune backend` says what is active:
 
-- **exit 3** — no `TINKERTUNE.md` here. Ask the owner which library to use, or offer
+- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
   `tinkertune:setup`.
 - **exit 5** — locked by a writing command elsewhere; `validate` does not write, but will
   still fail to open if the backend itself is unreachable — see exit 6.

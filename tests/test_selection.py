@@ -64,11 +64,23 @@ def test_step_3_token_file_fallback(tmp_path, monkeypatch):
     assert seen["token"] == "secret"
 
 
+def test_step_2_user_level_marker_sets_a_separate_state_root(tmp_path):
+    cfg = tmp_path / "cfg" / "tinkertune"
+    cfg.mkdir(parents=True)
+    (cfg / "TINKERTUNE.md").write_text("---\nbackend: trilium\nlibrary: lib1\netapi_url: http://x/etapi\netapi_token_file: tok\n---\n")
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "cfg"), "XDG_STATE_HOME": str(tmp_path / "st")}
+    s = select(Flags(), tmp_path / "anywhere", env, _probe_with([]), writing=True)
+    assert s.step == 2 and s.root == cfg and s.state_root == tmp_path / "st" / "tinkertune"
+    _marker(tmp_path)
+    s = select(Flags(), tmp_path, env, _probe_with([]), writing=True)
+    assert s.root == tmp_path and s.state_root == tmp_path
+
+
 def test_writing_command_without_marker_exits_3_with_exact_message(tmp_path):
     env = {"TINKERTUNE_ETAPI_TOKEN": "t"}
     with pytest.raises(NoLibraryError) as e:
         select(Flags(), tmp_path, env, _probe_with([("lib9", "L")]), writing=True)
-    assert str(e.value) == "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+    assert str(e.value) == "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`"
 
 
 def test_step_4_nothing(tmp_path):
@@ -93,7 +105,7 @@ def test_writing_command_without_marker_and_without_token_exits_3_with_exact_mes
         raise AssertionError("step 3 must never be probed for a writing command")
     with pytest.raises(NoLibraryError) as e:
         select(Flags(), tmp_path, {}, probe, writing=True)
-    assert str(e.value) == "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+    assert str(e.value) == "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`"
 
 
 def test_setup_counts_as_read_only_for_selection(tmp_path):

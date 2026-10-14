@@ -35,3 +35,11 @@ def test_other_paths_are_rooted_under_state_dir(tmp_path):
     assert sp.signals_dir("spotify") == tmp_path / "state" / "providers" / "spotify" / "signals"
     assert sp.signal_path("spotify", "liked") == tmp_path / "state" / "providers" / "spotify" / "signals" / "liked.json"
     assert sp.diff_path("pair1") == tmp_path / "state" / "pairs" / "pair1" / "diff.json"
+
+
+def test_state_root_may_differ_from_the_marker_root(tmp_path):
+    sp = StatePaths(tmp_path / "cfg", tmp_path / "st")
+    assert sp.marker_path == tmp_path / "cfg" / "TINKERTUNE.md"
+    assert sp.state_dir == tmp_path / "st" / "state" and sp.reports_dir == tmp_path / "st" / "reports"
+    assert sp.index_path == tmp_path / "st" / "state" / "index.json" and sp.lock_path == tmp_path / "st" / "state" / ".lock"
+    assert StatePaths(tmp_path).state_root == tmp_path

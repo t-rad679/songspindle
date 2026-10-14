@@ -11,7 +11,10 @@ Storage Backend Interface and the last sync's diff; writes nothing, takes no loc
 ## Where things are
 
 - **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Project directory:** holds `TINKERTUNE.md`, `state/`, `reports/`. Run commands from here.
+- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
+  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+  directory.
 - **The library itself lives in Trilium.** `status` points at the dashboard note itself —
   `tinkertune backend --json` reports the library id, and the dashboard note is
   `#root/<library id>` (also printed by `status` as `doc['dashboard']`); open it with the
@@ -20,7 +23,7 @@ Storage Backend Interface and the last sync's diff; writes nothing, takes no loc
 
 ## Backend first
 
-- **exit 3** — no `TINKERTUNE.md` here. Ask the owner which library to use, or offer
+- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
   `tinkertune:setup`.
 - **exit 6** — Trilium unreachable or too old. Say so and stop; `status` has no offline mode.
 - (exit 5/7 do not apply: `status` takes no lock and checks no feature beyond opening the

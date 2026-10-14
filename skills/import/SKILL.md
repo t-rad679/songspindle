@@ -12,7 +12,10 @@ and prints what to add to the library container by hand.
 ## Where things are
 
 - **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Project directory:** holds `TINKERTUNE.md`, `state/`, `reports/`. Run commands from here.
+- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
+  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+  directory.
 - **The library itself lives in Trilium.** Read song notes with the Trilium MCP tools
   (`get_note`, `get_attributes`); every write goes through `tinkertune transition` — never an
   MCP write tool, never by hand.
@@ -22,7 +25,7 @@ and prints what to add to the library container by hand.
 
 ## Backend first
 
-- **exit 3** — no `TINKERTUNE.md` here. Ask the owner which library to use, or offer
+- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
   `tinkertune:setup`.
 - **exit 5** — locked (`transition` is a writing command). Say who holds it and when it
   expires; never `unlock --force` without the owner.

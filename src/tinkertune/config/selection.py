@@ -12,7 +12,7 @@ DEFAULT_ETAPI_URL = "http://localhost:8080/etapi"
 DEFAULT_TOKEN_FILE = Path("~/.config/tinkertune/etapi-token").expanduser()
 TOKEN_ENV = "TINKERTUNE_ETAPI_TOKEN"
 URL_ENV = "TINKERTUNE_ETAPI_URL"
-NO_MARKER_MESSAGE = "no TINKERTUNE.md here; run `tinkertune setup --write-marker <noteId>`"
+NO_MARKER_MESSAGE = "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`"
 
 Probe = Callable[[str, str], list[tuple[str, str]]]
 
@@ -33,6 +33,7 @@ class Selection:
     etapi_url: str | None
     etapi_token_file: str | None   # path; None when the token came from the environment
     etapi_token: str | None        # only set at step 3 (from env or default file)
+    state_root: Path | None = None  # where state/ and reports/ live; equals root for a per-directory marker
 
 
 def default_url(env: Mapping[str, str]) -> str:
@@ -63,12 +64,12 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
     if flags.obsidian:
         raise CapabilityUnsupported("backend.obsidian", "obsidian backend (deferred to a later cycle)")
     step = 1 if flags.trilium else 2
-    marker_path = find_marker(cwd)
-    if marker_path is not None:
-        m = read_marker(marker_path)
+    found = find_marker(cwd, env)
+    if found is not None:
+        m = read_marker(found.path)
         if flags.trilium and m.backend not in ("trilium", "fake"):
-            raise UsageError(f"--trilium given but {marker_path} names backend {m.backend!r}")
-        return Selection(step, m.backend, marker_path.parent, m, m.library, m.etapi_url, m.etapi_token_file, None)
+            raise UsageError(f"--trilium given but {found.path} names backend {m.backend!r}")
+        return Selection(step, m.backend, found.path.parent, m, m.library, m.etapi_url, m.etapi_token_file, None, found.state_root)
     # §3: step 3 serves read-only commands and `setup` only. A writing command
     # without a marker is never probed — it exits 3 immediately, verbatim.
     if writing:
@@ -90,6 +91,7 @@ def select(flags: Flags, cwd: Path, env: Mapping[str, str], probe: Probe, writin
         return Selection(3, "trilium", None, None, nid, url, str(DEFAULT_TOKEN_FILE) if not env.get(TOKEN_ENV) else None, token)
     if allow_none:
         return Selection(4, None, None, None, None, None, None, token)
-    raise NoLibraryError("no TinkerTune library found: no TINKERTUNE.md here and no #tinkertuneLibrary note reachable at "
-                         f"{url}; set up Trilium or an Obsidian vault with `tinkertune setup`",
+    raise NoLibraryError("no TinkerTune library found: no TINKERTUNE.md here or in ~/.config/tinkertune and no "
+                         f"#tinkertuneLibrary note reachable at {url}; set up Trilium or an Obsidian vault with "
+                         "`tinkertune setup`",
                          choices=("set up Trilium", "set up an Obsidian vault"))

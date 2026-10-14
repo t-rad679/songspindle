@@ -11,9 +11,10 @@ notes; every other skill assumes a library and at least one enabled pair already
 ## Where things are
 
 - **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Project directory:** holds `TINKERTUNE.md` (the marker pointing at the active library),
-  `state/` (snapshots, index, locks, leases — never hand-edited), and `reports/` (one Markdown
-  report per sync). Run commands from here.
+- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
+  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+  directory.
 - **The library itself lives in Trilium, not on disk.** Read it with the Trilium MCP tools
   (`search_notes`, `get_note`, `get_attributes`, `get_subtree`, …), never by guessing note ids.
   `tinkertune` is the only thing that writes a note (§2.1); this skill reads through the
@@ -45,7 +46,7 @@ notes; every other skill assumes a library and at least one enabled pair already
 3. `tinkertune setup --parent <noteId> --title "<title>"` (add `--etapi-url <url>` if this
    Trilium is not on the default `http://localhost:8080/etapi`). This creates the library note
    tree, the tool-owned roles (Songs, Albums, Artists, Containers, Pipeline, the dashboard
-   widgets), and writes `TINKERTUNE.md` for this project directory.
+   widgets), and writes `~/.config/tinkertune/TINKERTUNE.md`.
 4. **Relay the manual dashboard step from `docs/TRILIUM.md`.** Widget layout and Table view
    columns are owner arrangement, made once and never touched by the tool again — tell the
    owner to open the library note, confirm the six text widgets are there (Burn-down, Next up,

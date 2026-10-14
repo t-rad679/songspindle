@@ -83,7 +83,7 @@ def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...]
     library = backend.open()
     F.check(features, library.capabilities)
     config = load_config(backend) if need_config else LibraryConfig()
-    paths = StatePaths(sel.root) if sel.root else None
+    paths = StatePaths(sel.root, sel.state_root) if sel.root else None
     if paths is None:
         index = None
     elif load_index:
