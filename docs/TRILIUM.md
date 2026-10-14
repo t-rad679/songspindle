@@ -3,12 +3,11 @@
 **Resolved 2026-10-14 (out-of-band fix `KMnwA76udYNE`):** on Trilium **0.106.0** (dbVersion 240,
 build c0fdceb) the `render`-note JSX sandbox cannot resolve `preact/hooks`, and all three
 render widgets — **Burn-down**, **Next up**, **Bundles** — failed to render. They are now
-tool-written text notes (`core/render.py: burn_down_html, next_up_html, bundles_html`),
-exactly like Last sync, Validation findings and Quick links: written by every `sync` and by
-`setup --refresh-views`, compared before every write, as fresh as the last run. On a library
-built before this fix, `setup --refresh-views` converts the three `render` notes to text in
-place and labels their orphaned `*.jsx` children `#archived`; deleting those three notes is
-a cycle-2 task under the explicit-permission deletion rule.
+tool-written text notes, built by `core/render.py`'s `burn_down_html`, `next_up_html` and
+`bundles_html`. On a library built before this fix, `setup --refresh-views` migrates it in
+place: it converts the three `render` notes to text and labels their now-orphaned `*.jsx`
+children `#archived`; deleting those three jsx notes is a cycle-2 task under the
+explicit-permission deletion rule.
 
 The widgets, the Pipeline board's search string, and `refresh_views()`'s repair behaviour
 are proven against `FakeEtapi` by `tests/test_views.py` and `tests/conformance`, and against

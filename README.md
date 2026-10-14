@@ -111,8 +111,8 @@ set.
 
 - `docs/superpowers/specs/2026-10-09-tinkertune-design-spec.md` — the full design spec.
 - `docs/TRILIUM.md` — the dashboard: what is proven against a real Trilium, what is still an
-  open manual checklist item, and the fallback if a widget's JSX sandbox cannot resolve its
-  imports.
+  open manual checklist item, and how a library built before the render-note JSX sandbox fix
+  is migrated to today's tool-written widgets.
 - `docs/MATCHING.md`, `docs/SCORING.md` — the matching and scoring rules, verbatim.
 - `docs/PROVIDERS.md` — the adapter contract and how to add a third provider.
 - `docs/FALLBACK.md` — what to do if the Spotify credential dies mid-session.

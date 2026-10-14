@@ -76,7 +76,7 @@ A plan is an ordered list of operations, each naming its zone:
 | `create(type, title, body, attributes, memberships)` | creation | `find` returned nothing; the only time a body, a title or an owner attribute is written. The index entry is written immediately after the create returns, before the next operation. |
 | `set_system_attributes(note, attributes)` | system | always; a hand edit is detected by hash (below), logged old → new, then overwritten |
 | `set_memberships(note, memberships)` | system | always; see **memberships** below |
-| `set_system_note(note, title, content)` | system note | any note labelled `#tinkertuneSystem`: a song's Sync details, a dashboard text widget, a widget's JSX note; rewritten whole |
+| `set_system_note(note, title, content)` | system note | any note labelled `#tinkertuneSystem`: a song's Sync details, a dashboard text widget; rewritten whole |
 | `append_link(note, link)` / `reject_link(note, url, reason)` | links | append-only; a rejected link is never removed; refused if the Links note does not parse |
 | `set_view(spec)` | views | setup and refresh only |
 
@@ -145,7 +145,7 @@ Every instance carries `~template` to its type's template under `TINKERTUNE/Temp
 
 ### 5.3 Views and dashboard
 
-Setup creates the collections and views above, and the dashboard's six widgets — **Burn-down**, **Next up**, **Bundles**, **Last sync**, **Validation findings**, **Quick links** — as text notes the tool rewrites on every sync and on `setup --refresh-views`, compared before each write (revision 6: the first three were Preact render notes until Trilium 0.106.0's sandbox proved unable to resolve `preact/hooks`). **What the tool can and cannot configure:** view type, grouping label, hidden-children and search string are labels and are set by the tool; Table column selection, order and widths, and widget layout, are stored as attachments and are the owner's to arrange once in the UI. `setup --refresh-views` recreates the tool-owned notes and labels and touches nothing the owner added. `validate` warns when a tool-owned view has lost a label it needs.
+Setup creates the collections and views above, and the dashboard's six widgets — **Burn-down**, **Next up**, **Bundles**, **Last sync**, **Validation findings**, **Quick links** — as text notes, every write compared against current content first: `sync` rewrites the five widgets derived from library data (Burn-down, Next up, Bundles, Last sync, Validation findings); `setup` writes all six; and `setup --refresh-views` rewrites Quick links, derived from the roles it converges, and fills the three record-derived widgets only when it converts a legacy render note, data freshness after that being `sync`'s job (revision 6: the first three were Preact render notes until Trilium 0.106.0's sandbox proved unable to resolve `preact/hooks`). **What the tool can and cannot configure:** view type, grouping label, hidden-children and search string are labels and are set by the tool; Table column selection, order and widths, and widget layout, are stored as attachments and are the owner's to arrange once in the UI. `setup --refresh-views` recreates the tool-owned notes and labels and touches nothing the owner added. `validate` warns when a tool-owned view has lost a label it needs.
 
 ### 5.4 Lock and version
 
@@ -305,7 +305,7 @@ Per [Skills](#root/xFj3HNvX7zpe/dEEBaWC0keZc/jG05MJK418n0). A Claude Code plugin
 src/tinkertune/
   cli/            Typer app; one module per command; exit-code mapping in one place
   core/           records (incl. memberships), normalize, match, score, state_machine, diff, plan (write-plan builder), features (the §4.4 table), report, values (canonical serialisation)
-  backends/       interface.py (incl. Capability), trilium/ (etapi client, notes/attributes/branches mapping, views, widgets/*.jsx), fake.py
+  backends/       interface.py (incl. Capability), trilium/ (etapi client, notes/attributes/branches mapping, views, templates/), fake.py
   providers/      interface.py (incl. AdapterCapabilities), spotify.py, mixxx.py (subprocess over mixxxlib), ratelimit.py, snapshot.py
   config/         marker (TINKERTUNE.md), selection, library config records
   state/          index, leases, lock
@@ -341,3 +341,4 @@ docs/             README, PROVIDERS, MATCHING (verbatim from TuneTracker), SCORI
 *   **Revision 3, 2026-10-09:** colour-only songs are wanted. Tag-mapping containers are diffed like pair sources against the library of the pair the mapping names (`~pair` on the mapping); their songs get `~wantedIn` and enter the queue; the `~taggedBy` relation and the tagged-but-not-wanted count are removed; `addedAt` and container recency use the earliest across wanted containers; `status` breaks the gap down per container.
 *   **Revision 4, 2026-10-09:** Spotify `rateLimitPerMinute` defaults to 30 and there is no hard maximum; the configured value is the limit the adapter enforces.
 *   **Revision 5, 2026-10-09:** capabilities made precise. The write plan carries **memberships**, not parents; the backend renders them as relations always and as clones only when it has `multi_parent`, so the parent fallback is gone and a relations-only backend is a complete representation, not a workaround. New §4.4 defines backend capabilities, the feature table, and the exit-7 gate; new §7.1–7.2 define `AdapterCapabilities` and state that membership is data from `fetch_container`, with `set_members` as the cycle-two write. `validate` checks branches only where `multi_parent` exists; a backend-independence test joins the provider-independence test.
+*   **Revision 6, 2026-10-14:** the five out-of-band fixes recorded under *Out of Band Fixes → Before Cycle 2*. The Pipeline is a Table with declared columns and the queue's sort (§5.1, §9.4); template definitions are files in the repository (§5.2); all six dashboard widgets are tool-written text notes after Trilium 0.106.0's render sandbox failed to resolve `preact/hooks` (§5.1, §5.3); configuration notes are keyed by their natural attribute and their titles are canonical and tool-owned, superseding contract amendment 6 (§2.2, §6.2); the library marker lives at `~/.config/tinkertune/TINKERTUNE.md` with state under `~/.local/state/tinkertune/` (§3, §8, §14).
