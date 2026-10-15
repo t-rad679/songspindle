@@ -24,13 +24,6 @@ def test_fake_conforms_without_multi_parent(check):
 
 
 @pytest.mark.parametrize("check", suite.ALL_CHECKS, ids=lambda c: c.__name__)
-def test_fake_conforms_without_interactive_widgets(check):
-    # §4.4: INTERACTIVE_WIDGETS must actually gate behaviour (the burnDown/nextUp/
-    # bundles widget notes stop being live "render" notes), not just be declared.
-    check(_make(frozenset(Capability) - {Capability.INTERACTIVE_WIDGETS}))
-
-
-@pytest.mark.parametrize("check", suite.ALL_CHECKS, ids=lambda c: c.__name__)
 def test_fake_conforms_without_collection_views(check):
     # §4.4: COLLECTION_VIEWS must actually gate behaviour (no viewType=table/board,
     # no Pipeline search definition), not just be declared.
@@ -59,18 +52,27 @@ def test_open_before_setup_raises_no_library_error_not_runtimeerror():
 
 
 def test_capabilities_off_actually_change_what_setup_creates():
-    # §4.4: a backend could declare both capabilities off while still creating
-    # `render` widgets and `viewType` views anyway — the shared suite can't catch
-    # that because `Record` exposes neither note type nor labels, only the parsed
-    # schema attributes. This is Fake-internal (`b.notes`), so it belongs here, not
-    # in tests/conformance/suite.py.
-    b = FakeBackend(capabilities=frozenset())      # neither INTERACTIVE_WIDGETS nor COLLECTION_VIEWS (nor MULTI_PARENT)
+    # §4.4: a backend could declare COLLECTION_VIEWS off while still creating
+    # `viewType` views anyway — the shared suite can't catch that because `Record`
+    # exposes neither note type nor labels, only the parsed schema attributes. This
+    # is Fake-internal (`b.notes`), so it belongs here, not in tests/conformance/suite.py.
+    b = FakeBackend(capabilities=frozenset())      # neither COLLECTION_VIEWS nor MULTI_PARENT
     lib = b.setup(suite.SPEC)
-    for role in ("widget:burnDown", "widget:nextUp", "widget:bundles"):
-        assert b.notes[lib.roles[role]].type != "render", f"{role} must not be a live render widget without INTERACTIVE_WIDGETS"
     for role in ("songs", "albums", "artists", "sourceContainers", "libraryContainers", "pipeline"):
         assert b.notes[lib.roles[role]].label_values("viewType") == [], f"{role} must carry no viewType without COLLECTION_VIEWS"
     assert b.notes[lib.roles["pipeline"]].type != "search", "Pipeline must not be a search/board definition without COLLECTION_VIEWS"
+
+
+@pytest.mark.parametrize("caps", [frozenset(), frozenset(Capability)], ids=["no-caps", "all-caps"])
+def test_widgets_are_never_render_notes(caps):
+    # Unconditional invariant (post §4.4 revision 7, out-of-band fix KMnwA76udYNE):
+    # all six dashboard widgets are tool-written text notes regardless of capability
+    # set — there is no capability left that turns a widget into a live `render`
+    # note, because nothing the tool writes needs a view that runs code any more.
+    b = FakeBackend(capabilities=caps)
+    lib = b.setup(suite.SPEC)
+    for role in ("widget:burnDown", "widget:nextUp", "widget:bundles", "widget:lastSync", "widget:validation", "widget:quickLinks"):
+        assert b.notes[lib.roles[role]].type != "render", f"{role} must never be a live render widget"
 
 
 def test_fake_reports_additions_before_removals_in_detail():

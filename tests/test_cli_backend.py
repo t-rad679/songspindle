@@ -9,7 +9,7 @@ def test_backend_reports_selection_and_capabilities(tmp_path):
     assert code == 0, err
     d = json.loads(out)
     assert d["backend"] == "fake" and d["step"] == 2 and d["library"]["title"] == "Test Library"
-    assert set(d["capabilities"]) == {"multi_parent", "interactive_widgets", "collection_views"} and d["lock"] is None
+    assert set(d["capabilities"]) == {"multi_parent", "collection_views"} and d["lock"] is None
     code, out, _ = run(["backend"], root)
     assert "backend: fake" in out and "step 2 (TINKERTUNE.md)" in out
 
@@ -114,7 +114,7 @@ def test_read_token_message_names_marker_not_env_var(tmp_path):
 
 
 def test_feature_gate_exits_7_naming_feature(tmp_path):
-    root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.INTERACTIVE_WIDGETS})
+    root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.COLLECTION_VIEWS})
     from tinkertune.cli._context import open_session
     import typer
     ctx = typer.Context(typer.main.get_command(__import__("tinkertune.cli").cli.app))
@@ -123,5 +123,5 @@ def test_feature_gate_exits_7_naming_feature(tmp_path):
     import pytest
     from tinkertune.errors import CapabilityUnsupported
     with pytest.raises(CapabilityUnsupported) as e:
-        open_session(ctx, writing=False, features=("views.collections", "dashboard.widgets"))
-    assert e.value.feature == "dashboard.widgets"
+        open_session(ctx, writing=False, features=("views.collections",))
+    assert e.value.feature == "views.collections"

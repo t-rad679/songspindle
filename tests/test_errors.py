@@ -12,9 +12,9 @@ def test_exit_codes(cls, code):
 
 
 def test_capability_unsupported_names_feature_and_capability():
-    e = errors.CapabilityUnsupported("dashboard.widgets", "interactive_widgets")
-    assert e.feature == "dashboard.widgets" and e.capability == "interactive_widgets"
-    assert "dashboard.widgets" in str(e) and "interactive_widgets" in str(e)
+    e = errors.CapabilityUnsupported("views.collections", "collection_views")
+    assert e.feature == "views.collections" and e.capability == "collection_views"
+    assert "views.collections" in str(e) and "collection_views" in str(e)
     assert "Trilium" in str(e) and "Obsidian" in str(e)
 
 

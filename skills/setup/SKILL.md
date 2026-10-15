@@ -30,10 +30,10 @@ notes; every other skill assumes a library and at least one enabled pair already
   `lock.holder`/`lock.expires_at`); never run `unlock --force` without the owner's say-so.
 - **exit 6** — Trilium is unreachable or below the version floor this tool requires. Say so
   and stop; there is no offline mode to fall back to.
-- **exit 7** — a feature this run needs (`dashboard.widgets`, `views.collections`) is
-  unsupported by the backend's capabilities. Quote the feature and the capability named in
-  the message, and ask the owner whether to continue on Trilium anyway (static text widgets
-  instead of live ones) or set up an Obsidian vault instead. Never work around it.
+- **exit 7** — a feature this run needs (`views.collections`) is unsupported by the
+  backend's capabilities. Quote the feature and the capability named in the message, and
+  ask the owner whether to continue on Trilium anyway (plain notes instead of table/board
+  views) or set up an Obsidian vault instead. Never work around it.
 
 ## Procedure
 

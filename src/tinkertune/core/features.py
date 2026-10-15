@@ -13,12 +13,10 @@ from tinkertune.errors import CapabilityUnsupported
 
 class Capability(str, Enum):
     MULTI_PARENT = "multi_parent"
-    INTERACTIVE_WIDGETS = "interactive_widgets"
     COLLECTION_VIEWS = "collection_views"
 
 
 FEATURES: dict[str, frozenset[Capability]] = {
-    "dashboard.widgets": frozenset({Capability.INTERACTIVE_WIDGETS}),
     "views.collections": frozenset({Capability.COLLECTION_VIEWS}),
     "pipeline.board": frozenset({Capability.COLLECTION_VIEWS}),
     "tree.clones": frozenset({Capability.MULTI_PARENT}),

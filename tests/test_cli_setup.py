@@ -14,10 +14,10 @@ from tests.helpers import fake_project, run
 pytest_plugins = ["tests.fixtures.providers"]
 
 
-def test_setup_without_widgets_exits_7_naming_the_feature(tmp_path):
-    root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.INTERACTIVE_WIDGETS}, providers=False)
+def test_setup_without_collection_views_exits_7_naming_the_feature(tmp_path):
+    root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.COLLECTION_VIEWS}, providers=False)
     code, out, err = run(["setup", "--refresh-views"], root)
-    assert code == 7 and "dashboard.widgets" in err and "interactive_widgets" in err
+    assert code == 7 and "views.collections" in err and "collection_views" in err
 
 
 def test_refresh_views_reports_touched_roles(tmp_path):

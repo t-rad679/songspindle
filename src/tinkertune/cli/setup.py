@@ -22,7 +22,7 @@ from tinkertune.core import features as F
 from tinkertune.core import values as V
 from tinkertune.errors import NoLibraryError, UsageError
 
-FEATURES = ("dashboard.widgets", "views.collections")
+FEATURES = ("views.collections",)
 # §6.2 multi attributes a `--add-*` value can carry as a comma-separated list.
 MULTI_KEYS = frozenset({"roles", "nouns", "libraryItemId"})
 
