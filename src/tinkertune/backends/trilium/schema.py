@@ -80,10 +80,11 @@ COLLAPSED_ROLES = ("songs", "albums", "artists", "sourceContainers", "libraryCon
 
 # Out-of-band fix `KMnwA76udYNE`, confirmed on Trilium 0.106.0: the render-note sandbox
 # cannot resolve `preact/hooks`, and without hooks nothing re-renders after the async
-# search resolves (docs/TRILIUM.md). All six widgets are therefore tool-written text
+# search resolves (docs/TRILIUM.md). All seven widgets are therefore tool-written text
 # notes, as fresh as the last `sync` or `setup --refresh-views`.
 TEXT_WIDGETS = {"widget:burnDown": "Burn-down", "widget:nextUp": "Next up", "widget:bundles": "Bundles",
-                "widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links"}
+                "widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links",
+                "widget:crates": "Crates"}
 WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()}
 # The first cycle created these three as `render` notes with a `.jsx` child; `refresh`
 # converts them in place and archives the child.

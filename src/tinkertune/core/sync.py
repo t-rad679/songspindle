@@ -13,7 +13,7 @@ from tinkertune.core.bindings import BindingSet
 from tinkertune.core.guards import refuse_if_library_root_unavailable as _refuse_if_library_root_unavailable
 from tinkertune.core.plan import IndexObserver, PlanInputs, PlanReport, SetSystemNote, build_plan, summary
 from tinkertune.core.records import LIBRARY_REF
-from tinkertune.core.render import bundles_html, burn_down_html, last_sync_html, next_up_html, validation_html
+from tinkertune.core.render import bundles_html, burn_down_html, crates_html, last_sync_html, next_up_html, validation_html
 from tinkertune.core.report import SyncReport
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import ProviderError
@@ -102,11 +102,13 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
         # validate context's bulk read when there is one rather than listing twice.
         songs = ctx.records["song"] if ctx else session.backend.list("song")
         albums = ctx.records["album"] if ctx else session.backend.list("album")
+        containers = ctx.records["library_container"] if ctx else session.backend.list("library_container")
         widgets = [SetSystemNote(LIBRARY_REF, "Burn-down", burn_down_html(songs)),
                    SetSystemNote(LIBRARY_REF, "Next up", next_up_html(songs)),
                    SetSystemNote(LIBRARY_REF, "Bundles", bundles_html(albums, songs)),
                    SetSystemNote(LIBRARY_REF, "Last sync", last_sync_html(report)),
-                   SetSystemNote(LIBRARY_REF, "Validation findings", validation_html([f.as_dict() for f in findings]))]
+                   SetSystemNote(LIBRARY_REF, "Validation findings", validation_html([f.as_dict() for f in findings])),
+                   SetSystemNote(LIBRARY_REF, "Crates", crates_html(session.backend.list("crate_rule"), containers))]
         session.backend.apply(widgets, {}, None)
         out(f"report: {path.relative_to(session.paths.state_root)}")
     counts = summary(applied)

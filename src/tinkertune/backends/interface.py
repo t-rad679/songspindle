@@ -66,7 +66,8 @@ class PlanObserver(Protocol):
 # Roles every backend's setup() must register in Library.roles
 REQUIRED_ROLES = ("config", "templates", "providers", "pairs", "tagMappings", "crateRules", "bindings",
                   "songs", "pipeline", "albums", "artists", "sourceContainers", "libraryContainers",
-                  "widget:burnDown", "widget:nextUp", "widget:bundles", "widget:lastSync", "widget:validation", "widget:quickLinks")
+                  "widget:burnDown", "widget:nextUp", "widget:bundles", "widget:lastSync", "widget:validation",
+                  "widget:quickLinks", "widget:crates")
 
 SYSTEM_CHILD_TITLES = ("Sync details", "Links")
 

@@ -131,3 +131,22 @@ def test_refresh_promotes_provider_id_labels_once_a_provider_exists():
     assert any(a["name"] == "label:spotifyAlbumId" for a in album_tmpl["attributes"])
     artist_tmpl = etapi.get_note(lib.roles["template:artist"])
     assert any(a["name"] == "label:spotifyArtistId" for a in artist_tmpl["attributes"])
+
+
+def test_refresh_creates_the_crates_widget_on_a_pre_cycle_2_library():
+    from tinkertune.backends.interface import REQUIRED_ROLES
+    from tinkertune.core.render import crates_html
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
+    lib = b.setup(LibrarySpec("L", parent["noteId"]))
+    assert "widget:crates" in REQUIRED_ROLES and lib.roles["widget:crates"]
+    etapi.delete_note(lib.roles["widget:crates"])                       # simulate a library set up before Cycle 2
+    b.roles = b._load_roles(etapi.get_note(b.library_id))
+    assert "widget:crates" not in b.roles
+    touched = b.refresh_views()
+    assert "widget:crates" in touched and "widget:crates" in b.roles
+    note = etapi.get_note(b.roles["widget:crates"])
+    assert note["title"] == "Crates" and note["type"] == "text"
+    assert etapi.get_content(b.roles["widget:crates"]) == crates_html([], [])
+    assert b.refresh_views() == [] or "widget:crates" not in b.refresh_views()
