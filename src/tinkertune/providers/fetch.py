@@ -1,15 +1,19 @@
 """Generic fetch driver (§9.1): resolves adapters, verifies container ids against names, writes snapshots."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from tinkertune.config.records import ContainerRef, LibraryConfig
+from tinkertune.config.records import ContainerRef, LibraryConfig, ProviderConfig
 from tinkertune.errors import ProviderError
-from tinkertune.providers.interface import Adapter, load_adapter
-from tinkertune.providers.snapshot import read_snapshot, write_snapshot
+from tinkertune.providers.interface import Adapter, ContainerInfo, load_adapter
+from tinkertune.providers.snapshot import read_snapshot, utcnow_iso, write_snapshot
+from tinkertune.state.atomic import atomic_write_text
 from tinkertune.state.paths import StatePaths
+
+DISCOVERED_MANIFEST = "discovered.json"
 
 SAVED_CACHE_DAYS = 7
 CACHED_SIGNALS = ("saved",)
@@ -69,8 +73,26 @@ def _previous_hash(path: Path) -> str | None:
         return None
 
 
-def fetch_container(paths: StatePaths, adapter: Adapter, ref: ContainerRef, role: str, out: Callable[[str], None]) -> dict:
-    desc = adapter.describe_container(ref.noun, ref.container_id)
+def manifest_path(paths: StatePaths, provider_name: str) -> Path:
+    return paths.provider_dir(provider_name) / "snapshots" / DISCOVERED_MANIFEST
+
+
+def read_manifest(paths: StatePaths, provider_name: str) -> dict | None:
+    p = manifest_path(paths, provider_name)
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ProviderError(f"{p} is not valid JSON ({exc}); run `tinkertune fetch` to regenerate it") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("crates"), list):
+        raise ProviderError(f"{p} is not a discovery manifest; run `tinkertune fetch` to regenerate it")
+    return data
+
+
+def fetch_container(paths: StatePaths, adapter: Adapter, ref: ContainerRef, role: str, out: Callable[[str], None],
+                    desc: ContainerInfo | None = None) -> dict:
+    desc = desc or adapter.describe_container(ref.noun, ref.container_id)
     if desc is None:
         raise ProviderError(f"{ref.provider.name}: no {ref.noun} with id {ref.container_id!r}")
     snap = adapter.fetch_container(ref.noun, ref.container_id)
@@ -94,6 +116,26 @@ def fetch_container(paths: StatePaths, adapter: Adapter, ref: ContainerRef, role
     for w in snap.meta.get("warnings") or []:
         out(f"    ! warning: {w.get('message', w) if isinstance(w, dict) else w}")
     return meta
+
+
+def discover_crates(paths: StatePaths, adapter: Adapter, provider: ContainerRef | ProviderConfig, skip: frozenset[str],
+                    out: Callable[[str], None]) -> list[ContainerInfo]:
+    """Cycle 2 §6.1 / plan decision D6: snapshot every crate the provider has, and write a
+    manifest naming them, so planning (pure over files) can tell a crate that vanished from
+    one that was simply not fetched. `skip` holds container ids fetched already this run."""
+    pcfg = provider.provider if isinstance(provider, ContainerRef) else provider
+    if "crate" not in adapter.describe().nouns:
+        return []
+    crates = sorted(adapter.list_containers("crate"), key=lambda c: (int(c.container_id) if c.container_id.isdigit() else 0, c.container_id))
+    for c in crates:
+        if c.container_id in skip:
+            continue
+        fetch_container(paths, adapter, ContainerRef(pcfg, "crate", c.container_id), "library", out, desc=c)
+    doc = {"schema": 1, "provider": pcfg.name, "fetched_at": utcnow_iso(),
+           "crates": [{"id": c.container_id, "name": c.name, "track_count": c.item_count} for c in crates]}
+    atomic_write_text(manifest_path(paths, pcfg.name), json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    out(f"{pcfg.name}: discovered {len(crates)} crate(s) → {manifest_path(paths, pcfg.name).relative_to(paths.root)}")
+    return crates
 
 
 def _fresh(path: Path, days: int) -> bool:

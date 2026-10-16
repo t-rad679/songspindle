@@ -34,6 +34,20 @@ def mixxx_snapshot(tmp_path):
                            "sha256:x", "2026-10-01T00:00:00Z", (), True)
 
 
+@pytest.fixture
+def diff_inputs(mixxx_snapshot):
+    """The module's standard keyword arguments for `compute_pair_diff` (fixture pair) —
+    copied verbatim from `test_pair_diff_shape_and_counts`'s own setup, so Task 7 and any
+    other test needing the pure function's inputs can reuse it rather than re-deriving
+    its own fixture data."""
+    def make():
+        src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+        sig, hashes = _signals()
+        return dict(pair_id="world-bass", wanted=[src], library=mixxx_snapshot, signals=sig, signal_hashes=hashes,
+                    source_caps=SRC_CAPS, library_caps=LIB_CAPS, bindings=BindingSet([]), owner_state={}, previous=None, today=None)
+    return make
+
+
 def _signals():
     out, hashes = {}, {}
     for name in ("top-long", "top-medium", "top-short", "saved", "recent"):
@@ -177,3 +191,18 @@ def test_a_format_group_with_no_mp3_still_falls_back_to_lowest_id():
     still lowest id, and two containers holding different subsets can still disagree.
     Pinned so the limitation is a decision on record rather than a surprise."""
     assert _ident(_lib_snap("mixxx:*", [("816", "flac"), ("774", "aiff")])) == "mixxx:774"
+
+
+def test_discovered_containers_extend_playable_in(diff_inputs):
+    """Cycle 2 §6.1: a discovered crate holding one of a song's library rows is listed in
+    that song's playable_in alongside the pair's library container."""
+    from tinkertune.core.diff import ContainerSnap, compute_pair_diff
+    kw = diff_inputs()                                   # the module's standard kwargs for compute_pair_diff (fixture pair)
+    rows = kw["library"].records
+    crate = ContainerSnap("mixxx:9", "library", "mixxx", "crate", "9", "Discovered", {}, rows[:1], "sha256:c", kw["library"].fetched_at)
+    doc = compute_pair_diff(**kw, discovered=[crate])
+    hit = [e for e in doc["songs"] if str(rows[0]["provider_item_id"]) in e["library_item_ids"]]
+    assert hit and hit[0]["playable_in"] == [kw["library"].identity, "mixxx:9"]
+    assert doc["_meta"]["containers"]["mixxx:9"]["discovered"] is True and doc["_meta"]["containers"][kw["library"].identity]["discovered"] is False
+    others = [e for e in doc["songs"] if e["library_item_ids"] and e not in hit]
+    assert all(e["playable_in"] == [kw["library"].identity] for e in others)

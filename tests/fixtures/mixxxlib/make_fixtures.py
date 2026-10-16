@@ -36,6 +36,9 @@ env = lambda cmd, data, warnings=(): {"ok": True, "command": cmd, "data": data, 
 (out / "crate-show-1.json").write_text(json.dumps(env("crate show", {"crate": {"id": 1, "name": "World Bass", "parent_id": None, "locked": False,
                                                                                "show": True, "autodj_source": False, "track_count": len(tracks)},
                                                                      "tracks": tracks}), indent=1))
+(out / "crate-show-2.json").write_text(json.dumps(env("crate show", {"crate": {"id": 2, "name": "Warm Up", "parent_id": None, "locked": False,
+                                                                               "show": True, "autodj_source": False, "track_count": 0},
+                                                                     "tracks": []}), indent=1))
 extra = dict(tracks[0]); extra = json.loads(json.dumps(extra)); extra["id"] = 9999; extra["location"]["id"] = 9999
 extra["metadata"]["title"] = "Only In Library"; extra["metadata"]["artist"] = "Nobody"; extra["location"]["path"] = "/home/it/merzik/master/Nobody/Only In Library.aiff"
 (out / "track-list.json").write_text(json.dumps(env("track list", tracks + [extra], warnings=[{"code": "mixxx_running", "message": "Mixxx is running; values may be stale", "details": {}}]), indent=1))

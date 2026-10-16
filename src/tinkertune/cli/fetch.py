@@ -5,7 +5,7 @@ import typer
 from tinkertune.cli._context import WRITING_COMMANDS, open_session
 from tinkertune.config.records import resolve_pair, wanted_containers
 from tinkertune.errors import UsageError
-from tinkertune.providers.fetch import AdapterPool, fetch_container, fetch_signals
+from tinkertune.providers.fetch import AdapterPool, discover_crates, fetch_container, fetch_signals, manifest_path
 
 
 def _plan_container(paths, ref, role: str, out) -> str:
@@ -40,6 +40,7 @@ def _dry_run_fetch(s, pair, pool: AdapterPool, roles: list[str], only_signals: b
             pool.get(pair.library, "library")
             name = _plan_container(s.paths, pair.library, "library", out)
             counts[name] = counts.get(name, 0) + 1
+            out(f"  library  {pair.library.provider.name}: would discover every crate and write {manifest_path(s.paths, pair.library.provider.name).relative_to(s.paths.root)}")
     if signals or all_:
         adapter = pool.get(pair.source, "source")
         if not adapter.describe().signals:
@@ -89,7 +90,10 @@ def fetch(ctx: typer.Context,
                 for w in wanted_containers(s.config, pair, s.backend.list("source_container")):
                     fetch_container(s.paths, pool.get(w.ref, "source"), w.ref, "source", typer.echo)
             if "library" in roles:
-                fetch_container(s.paths, pool.get(pair.library, "library"), pair.library, "library", typer.echo)
+                adapter = pool.get(pair.library, "library")
+                fetch_container(s.paths, adapter, pair.library, "library", typer.echo)
+                skip = frozenset({pair.library.container_id}) if pair.library.noun == "crate" else frozenset()
+                discover_crates(s.paths, adapter, pair.library.provider, skip, typer.echo)
         if signals or all_:
             adapter = pool.get(pair.source, "source")
             if not adapter.describe().signals:

@@ -135,8 +135,18 @@ def _merge_wanted(wanted: list[ContainerSnap]) -> dict[str, _Wanted]:
 
 def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: ContainerSnap, signals: dict[str, list[dict]],
                       signal_hashes: dict[str, str], source_caps: "AdapterCapabilities", library_caps: "AdapterCapabilities | None",
-                      bindings: BindingSet, owner_state: dict[str, dict[str, Any]], previous: dict[str, Any] | None, today: date | None) -> dict[str, Any]:
+                      bindings: BindingSet, owner_state: dict[str, dict[str, Any]], previous: dict[str, Any] | None, today: date | None,
+                      discovered: "list[ContainerSnap]" = ()) -> dict[str, Any]:
     log: list[str] = []
+    discovered = list(discovered)
+    member_rows = {snap.identity: {str(r["provider_item_id"]) for r in snap.records} for snap in discovered}
+
+    def playable(lib_ids: list[str]) -> list[str]:
+        if not lib_ids:
+            return []
+        ids = set(lib_ids)
+        return [library.identity] + [snap.identity for snap in discovered if ids & member_rows[snap.identity]]
+
     merged = _merge_wanted(wanted)
     source_tracks = [w.track for w in merged.values()]
     library_groups = group_library(library.records)
@@ -187,7 +197,7 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
             "artists": [{"name": a.get("name"), "provider_artist_id": a.get("provider_artist_id")} for a in (r.get("artists") or [])],
             "album": r.get("album"), "duration_ms": r.get("duration_ms"), "added_at": earliest.get(t.identity), "position": w.position,
             "provider": t.provider, "provider_item_ids": list(t.provider_item_ids), "library_item_ids": list(lib_ids), "library_records": recs,
-            "wanted_in": list(dict.fromkeys(w.containers)), "playable_in": [library.identity] if lib_ids else [], "direction": direction, "via": via,
+            "wanted_in": list(dict.fromkeys(w.containers)), "playable_in": playable(lib_ids), "direction": direction, "via": via,
             "tags": sorted(w.tags), "score": score, "excluded": excluded_flag,
             "bpm": next((x["bpm"] for x in recs if x.get("bpm")), None), "key": next((x["key"] for x in recs if x.get("key")), None),
         }
@@ -209,7 +219,7 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
                 "artists": [{"name": a.get("name"), "provider_artist_id": a.get("provider_artist_id")} for a in (r.get("artists") or [])],
                 "album": r.get("album"), "duration_ms": r.get("duration_ms"), "added_at": r.get("added_at"), "position": None,
                 "provider": library.provider, "provider_item_ids": [], "library_item_ids": ids, "library_records": recs,
-                "wanted_in": [], "playable_in": [library.identity], "direction": "library_only", "via": "", "tags": [], "score": None,
+                "wanted_in": [], "playable_in": playable(ids), "direction": "library_only", "via": "", "tags": [], "score": None,
                 "excluded": excluded_flag, "bpm": next((x["bpm"] for x in recs if x.get("bpm")), None), "key": next((x["key"] for x in recs if x.get("key")), None)}
     # Fix round 1: both halves of the library-only tail are deterministic on their
     # own (library_only and excluded_library are each built from the same sorted
@@ -243,11 +253,11 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
         artists_out[norm] = {"name": names.get(norm, norm), "library_count": n, "affinity_points": round(pts, 1)}
 
     containers_meta = {}
-    for snap in [*wanted, library]:
+    for snap in [*wanted, library, *discovered]:
         containers_meta[snap.identity] = {"role": snap.role, "provider": snap.provider, "noun": snap.noun, "container_id": snap.container_id,
                                           "name": snap.name, "snapshot_hash": snap.content_hash, "fetched_at": snap.fetched_at,
                                           "is_pair_source": snap.is_pair_source, "tag_values": list(snap.tag_values),
-                                          "record_count": len(snap.records),
+                                          "record_count": len(snap.records), "discovered": snap.identity in member_rows,
                                           "meta": {k: v for k, v in snap.meta.items() if k not in ("schema", "source", "fetched_at", "record_count", "content_hash", "missing_paths")}}
     return {
         "_meta": {"schema": SCHEMA, "pair": pair_id, "computed_at": utcnow_iso(), "containers": containers_meta, "library": library.identity,

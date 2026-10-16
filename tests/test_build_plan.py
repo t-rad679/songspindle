@@ -422,6 +422,68 @@ def test_two_pairs_sharing_one_library_claim_collapse_to_one_note(tmp_path, mixx
     assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged two-pair diffs must apply zero operations"
 
 
+def test_discovered_container_keeps_empty_pair_across_pairs_sharing_a_provider(tmp_path, mixxx_snapshot):
+    """Fix round 2 (Task 6 reviewer finding): the pre-existing cross-pair `pair` merge
+    (just above `desired[ref] = Desired(...)`) must never touch a discovered container —
+    its contract (brief, Cycle 2 §6.1) is `pair=[]` always. Same two-pairs-sharing-one-Mixxx-
+    provider shape as `test_two_pairs_sharing_one_library_claim_collapse_to_one_note` just
+    above, except here both pairs' own `discovered.json` manifest names the SAME crate (any
+    two pairs against the same library provider discover the same provider-wide crate list),
+    so both diffs carry it as `discovered=[...]`. Before the fix: the second pair's
+    `build_plan` iteration found `prev` (this container, already desired by the first pair
+    with `pair=[]`) and merged its own `pair_id` into it, leaking a pair scope onto a
+    container `core/queue.py` filters on and must treat as unscoped."""
+    from tinkertune.core import diff as D
+    from tinkertune.core.bindings import BindingSet
+
+    root = fake_project(tmp_path)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    sig, hashes = _signals()
+    discovered = D.ContainerSnap("mixxx:9", "library", "mixxx", "crate", "9", "Discovered", {}, [], "sha256:d", mixxx_snapshot.fetched_at)
+    src1 = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    doc1 = D.compute_pair_diff("world-bass", [src1], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None, discovered=[discovered])
+    src2 = _snap(FIX / "spotify" / "white.json", "spotify:white", "source")
+    doc2 = D.compute_pair_diff("white-pair", [src2], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None, discovered=[discovered])
+
+    inputs, idx = _inputs(tmp_path, b, [doc1, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    dz = desired[Ref("library_container", "mixxx:9")]
+    assert dz.attributes["pair"] == [] and dz.memberships.paired == (), \
+        "a discovered container visible to two pairs must stay pair=[] / unpaired, not adopt the second pair it merged with"
+
+
+def test_two_pairs_with_different_library_crates_keep_their_own_pair_scope_in_both_orders(tmp_path, mixxx_snapshot):
+    """R15 (Fix round 3) complement: given two pairs on one provider using DIFFERENT
+    library crates — exactly what the FIXED `core/sync.py::compute_diffs` now produces,
+    since each pair's `discovered` list excludes every enabled pair's own library crate on
+    this provider, not just the current pair's — neither diff ever calls the OTHER's
+    library crate 'discovered' at all, so `build_plan` must place each crate under its own
+    pair's `pair`/`paired` regardless of which diff it processes first. (The CLI-level
+    regression for the bug this complements lives in
+    `tests/test_discovery.py::test_discovery_excludes_every_enabled_pairs_own_library_crate`,
+    where `compute_diffs` itself is exercised; `compute_diffs` is awkward to unit-test
+    directly, so this one instead checks `build_plan`'s own order-independence over the
+    diffs the fixed `compute_diffs` actually produces for this shape.)"""
+    from tinkertune.core import diff as D
+    from tinkertune.core.bindings import BindingSet
+
+    root = fake_project(tmp_path)
+    b = FakeBackend(path=root / "state" / "fake.json"); b.open()
+    sig, hashes = _signals()
+    crate2 = D.ContainerSnap("mixxx:2", "library", "mixxx", "crate", "2", "Warm Up", {}, [], "sha256:w", mixxx_snapshot.fetched_at)
+    src1 = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source")
+    doc1 = D.compute_pair_diff("world-bass", [src1], mixxx_snapshot, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None, discovered=[])
+    src2 = _snap(FIX / "spotify" / "white.json", "spotify:white", "source")
+    doc2 = D.compute_pair_diff("white-pair", [src2], crate2, sig, hashes, SRC_CAPS, LIB_CAPS, BindingSet([]), {}, None, today=None, discovered=[])
+
+    for order, diffs in enumerate(([doc1, doc2], [doc2, doc1])):
+        inputs, idx = _inputs(tmp_path, b, diffs)
+        ops, desired, _ = P.build_plan(inputs)
+        world, white = desired[Ref("library_container", "mixxx:1")], desired[Ref("library_container", "mixxx:2")]
+        assert world.attributes["pair"] == ["world-bass"] and world.memberships.paired, f"order {order}: world-bass's own library crate must keep its own pair scope"
+        assert white.attributes["pair"] == ["white-pair"] and white.memberships.paired, f"order {order}: white-pair's own library crate must keep its own pair scope"
+
+
 def test_build_plan_keeps_apply_owned_container_metadata(plan_inputs):
     """Plan decision D3: `crates apply` writes segments/depth/members/missing and
     ~generatedBy on a library container; `sync` cannot compute them and must not strip them."""
