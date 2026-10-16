@@ -10,14 +10,14 @@ from typing import Any, Callable
 
 from tinkertune.config.records import ProviderConfig
 from tinkertune.errors import ProviderError
-from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
+from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, MutationFailed, MutationOutcome, Snapshot
 
 WHOLE_LIBRARY = "*"
 WHOLE_LIBRARY_NAME = "Mixxx library"
 EXIT_NAMES = {1: "internal", 2: "usage", 3: "not_found", 4: "validation", 5: "mixxx_running", 6: "schema_unsupported",
               7: "database", 8: "confirmation_required", 9: "tag_error", 10: "unhealthy"}
 CAPS = AdapterCapabilities(roles=frozenset({"library"}), nouns=frozenset({"crate", "playlist", "library"}),
-                           signals=frozenset({"artist_affinity"}), writable_membership=False)
+                           signals=frozenset({"artist_affinity"}), writable_membership=True)   # Cycle 2: crate create / set-tracks
 
 
 def _truncate(value: Any, limit: int = 200) -> str:
@@ -159,10 +159,13 @@ class MixxxAdapter(Adapter):
                                  f"expected an object (this is a mixxxlib bug; report it): {_truncate(value)}")
         return value
 
-    def _info_meta(self) -> dict[str, Any]:
+    def _info_meta_env(self) -> dict[str, Any]:
         if self._info is None:
             self._info = self._call("info")
-        data = self._expect_dict(self._info.get("data"), "info")
+        return self._info
+
+    def _info_meta(self) -> dict[str, Any]:
+        data = self._expect_dict(self._info_meta_env().get("data"), "info")
         schema = data.get("schema")
         # Fix round 1, Fix 2: `schema_unverified` used to look for a warning
         # code (`schema_unverified`) that nothing — no fixture, no stub path,
@@ -174,6 +177,94 @@ class MixxxAdapter(Adapter):
         # an explicit "supported" is unverified.
         verdict = schema.get("verdict") if isinstance(schema, dict) else None
         return {"schema": schema, "mixxxlib_version": data.get("version"), "schema_unverified": verdict != "supported"}
+
+    # ── mutations (Cycle 2 §6.3, plan decision D10) ──
+    def _argv(self, cmd: tuple[str, ...], mutating: bool) -> list[str]:
+        argv = [self.provider.mixxxlib_path]
+        if self.provider.settings_path:
+            argv += ["--settings-path", self.provider.settings_path]
+        argv += [*cmd, "--json"]
+        if mutating:
+            argv.append("--yes")
+        return argv
+
+    @staticmethod
+    def _verdict(stderr: str) -> tuple[bool | None, str | None, str | None, dict[str, Any], str]:
+        """Plan decision D10: read mixxxlib's error envelope and decide whether Mixxx was
+        mutated. `run_mutation` (mixxxlib/db/connection.py) does guards → validate → backup →
+        file actions → BEGIN IMMEDIATE/COMMIT → integrity_check, so:
+          - details.integrity present          → the COMMIT happened → committed=True
+          - no integrity, no backup            → failed before create_backup → committed=False
+          - no integrity, backup+file_rollback → rolled back after backup → committed=False
+          - backup with neither marker         → unknown state → committed=None (fail safe)
+          - envelope not interpretable         → committed=None (fail safe)"""
+        try:
+            env = json.loads(stderr) if stderr else None
+        except ValueError:
+            env = None
+        err = env.get("error") if isinstance(env, dict) else None
+        if not isinstance(err, dict):
+            return None, None, None, {}, (stderr or "").strip()[:200] or "no error envelope"
+        details = err.get("details") if isinstance(err.get("details"), dict) else {}
+        backup = details.get("backup") if isinstance(details.get("backup"), str) else None
+        integrity = details.get("integrity") if isinstance(details.get("integrity"), str) else None
+        message = str(err.get("message") or err.get("code") or "mixxxlib error")
+        if integrity is not None:
+            return True, backup, integrity, details, message
+        if backup is None or "file_rollback" in details:
+            return False, backup, None, details, message
+        return None, backup, None, details, message
+
+    def _mutate(self, *cmd: str) -> dict[str, Any]:
+        self.request_count += 1
+        label = " ".join(cmd)
+        try:
+            p = self._run(self._argv(cmd, mutating=True), capture_output=True, text=True, check=False)
+        except FileNotFoundError as exc:
+            raise ProviderError(f"mixxxlib executable not found at {self.provider.mixxxlib_path!r} (set mixxxlibPath on the provider note)") from exc
+        if p.returncode != 0:
+            if p.returncode == 5:
+                raise ProviderError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {(p.stderr or '').strip()[:200]})")
+            committed, backup, integrity, details, message = self._verdict(p.stderr or "")
+            name = EXIT_NAMES.get(p.returncode, "unknown")
+            raise MutationFailed(f"mixxxlib {label} failed (exit {p.returncode}: {name}: {message})",
+                                 committed=committed, backup=backup, integrity=integrity, details=details)
+        env = self._parse_envelope(p.stdout, label)
+        if env.get("ok") is not True or "data" not in env:
+            raise MutationFailed(f"mixxxlib {label} exited 0 but its envelope is not ok/data (this is a mixxxlib bug; report it): {_truncate(env)}",
+                                 committed=None)
+        return env
+
+    @staticmethod
+    def _outcome(env: dict[str, Any]) -> MutationOutcome:
+        m = env.get("mutation") if isinstance(env.get("mutation"), dict) else {}
+        return MutationOutcome(backup=m.get("backup"), integrity=m.get("integrity"), data=dict(env.get("data") or {}))
+
+    def create_container(self, noun: str, container_name: str) -> tuple[ContainerInfo, MutationOutcome]:
+        self._check_noun(noun)
+        if noun != "crate":
+            raise ProviderError("mixxxlib creates crates only")
+        env = self._mutate("crate", "create", container_name)
+        crate = self._expect_dict(self._expect_dict(env.get("data"), "crate create").get("crate"), "crate create crate")
+        return ContainerInfo(str(crate["id"]), crate["name"], crate.get("track_count")), self._outcome(env)
+
+    def set_members(self, noun: str, container_id: str, track_ids: list[str]) -> MutationOutcome:
+        self._check_noun(noun)
+        if noun != "crate":
+            raise ProviderError("mixxxlib sets crate membership only")
+        env = self._mutate("crate", "set-tracks", container_id, "--id", *track_ids)
+        return self._outcome(env)
+
+    def source_mtime(self) -> datetime | None:
+        data = self._expect_dict(self._info_meta_env().get("data"), "info")
+        paths = data.get("paths") if isinstance(data.get("paths"), dict) else {}
+        db = paths.get("db")
+        if not isinstance(db, str) or not db:
+            return None
+        try:
+            return datetime.fromtimestamp(os.path.getmtime(db), tz=timezone.utc)
+        except OSError:
+            return None
 
     # ── containers ──
     def _list_containers(self, noun: str) -> list[ContainerInfo]:

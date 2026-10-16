@@ -42,24 +42,40 @@ class FakeSource(Adapter):
 
 
 class FakeLibrary(Adapter):
-    CAPS = AdapterCapabilities(frozenset({"library"}), frozenset({"crate", "library"}), frozenset({"artist_affinity"}), False)
+    CAPS = AdapterCapabilities(frozenset({"library"}), frozenset({"crate", "library"}), frozenset({"artist_affinity"}), True)
 
     def describe(self):
         return self.CAPS
 
+    def _mixxx(self, exists=lambda p: False):
+        from tinkertune.providers.mixxx import MixxxAdapter
+        import os, subprocess
+        a = MixxxAdapter.__new__(MixxxAdapter)
+        a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, exists, None
+        a._run = lambda argv, **kw: subprocess.run([str(FIX.parent / "bin" / "mixxxlib"), *argv[1:]], capture_output=True, text=True,
+                                                   env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX / "mixxxlib")})
+        return a
+
     def _list_containers(self, noun):
-        return [ContainerInfo("1", "World Bass", 16)] if noun == "crate" else [ContainerInfo("*", "Mixxx library")]
+        if noun == "crate":
+            return self._mixxx()._list_containers("crate")          # fixtures + anything a test created through the fake executable
+        return [ContainerInfo("*", "Mixxx library")]
 
     def _fetch_container(self, noun, cid):
-        from tinkertune.providers.mixxx import MixxxAdapter
+        return self._mixxx()._fetch_container(noun, cid)
+
+    def create_container(self, noun, name):
+        return self._mixxx().create_container(noun, name)
+
+    def set_members(self, noun, container_id, track_ids):
+        return self._mixxx().set_members(noun, container_id, track_ids)
+
+    def source_mtime(self):
+        from datetime import datetime, timezone
         import os
-        a = MixxxAdapter.__new__(MixxxAdapter)
-        a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, (lambda p: False), {"data": {}}
-        a._run = lambda argv, **kw: __import__("subprocess").run(
-            [str(FIX.parent / "bin" / "mixxxlib"), *argv[1:]], capture_output=True, text=True,
-            env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX / "mixxxlib")},
-        )
-        return a._fetch_container(noun, cid)
+        if os.environ.get("TINKERTUNE_TEST_STALE") == "1":
+            return None
+        return datetime(2000, 1, 1, tzinfo=timezone.utc)      # always older than any snapshot a test just fetched
 
     def fetch_signals(self, skip=frozenset()):
         return {}
@@ -84,15 +100,7 @@ class FakeLibraryMounted(FakeLibrary):
     committed snapshot file rather than by swapping adapter stubs."""
 
     def _fetch_container(self, noun, cid):
-        from tinkertune.providers.mixxx import MixxxAdapter
-        import os
-        a = MixxxAdapter.__new__(MixxxAdapter)
-        a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, (lambda p: True), {"data": {}}
-        a._run = lambda argv, **kw: __import__("subprocess").run(
-            [str(FIX.parent / "bin" / "mixxxlib"), *argv[1:]], capture_output=True, text=True,
-            env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX / "mixxxlib")},
-        )
-        return a._fetch_container(noun, cid)
+        return self._mixxx(exists=lambda p: True)._fetch_container(noun, cid)
 
 
 @pytest.fixture(autouse=True)

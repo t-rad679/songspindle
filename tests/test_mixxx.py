@@ -29,7 +29,7 @@ def test_capabilities_and_role():
     a = create(_pcfg(), "library")
     caps = a.describe()
     assert caps.roles == {"library"} and caps.nouns == {"crate", "playlist", "library"} and caps.signals == {"artist_affinity"}
-    assert not caps.writable_membership
+    assert caps.writable_membership
     with pytest.raises(UsageError):
         create(_pcfg(), "source")
 
@@ -37,7 +37,9 @@ def test_capabilities_and_role():
 def test_list_and_describe_crates():
     a = create(_pcfg(), "library")
     cs = a.list_containers("crate")
-    assert [(c.container_id, c.name, c.item_count, c.parent_id) for c in cs] == [("1", "World Bass", 16, None), ("2", "Warm Up", 0, None)]
+    # tests/bin/mixxxlib sorts `crate list` output by (name, id) for determinism (Task 5),
+    # so "Warm Up" now sorts before "World Bass" alphabetically.
+    assert [(c.container_id, c.name, c.item_count, c.parent_id) for c in cs] == [("2", "Warm Up", 0, None), ("1", "World Bass", 16, None)]
     assert a.describe_container("crate", "1").name == "World Bass"
     assert a.describe_container("library", "*").container_id == "*"
 
