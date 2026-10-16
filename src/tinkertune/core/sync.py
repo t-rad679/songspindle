@@ -16,7 +16,6 @@ from tinkertune.core.records import LIBRARY_REF
 from tinkertune.core.render import bundles_html, burn_down_html, crates_html, last_sync_html, next_up_html, validation_html
 from tinkertune.core.report import SyncReport
 from tinkertune.core.values import CONTENT_TYPES
-from tinkertune.errors import ProviderError
 from tinkertune.providers.fetch import read_manifest
 from tinkertune.providers.interface import load_adapter
 from tinkertune.providers.snapshot import utcnow_iso

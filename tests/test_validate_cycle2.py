@@ -122,3 +122,18 @@ def test_context_from_session_loads_snapshots_and_reports_missing(tmp_path, monk
     assert run(["fetch"], root)[0] == 0 and run(["sync"], root)[0] == 0
     code, out, err = run(["validate"], root)
     assert code == 0 and "snapshot-missing" not in out and "owner-immunity" in out
+
+
+def test_a_blocked_rules_containers_are_not_reported_stranded():
+    """Final review M7: a ceiling-blocked rule expands to `[]`, so every container it had
+    claimed used to be reported stranded (and every unclaimed name an adoption candidate)
+    beside the real blocking finding. Under Ruling R14 nothing plans or writes over a
+    partial expansion; validate must not describe one either."""
+    songs = [_song(f"isrc:{i}", f"k{i}", f"n{i}", tag=[f"mood/{i}"]) for i in range(7)]
+    claimed = _container("mixxx:41", "n-41", segments=("Moods", "One", "Mood/0"),
+                         generated_by=Ref("crate_rule", "Moods"))
+    ctx = _ctx({"song": songs, "library_container": [_container("mixxx:*", "n-lib", "library"), claimed]},
+               rules=[_rule("Moods", family="combinations", tagPrefix="mood/", maxSize=7)])
+    codes, findings = _codes(ctx)
+    assert ("expansion-ceiling", "finding") in codes, codes
+    assert not [f for f in findings if f.check in ("stranded-container", "stranded-crate", "adoption-candidate")], findings

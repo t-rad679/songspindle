@@ -20,7 +20,11 @@ from typing import Any, Callable
 
 from tinkertune.config.records import wanted_containers
 from tinkertune.config.titles import canonical_config_titles
+from tinkertune.core import criteria as C
+from tinkertune.core import family as FAM
 from tinkertune.core import features as F
+from tinkertune.core import prune as P
+from tinkertune.core.containers import ContainerResolver
 from tinkertune.core.features import Capability
 from tinkertune.core.links import validate_link
 from tinkertune.core.plan import INVALID_TAG
@@ -220,66 +224,116 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
             for p in parents - expected:
                 add(f"song {r.identity}", "clone-without-relation", f"clone under note {p} has no relation")
 
-    # ── Cycle 2 §10 ──
-    from tinkertune.core import crates as K                                               # noqa: F401
-    from tinkertune.core import criteria as C
-    from tinkertune.core import family as FAM
-    from tinkertune.core import prune as P
-    from tinkertune.core.containers import ContainerResolver
-    sev = {"finding": "finding", "warning": "warning"}
-    code_to_check = {"criteria-syntax": "criteria-syntax", "ceiling": "expansion-ceiling", "collision": "crate-name-collision",
-                     "over-length": "crate-name-length", "empty-name": "crate-name-length", "no-tags": "family-no-tags",
-                     "matchmode-on-simple": "matchmode-on-simple"}
-    songs = ctx.records.get("song", [])
-    universe = [s for s in songs if s.memberships.wanted_in or s.memberships.playable_in]
+    # ── Cycle 2 §10 (Ruling R22: three helpers, one `expansion`) ──
     rules = list(getattr(ctx.config, "crate_rules", []))
+    universe = [r for r in ctx.records.get("song", []) if r.memberships.wanted_in or r.memberships.playable_in]
     expansion = FAM.expand_rules(FAM.rule_specs(rules), universe, ctx.allow_large_expansion)
-    for p in expansion.problems:
-        out.append(Finding(f"crate_rule {p.rule}", code_to_check.get(p.code, "crate-rule-schema"), p.message + "".join(f" — {c}" for c in p.choices), sev[p.severity]))
+    out += _cycle2_rule_findings(ctx, expansion)
+    out += _cycle2_container_findings(ctx, expansion, rules)
+    out += _cycle2_library_findings(ctx)
+
+    out.sort(key=lambda f: (f.ref, f.check, f.message))
+    return out
+
+
+# ── Cycle 2 §10 (Ruling R22) ──────────────────────────────────────────────────
+# `core.crates` is deliberately NOT imported here, at the module top or anywhere
+# else: `core.crates` imports `core.sync`, which imports this module. It was a dead
+# import before the extraction and stays gone.
+
+CODE_TO_CHECK = {"criteria-syntax": "criteria-syntax", "ceiling": "expansion-ceiling", "collision": "crate-name-collision",
+                 "over-length": "crate-name-length", "empty-name": "crate-name-length", "no-tags": "family-no-tags",
+                 "matchmode-on-simple": "matchmode-on-simple"}
+
+
+def _cycle2_rule_findings(ctx: ValidateContext, expansion) -> list[Finding]:
+    """Everything reported against a `crate_rule`: expansion problems, unresolvable `in:`
+    references, and the rule half of the ~generatedCrate ⇄ ~generatedBy agreement."""
+    rules = list(getattr(ctx.config, "crate_rules", []))
+    out: list[Finding] = [Finding(f"crate_rule {p.rule}", CODE_TO_CHECK.get(p.code, "crate-rule-schema"),
+                                  p.message + "".join(f" — {c}" for c in p.choices), p.severity)
+                          for p in expansion.problems]
     containers = ctx.records.get("source_container", []) + ctx.records.get("library_container", [])
     try:
         C.IndexContext.build(ContainerResolver.from_records(containers), [c.criteria for c in expansion.crates])
     except C.CriteriaReferenceError as exc:
         by_text = {C.render(ref): msg for ref, msg in exc.problems}
+        # Final review M6: one bad `in:` in a 64-crate family would otherwise emit 64
+        # identical rows — the reference belongs to the RULE, not to each expanded crate.
+        seen: set[tuple[str, str]] = set()
         for crate in expansion.crates:
             for ref in C.in_references(crate.criteria):
-                if C.render(ref) in by_text:
-                    add(f"crate_rule {crate.rule}", "criteria-reference", by_text[C.render(ref)])
-    # ~generatedCrate ⇄ ~generatedBy agreement
+                text = C.render(ref)
+                if text in by_text and (crate.rule, text) not in seen:
+                    seen.add((crate.rule, text))
+                    out.append(Finding(f"crate_rule {crate.rule}", "criteria-reference", by_text[text]))
     lc_by_note = {r.note_id: r for r in ctx.records.get("library_container", []) if r.note_id}
-    rule_by_identity = {r.identity: r for r in rules}
     for r in rules:
         for nid in r.relations.get("generatedCrate", ()):
             c = lc_by_note.get(nid)
             if c is None:
-                add(f"crate_rule {r.identity}", "generated-crate-link", f"~generatedCrate names note {nid}, which is not a library container note (deleted or wrong type)")
+                out.append(Finding(f"crate_rule {r.identity}", "generated-crate-link",
+                                   f"~generatedCrate names note {nid}, which is not a library container note (deleted or wrong type)"))
             elif c.memberships.generated_by is None or c.memberships.generated_by.identity != r.identity:
-                add(f"crate_rule {r.identity}", "generated-crate-link", f"~generatedCrate names {nid} ({c.identity}) but that container's ~generatedBy is {c.memberships.generated_by.identity if c.memberships.generated_by else 'absent'}")
+                out.append(Finding(f"crate_rule {r.identity}", "generated-crate-link",
+                                   f"~generatedCrate names {nid} ({c.identity}) but that container's ~generatedBy is "
+                                   f"{c.memberships.generated_by.identity if c.memberships.generated_by else 'absent'}"))
+    return out
+
+
+def _cycle2_container_findings(ctx: ValidateContext, expansion, rules: list[Record]) -> list[Finding]:
+    """Everything reported against a `library_container`: the container half of the
+    ~generatedBy agreement, plus stranding and adoption."""
+    out: list[Finding] = []
+    rule_by_identity = {r.identity: r for r in rules}
     for c in ctx.records.get("library_container", []):
         gb = c.memberships.generated_by
         if gb is not None and c.note_id and gb.identity in rule_by_identity and c.note_id not in rule_by_identity[gb.identity].relations.get("generatedCrate", ()):
-            add(f"library_container {c.identity}", "generated-crate-link", f"~generatedBy names rule {gb.identity!r} but the rule's ~generatedCrate does not name {c.note_id}")
-    # stranding and adoption, same predicates as core/crates and core/prune
+            out.append(Finding(f"library_container {c.identity}", "generated-crate-link",
+                               f"~generatedBy names rule {gb.identity!r} but the rule's ~generatedCrate does not name {c.note_id}"))
+    # Final review M7: stranding and adoption are claims ABOUT the expansion. A blocking
+    # problem (ceiling, collision, over-length, syntax) collapses `expansion.crates` to
+    # `[]`, which would otherwise report every one of that rule's containers as stranded
+    # beside the real finding. Ruling R14 already stops every consumer planning or writing
+    # over a partial expansion; say nothing here rather than something false.
+    if expansion.blocking():
+        return out
     enabled_specs = {s.identity for s in FAM.rule_specs(rules) if s.enabled}
     claims = {(c.rule, c.segments) for c in expansion.crates if c.rule in enabled_specs}
     names = {FAM.normalized_name(c.name) for c in expansion.crates}
     for c in ctx.records.get("library_container", []):
-        if ctx.library_provider and c.attributes.get("provider") != ctx.library_provider or c.attributes.get("containerNoun") != "crate":
+        # Final review M6: the `and`/`or` precedence below is the intended one; parenthesised
+        # so that stays obvious — a container of another provider, or of another noun, is
+        # not this library's crate.
+        if (ctx.library_provider and c.attributes.get("provider") != ctx.library_provider) or c.attributes.get("containerNoun") != "crate":
             continue
         gb = c.memberships.generated_by
         segs = tuple(str(x) for x in (c.attributes.get("segments") or ()))
         if gb is not None and (gb.identity, segs) not in claims:
-            out.append(Finding(f"library_container {c.identity}", "stranded-container", f"generated container is no longer claimed by any enabled rule's expansion (~generatedBy {gb.identity}); `tinkertune prune plan` will list it", "warning"))
+            out.append(Finding(f"library_container {c.identity}", "stranded-container",
+                               f"generated container is no longer claimed by any enabled rule's expansion (~generatedBy {gb.identity}); "
+                               "`tinkertune prune plan` will list it", "warning"))
             if ctx.manifest_crate_ids is not None and str(c.attributes.get("containerId")) in ctx.manifest_crate_ids:
-                out.append(Finding(f"library_container {c.identity}", "stranded-crate", "the crate still exists in the library provider and no active rule claims it; deleting it there is out of scope for Cycle 2", "warning"))
+                out.append(Finding(f"library_container {c.identity}", "stranded-crate",
+                                   "the crate still exists in the library provider and no active rule claims it; deleting it there is out of scope for Cycle 2", "warning"))
         if gb is None and FAM.normalized_name(str(c.attributes.get("containerName") or c.title)) in names:
-            out.append(Finding(f"library_container {c.identity}", "adoption-candidate", f"crate {c.attributes.get('containerName')!r} matches an expanded rule crate but lacks ~generatedBy; `crates apply --adopt` would take it over", "warning"))
-    # identity drift and library key notation
+            out.append(Finding(f"library_container {c.identity}", "adoption-candidate",
+                               f"crate {c.attributes.get('containerName')!r} matches an expanded rule crate but lacks ~generatedBy; "
+                               "`crates apply --adopt` would take it over", "warning"))
+    return out
+
+
+def _cycle2_library_findings(ctx: ValidateContext) -> list[Finding]:
+    """Everything reported against the snapshots or the library as a whole: identity drift,
+    key notation, the owner-immunity count and missing snapshot files."""
+    out: list[Finding] = []
     if ctx.snapshots:
         derived = P.recompute(list(ctx.snapshots))
-        for s in songs:
+        for s in ctx.records.get("song", []):
             if s.identity not in derived.identities and s.attributes.get("normKey") in derived.norm_keys:
-                add(f"song {s.identity}", "identity-drift", f"stored identity is not derived by any loaded snapshot under current rules while its recording still is (normKey {s.attributes.get('normKey')!r}): superseded identity; `tinkertune prune plan` will list it")
+                out.append(Finding(f"song {s.identity}", "identity-drift",
+                                   f"stored identity is not derived by any loaded snapshot under current rules while its recording still is "
+                                   f"(normKey {s.attributes.get('normKey')!r}): superseded identity; `tinkertune prune plan` will list it"))
         for snap in ctx.snapshots:
             if snap.role != "library":
                 continue
@@ -289,9 +343,7 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
                 # notation is a provider preference, not corrupt data; §4.2 already
                 # degrades a `key` comparison on such a value to UNKNOWN safely, and an
                 # exit 4 that persists until the owner changes a Mixxx preference would
-                # make `validate` useless as a gate. Same message/ref as before; emitted
-                # directly through `Finding(...)` rather than `add()`, which always
-                # produces a `finding`-severity row.
+                # make `validate` useless as a gate.
                 out.append(Finding(f"library_container {snap.identity}", "library-key-notation",
                     f"{len(bad)} track(s) have a key that is not Camelot notation (e.g. {', '.join(sorted(set(bad))[:5])}); switch the library provider's key notation preference to Camelot (Lancelot) so `key` criteria can evaluate them",
                     "warning"))
@@ -299,8 +351,6 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     out.append(Finding("library", "owner-immunity", f"{immune} note(s) carry owner-zone immunity markers and can never be pruned", "info"))
     for ident in getattr(ctx, "missing_snapshots", []):
         out.append(Finding(f"container {ident}", "snapshot-missing", "no snapshot file; identity-drift was not evaluated for it (run `tinkertune fetch`)", "info"))
-
-    out.sort(key=lambda f: (f.ref, f.check, f.message))
     return out
 
 
