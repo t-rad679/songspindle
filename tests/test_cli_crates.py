@@ -217,6 +217,10 @@ def test_mid_loop_failure_reports_three_restore_paths_and_exit_10(project):
     assert "failing invocation's backup" in err and "/fake/backups/mixxxdb.3.sqlite" in err
     assert "crates already written, in order: Blue Bass" in err and "do not re-run without the owner" in err
     assert [c["name"] for c in _mixxx_state(project)["crates"].values()] == ["Blue Bass"]
+    # R23 fix round 1: the report must keep the partial mutation list on a mid-loop halt,
+    # not fall back to the empty placeholder's "nothing to write".
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "create 'Blue Bass'" in report and "set-tracks 'Blue Bass'" in report and "nothing to write" not in report
 
 
 def test_settle_failure_is_exit_10_and_names_fetch_then_sync(project, monkeypatch):

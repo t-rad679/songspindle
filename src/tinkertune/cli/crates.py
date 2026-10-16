@@ -137,6 +137,8 @@ def apply(ctx: typer.Context,
             if isinstance(exc, UnsettledApplyError):
                 outcome.written = list(getattr(exc, "written", outcome.written))
                 outcome.restore_point = getattr(exc, "restore_point", outcome.restore_point)
+                outcome.mutations = list(getattr(exc, "mutations", outcome.mutations))
+                outcome.writes = list(getattr(exc, "writes", outcome.writes))
             report(outcome, None, str(exc))
             raise
         report(outcome, settled, None)
