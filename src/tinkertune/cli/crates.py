@@ -13,7 +13,7 @@ from tinkertune.core import crates as K
 from tinkertune.core import guards
 from tinkertune.core.criteria import CriteriaReferenceError
 from tinkertune.core.report import write_markdown
-from tinkertune.errors import RefusedError, UsageError
+from tinkertune.errors import RefusedError, TinkerTuneError, UnsettledApplyError, UsageError
 from tinkertune.providers.fetch import AdapterPool, read_manifest
 from tinkertune.providers.interface import Adapter
 
@@ -93,3 +93,51 @@ def plan(ctx: typer.Context,
     for w in p.plan.wipeouts:
         typer.echo(f"wipeout: {w.crate.name!r} holds {w.previous_count} tracks and would receive 0 — pass --allow-empty or --allow-empty-crates to apply")
     typer.echo(f"report: {path.relative_to(p.session.paths.state_root)}")
+
+
+@crates_app.command("apply")
+def apply(ctx: typer.Context,
+          rule: list[str] = typer.Option([], "--rule"), crate: list[str] = typer.Option([], "--crate"),
+          adopt: list[str] = typer.Option([], "--adopt", help="adopt this existing crate (name); repeatable"),
+          adopt_all: bool = typer.Option(False, "--adopt-all"),
+          allow_empty_crates: bool = typer.Option(False, "--allow-empty-crates"),
+          allow_empty: list[str] = typer.Option([], "--allow-empty", help="allow this crate (name) to be emptied; repeatable"),
+          allow_large_expansion: bool = typer.Option(False, "--allow-large-expansion"),
+          allow_stale_snapshot: bool = typer.Option(False, "--allow-stale-snapshot"),
+          dry_run: bool = typer.Option(False, "--dry-run", help="describe the crate writes; write nothing"),
+          yes: bool = typer.Option(False, "--yes", help="required to write")) -> None:
+    """Project every planned crate into the library provider, then re-fetch and sync so the backend reflects it (§6.3)."""
+    p = prepare(ctx, rule, crate, allow_large_expansion, allow_stale_snapshot)
+    if not dry_run and not yes:
+        raise UsageError("crates apply writes to the library provider; pass --yes (or --dry-run to preview)")
+    flags = K.ApplyFlags(adopt=frozenset(adopt), adopt_all=adopt_all, allow_empty=frozenset(allow_empty), allow_empty_all=allow_empty_crates, dry_run=dry_run)
+    K.check_gates(p.plan, flags)
+    today = date.today().isoformat()
+    reports = p.session.paths.reports_dir
+
+    def report(outcome: K.WriteOutcome, settled: K.SettleOutcome | None, failure: str | None):
+        path = write_markdown(reports, "crates-apply", today, "Crates apply", K.apply_sections(p.plan, outcome, settled, failure, p.notices))
+        typer.echo(f"report: {path.relative_to(p.session.paths.state_root)}")
+
+    if dry_run:
+        outcome = K.write_crates(p.plan, flags, p.adapter)
+        for line in outcome.mutations:
+            typer.echo(f"  {line}")
+        typer.echo("[DRY RUN] a fetch of the library provider and a full sync would follow in an execution run; not simulated. backup=None")
+        report(outcome, None, None)
+        return
+    with p.session.locked():
+        outcome = K.WriteOutcome([], [], [], None, False)
+        try:
+            outcome = K.write_crates(p.plan, flags, p.adapter)
+            for line in outcome.mutations:
+                typer.echo(f"  {line}")
+            settled = K.settle(p.session, p.pair, p.adapter, p.plan, outcome, typer.echo)
+        except TinkerTuneError as exc:
+            if isinstance(exc, UnsettledApplyError):
+                outcome.written = list(getattr(exc, "written", outcome.written))
+                outcome.restore_point = getattr(exc, "restore_point", outcome.restore_point)
+            report(outcome, None, str(exc))
+            raise
+        report(outcome, settled, None)
+        typer.echo(f"written: {', '.join(outcome.written) or 'nothing'}  settled: fetch={'ok' if settled.refetched else 'no'} sync={'ok' if settled.synced else 'no'}")
