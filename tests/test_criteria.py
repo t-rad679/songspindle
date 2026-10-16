@@ -69,3 +69,80 @@ def test_in_references_and_walk():
     n = C.parse('in:"World Bass" AND (tag:a OR NOT in:crate/warm-up)')
     assert [r.selector for r in C.in_references(n)] == ["World Bass", "crate/warm-up"]
     assert sum(1 for _ in C.walk(n)) == 6
+
+
+from tinkertune.core.containers import ContainerResolver
+from tinkertune.core.records import Memberships, Record, Ref
+
+WB, WARM, PL = Ref("library_container", "mixxx:1"), Ref("library_container", "mixxx:2"), Ref("source_container", "spotify:pl1")
+
+
+def _ctx(*texts):
+    recs = [Record("library_container", "mixxx:1", "n1", "World Bass", {"identity": "mixxx:1", "containerNoun": "crate", "containerName": "World Bass"}),
+            Record("library_container", "mixxx:2", "n2", "Warm Up", {"identity": "mixxx:2", "containerNoun": "crate", "containerName": "Warm Up"}),
+            Record("library_container", "mixxx:40", "n40", "World Bass - White", {"identity": "mixxx:40", "containerNoun": "crate",
+                   "containerName": "World Bass - White", "segments": ["World Bass", "White"]}, Memberships(generated_by=Ref("crate_rule", "Mana"))),
+            Record("source_container", "spotify:pl1", "p1", "Bangers", {"identity": "spotify:pl1", "containerNoun": "playlist", "containerName": "Bangers"})]
+    return C.IndexContext.build(ContainerResolver.from_records(recs), [C.parse(t) for t in texts])
+
+
+def _song(**attrs):
+    mem = attrs.pop("mem", Memberships())
+    return Record("song", "isrc:X", "s", "S", {"identity": "isrc:X", **attrs}, mem)
+
+
+def test_tag_matches_system_or_owner_tags():
+    ctx = _ctx("tag:color/white")
+    n = C.parse("tag:color/white")
+    assert C.evaluate_criteria(n, _song(tag=["color/white"]), ctx)
+    assert C.evaluate_criteria(n, _song(ownerTag=["color/white"]), ctx)
+    assert not C.evaluate_criteria(n, _song(tag=["color/blue"]), ctx)
+
+
+def test_in_matches_playable_or_wanted_memberships():
+    ctx = _ctx('in:"World Bass"', "in:playlist/bangers")
+    assert C.evaluate_criteria(C.parse('in:"World Bass"'), _song(mem=Memberships(playable_in=(WB,))), ctx)
+    assert C.evaluate_criteria(C.parse("in:playlist/bangers"), _song(mem=Memberships(wanted_in=(PL,))), ctx)
+    assert not C.evaluate_criteria(C.parse('in:"World Bass"'), _song(mem=Memberships(playable_in=(WARM,))), ctx)
+
+
+def test_in_references_are_checked_once_at_context_build():
+    with pytest.raises(C.CriteriaReferenceError) as e:
+        _ctx("in:crate/nowhere")
+    assert "resolves to nothing" in str(e.value) and "crate/nowhere" in str(e.value)
+    with pytest.raises(C.CriteriaReferenceError) as e:
+        _ctx('in:"World Bass - White"')            # the flat name never resolves …
+    assert "resolves to nothing" in str(e.value)
+    with pytest.raises(C.CriteriaReferenceError) as e:
+        _ctx("in:world-bass/white")                # … but the generated container does, and is rejected
+    msg = str(e.value)
+    assert "generated" in msg and "Mana" in msg and "Tag Mapping" in msg
+
+
+def test_kleene_tri_state_on_absent_fields():
+    ctx = _ctx("bpm >= 120")
+    bpmless, fast, slow = _song(tag=["color/white"]), _song(bpm=128), _song(bpm=100)
+    assert C.evaluate_tri(C.parse("bpm >= 120"), bpmless, ctx) is C.UNKNOWN
+    assert C.evaluate_criteria(C.parse("NOT (bpm >= 120)"), bpmless, ctx) is False, "BPM-less tracks are never swept into negative filters"
+    assert C.evaluate_criteria(C.parse("NOT (bpm >= 120)"), slow, ctx) is True
+    assert C.evaluate_criteria(C.parse("bpm >= 120 OR tag:color/white"), bpmless, ctx) is True
+    assert C.evaluate_tri(C.parse("bpm >= 120 AND tag:color/white"), bpmless, ctx) is C.UNKNOWN
+    assert C.evaluate_tri(C.parse("bpm >= 120 AND tag:color/blue"), bpmless, ctx) is False
+    assert C.evaluate_criteria(C.parse("NOT bpm:unset"), fast, ctx) is True and C.evaluate_criteria(C.parse("bpm:unset"), bpmless, ctx) is True
+    assert C.evaluate_criteria(C.parse("bpm:unset"), _song(bpm=""), ctx) is True
+
+
+def test_key_comparisons_are_camelot_only_and_unknown_for_other_notation():
+    ctx = _ctx("key = 8A")
+    assert C.evaluate_criteria(C.parse("key = 8A"), _song(key="8a"), ctx) is True
+    assert C.evaluate_criteria(C.parse("key != 8A"), _song(key="9A"), ctx) is True
+    assert C.evaluate_tri(C.parse("key = 8A"), _song(key="Am"), ctx) is C.UNKNOWN, "a non-Camelot library key is absent for comparison"
+    assert C.evaluate_criteria(C.parse("key:unset"), _song(key="Am"), ctx) is False, "… but it is present for unset"
+    assert C.evaluate_criteria(C.parse("key:unset"), _song(), ctx) is True
+
+
+def test_status_and_count_unknown():
+    ctx = _ctx("status:missing")
+    assert C.evaluate_criteria(C.parse("status:missing"), _song(status="missing"), ctx)
+    songs = [_song(), _song(bpm=120), _song(bpm=90, tag=["x"])]
+    assert C.count_unknown(C.parse("bpm >= 100 AND NOT tag:x"), songs, ctx) == 1

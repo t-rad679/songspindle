@@ -24,6 +24,7 @@ class Named:
     noun: str
     segments: tuple[str, ...]
     generated: bool
+    generated_by: str | None = None    # the generating rule's identity, when `generated` (Cycle 2 Task 10)
 
     @property
     def leaf(self) -> str:
@@ -44,7 +45,8 @@ class ContainerResolver:
         for r in records:
             segs = r.attributes.get("segments") or [r.attributes.get("containerName") or r.title]
             out.append(Named(r.identity, str(r.attributes.get("containerNoun") or ""), tuple(str(s) for s in segs),
-                             r.memberships.generated_by is not None))
+                             r.memberships.generated_by is not None,
+                             r.memberships.generated_by.identity if r.memberships.generated_by else None))
         return cls(out)
 
     def __len__(self) -> int:
