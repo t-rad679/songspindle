@@ -97,7 +97,7 @@ _TOKEN = re.compile(
       | (?P<lparen>\()
       | (?P<rparen>\))
       | (?P<pred>(?P<pname>[A-Za-z_]\w*):(?:"(?P<pq>[^"]*)"|(?P<pu>"[^"]*$)|(?P<praw>[^\s()"]*)))
-      | (?P<cmp>(?P<cname>[A-Za-z_]\w*)[ \t]*(?P<cop><=|>=|!=|=|<|>)[ \t]*(?P<cval>[^\s()]*))
+      | (?P<cmp>(?P<cname>[A-Za-z_]\w*)[ \t]*(?P<cop>[<>=!]+)[ \t]*(?P<cval>[^\s()]*))
       | (?P<word>[A-Za-z_]\w*)
     """, re.VERBOSE,
 )
@@ -135,6 +135,8 @@ def tokenize(text: str) -> list[Token]:
             name = m.group("cname").lower()
             op = m.group("cop")
             op_col = m.start("cop") + 1
+            if op not in ORDERED_OPS and op not in EQUALITY_OPS:
+                raise CriteriaError(f"unknown operator {op!r} (expected one of {', '.join(ORDERED_OPS + EQUALITY_OPS)})", op_col)
             value_col = m.start("cval") + 1
             out.append(Token("CMP", col, m.group(0), name=name, op=op, value=m.group("cval"),
                              op_column=op_col, value_column=value_col))
@@ -219,12 +221,10 @@ class _Parser:
             if t.value.lower() == "unset" and not t.quoted:
                 return UnsetPredicate(t.name)
             raise CriteriaError(f"{t.name}: takes only 'unset'; use '{t.name} <op> <value>' for a comparison", t.value_column)
-        if t.name == "in":
-            if t.value == "" and not t.quoted:
-                raise CriteriaError("in: has an empty value", t.column)
-            return InContainerPredicate(t.value, t.quoted)
         if t.value == "":
             raise CriteriaError(f"{t.name}: has an empty value", t.column)
+        if t.name == "in":
+            return InContainerPredicate(t.value, t.quoted)
         if t.name == "tag":
             return TagPredicate(t.value)
         if t.value not in STATES:

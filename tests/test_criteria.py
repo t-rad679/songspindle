@@ -47,6 +47,9 @@ def test_whitespace_normalisation_and_render_round_trip():
     ("in:", 1, "empty"),
     ("(tag:a))", 8, "unexpected ')'"),
     ("", 1, "empty criteria"),
+    ('in:""', 1, "empty"),
+    ("bpm == 120", 5, "'=='"),
+    ("bpm => 120", 5, "'=>'"),
 ])
 def test_errors_carry_exact_columns(text, column, needle):
     with pytest.raises(C.CriteriaError) as e:
