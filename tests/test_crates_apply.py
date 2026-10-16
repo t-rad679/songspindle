@@ -2,7 +2,7 @@ import pytest
 
 from tinkertune.core import crates as K
 from tinkertune.core.records import Ref
-from tinkertune.errors import ProviderError, RefusedError, UnsettledApplyError
+from tinkertune.errors import LockedError, ProviderError, RefusedError, UnsettledApplyError
 from tinkertune.providers.interface import ContainerInfo, MutationFailed, MutationOutcome
 from tests.test_crates_plan import HAND, LIB, OLD, RULE, ROWS, SONGS, WHOLE, _container, _inputs, _rule, _snap, _song
 
@@ -108,6 +108,50 @@ def test_mid_loop_failure_after_a_commit_is_exit_10_with_three_restore_paths():
     assert "/b/1.sqlite" in text and "/b/failing.sqlite" in text and "in order: Blue Bass" in text
     assert "do not re-run" in text and e.value.exit_code == 10
     assert e.value.written == ["Blue Bass"] and e.value.restore_point == "/b/1.sqlite" and e.value.failing_backup == "/b/failing.sqlite"
+
+
+class RaisingAdapter(ScriptedAdapter):
+    """`ScriptedAdapter` whose n-th call raises a plain (non-`MutationFailed`) error —
+    the shape `mixxxlib` uses for "executable not found" and for exit 5 "Mixxx running"."""
+    def __init__(self, raise_at: int, exc: Exception):
+        super().__init__()
+        self.raise_at, self.exc = raise_at, exc
+
+    def _step(self):
+        if len(self.calls) == self.raise_at:
+            raise self.exc
+
+
+def test_plain_provider_error_mid_loop_is_exit_10_with_the_paper_trail():
+    """Final review I1: a non-`MutationFailed` provider error after a commit must not be
+    reported as exit 9 "unmutated" with an empty paper trail."""
+    a = RaisingAdapter(3, ProviderError("close Mixxx and retry (mixxxlib exit 5)"))
+    with pytest.raises(UnsettledApplyError) as e:
+        K.write_crates(_two_rule_plan(), K.ApplyFlags(), a)
+    assert e.value.exit_code == 10 and e.value.written == ["Blue Bass"]
+    assert len(e.value.mutations) == 2 and e.value.restore_point == "/b/1.sqlite"
+    assert "crates already written, in order: Blue Bass" in str(e.value)
+
+
+def test_plain_provider_error_on_the_first_call_stays_exit_9():
+    a = RaisingAdapter(1, ProviderError("mixxxlib executable not found"))
+    with pytest.raises(ProviderError) as e:
+        K.write_crates(_two_rule_plan(), K.ApplyFlags(), a)
+    assert not isinstance(e.value, UnsettledApplyError) and e.value.exit_code == 9
+    assert "unmutated" in str(e.value) and e.value.mutations == [] and not getattr(e.value, "written", [])
+
+
+def test_locked_error_before_any_commit_stays_exit_5_but_escalates_after_one():
+    """Ruling R24: mixxxlib exit 5 is `LockedError`. Before anything is committed that
+    exit stands; once a crate is in, the run is an unsettled partial apply (exit 10)."""
+    a = RaisingAdapter(1, LockedError("close Mixxx and retry"))
+    with pytest.raises(LockedError) as e:
+        K.write_crates(_two_rule_plan(), K.ApplyFlags(), a)
+    assert e.value.exit_code == 5
+    a = RaisingAdapter(3, LockedError("close Mixxx and retry"))
+    with pytest.raises(UnsettledApplyError) as e2:
+        K.write_crates(_two_rule_plan(), K.ApplyFlags(), a)
+    assert e2.value.exit_code == 10 and e2.value.written == ["Blue Bass"]
 
 
 def test_dry_run_makes_no_calls_and_no_restore_point():

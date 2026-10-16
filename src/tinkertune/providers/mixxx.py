@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from tinkertune.config.records import ProviderConfig
-from tinkertune.errors import ProviderError
+from tinkertune.errors import LockedError, ProviderError
 from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, MutationFailed, MutationOutcome, Snapshot
 
 WHOLE_LIBRARY = "*"
@@ -115,7 +115,11 @@ class MixxxAdapter(Adapter):
                 if isinstance(err, dict):
                     message = err.get("message") or message
             if p.returncode == 5:
-                raise ProviderError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {message})")
+                # Ruling R24 (final review M12): mixxxlib's exit 5 means Mixxx is running,
+                # which §6.3 ("exit 5 relayed from mixxxlib") and §9.3 ("5 = Locked / Mixxx
+                # running") both map to exit 5 — `LockedError`, not a generic provider error.
+                raise LockedError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {message})",
+                                  choices=("quit Mixxx and re-run the command",))
             raise ProviderError(f"mixxxlib exit {p.returncode}: {name}: {message}")
         env = self._parse_envelope(p.stdout, label)
         ok = env.get("ok")
@@ -224,7 +228,10 @@ class MixxxAdapter(Adapter):
             raise ProviderError(f"mixxxlib executable not found at {self.provider.mixxxlib_path!r} (set mixxxlibPath on the provider note)") from exc
         if p.returncode != 0:
             if p.returncode == 5:
-                raise ProviderError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {(p.stderr or '').strip()[:200]})")
+                # Ruling R24 (final review M12): see `_call` above. `core/crates.write_crates`
+                # still escalates this to exit 10 when crates are already committed.
+                raise LockedError(f"close Mixxx and retry (mixxxlib exit 5: mixxx_running: {(p.stderr or '').strip()[:200]})",
+                                  choices=("quit Mixxx and re-run the command",))
             committed, backup, integrity, details, message = self._verdict(p.stderr or "")
             name = EXIT_NAMES.get(p.returncode, "unknown")
             raise MutationFailed(f"mixxxlib {label} failed (exit {p.returncode}: {name}: {message})",
@@ -245,8 +252,18 @@ class MixxxAdapter(Adapter):
         if noun != "crate":
             raise ProviderError("mixxxlib creates crates only")
         env = self._mutate("crate", "create", container_name)
-        crate = self._expect_dict(self._expect_dict(env.get("data"), "crate create").get("crate"), "crate create crate")
-        return ContainerInfo(str(crate["id"]), crate["name"], crate.get("track_count")), self._outcome(env)
+        outcome = self._outcome(env)
+        # Final review I1: `_mutate` returned, so mixxxlib exited 0 with `ok: true` — the
+        # crate IS in the database. A data-shape failure reading its result is therefore a
+        # POST-COMMIT failure, not a plain provider error: raise it as `MutationFailed`
+        # with `committed=True` so `core/crates.write_crates` classifies it exit 10 (Mixxx
+        # was touched) instead of exit 9 ("unmutated"), per plan decision D10.
+        try:
+            crate = self._expect_dict(self._expect_dict(env.get("data"), "crate create").get("crate"), "crate create crate")
+            return ContainerInfo(str(crate["id"]), crate["name"], crate.get("track_count")), outcome
+        except (ProviderError, KeyError) as exc:
+            raise MutationFailed(f"mixxxlib crate create {container_name!r} committed but its result could not be read: {exc}",
+                                 committed=True, backup=outcome.backup, integrity=outcome.integrity) from exc
 
     def set_members(self, noun: str, container_id: str, track_ids: list[str]) -> MutationOutcome:
         self._check_noun(noun)

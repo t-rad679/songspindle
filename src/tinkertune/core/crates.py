@@ -280,7 +280,7 @@ def plan_sections(plan: CratePlan, notices: list[str]) -> dict[str, list[str]]:
     return sections
 
 
-from tinkertune.errors import ProviderError, RefusedError, UnsettledApplyError                  # noqa: E402
+from tinkertune.errors import LockedError, ProviderError, RefusedError, UnsettledApplyError      # noqa: E402
 from tinkertune.providers.interface import Adapter, MutationFailed                             # noqa: E402
 
 
@@ -391,6 +391,19 @@ def write_crates(plan: CratePlan, flags: ApplyFlags, adapter: Adapter, noun: str
                     record(res.backup, name, f"set-tracks {name!r} (id {w.container_id}): {len(ids)} track(s) (backup {res.backup})")
         except MutationFailed as exc:
             raise _classify(exc, name, out) from exc
+        except (ProviderError, LockedError) as exc:
+            # Final review I1: not every provider failure arrives as a `MutationFailed` — a
+            # missing mixxxlib executable, "Mixxx is running" (exit 5) and an unreadable
+            # `crate create` result all raise the plain error classes. Letting one of those
+            # escape the loop would report exit 9 "the library provider is unmutated" (and an
+            # empty paper trail) even though earlier crates in this same run are already
+            # committed, which is exactly what the §9.3 9-vs-10 split promises never happens.
+            # Route them through `_classify` as a proven-rolled-back failure: the call never
+            # reached the provider's mutation path, so `committed=False` is right, and
+            # `_classify` still escalates to exit 10 whenever `out.written` is non-empty.
+            if isinstance(exc, LockedError) and not out.written:
+                raise                       # nothing committed yet: the provider's own exit 5 stands (Ruling R24)
+            raise _classify(MutationFailed(exc.message, committed=False, choices=exc.choices), name, out) from exc
     return out
 
 

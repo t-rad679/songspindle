@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from tinkertune.config.records import ProviderConfig
 from tinkertune.providers.mixxx import MixxxAdapter, create
-from tinkertune.errors import ProviderError, UsageError
+from tinkertune.errors import LockedError, ProviderError, UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "bin" / "mixxxlib"
@@ -80,9 +80,11 @@ def test_whole_library_container_and_warning_relay():
 def test_exit_codes_are_relayed(monkeypatch):
     a = create(_pcfg(), "library")
     monkeypatch.setenv("MIXXXLIB_FAKE_EXIT", "5")
-    with pytest.raises(ProviderError) as e:
+    # Ruling R24: mixxxlib's exit 5 (Mixxx running) is relayed as the command's own exit 5
+    # (`LockedError`), per spec §6.3 and §9.3 — not as a generic exit-9 provider error.
+    with pytest.raises(LockedError) as e:
         a.fetch_container("crate", "1")
-    assert "close Mixxx and retry" in str(e.value) and "exit 5" in str(e.value)
+    assert "close Mixxx and retry" in str(e.value) and "exit 5" in str(e.value) and e.value.exit_code == 5
     monkeypatch.setenv("MIXXXLIB_FAKE_EXIT", "6")
     with pytest.raises(ProviderError) as e:
         a.list_containers("crate")

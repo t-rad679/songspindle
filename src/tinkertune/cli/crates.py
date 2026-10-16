@@ -13,7 +13,7 @@ from tinkertune.core import crates as K
 from tinkertune.core import guards
 from tinkertune.core.criteria import CriteriaReferenceError
 from tinkertune.core.report import write_markdown
-from tinkertune.errors import RefusedError, TinkerTuneError, UnsettledApplyError, UsageError
+from tinkertune.errors import RefusedError, TinkerTuneError, UsageError
 from tinkertune.providers.fetch import AdapterPool, read_manifest
 from tinkertune.providers.interface import Adapter
 
@@ -135,11 +135,14 @@ def apply(ctx: typer.Context,
                 typer.echo(f"  {line}")
             settled = K.settle(p.session, p.pair, p.adapter, p.plan, outcome, typer.echo)
         except TinkerTuneError as exc:
-            if isinstance(exc, UnsettledApplyError):
-                outcome.written = list(getattr(exc, "written", outcome.written))
-                outcome.restore_point = getattr(exc, "restore_point", outcome.restore_point)
-                outcome.mutations = list(getattr(exc, "mutations", outcome.mutations))
-                outcome.writes = list(getattr(exc, "writes", outcome.writes))
+            # Final review I1: the paper trail is copied off ANY TinkerTuneError that
+            # carries it, not only `UnsettledApplyError` — `_classify`'s exit-9 error also
+            # carries `.mutations`/`.writes`, and reading them only on exit 10 made an
+            # exit-9 report say "nothing to write" for a run that had in fact written.
+            outcome.written = list(getattr(exc, "written", outcome.written))
+            outcome.restore_point = getattr(exc, "restore_point", outcome.restore_point)
+            outcome.mutations = list(getattr(exc, "mutations", outcome.mutations))
+            outcome.writes = list(getattr(exc, "writes", outcome.writes))
             report(outcome, None, str(exc))
             raise
         report(outcome, settled, None)
