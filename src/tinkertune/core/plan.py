@@ -80,12 +80,21 @@ class SetView:
     params: dict[str, Any] = field(default_factory=dict)
 
 
-Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, SetView]
+@dataclass(frozen=True)
+class Delete:
+    """Zone `deletion` (Cycle 2 §2.1, §7.1): remove a tool-created note and its
+    `#tinkertuneSystem` children. Never cascades to member songs; never removes a note
+    with an owner-placed child. `reason` is the prune reason code, for the audit."""
+    ref: Ref
+    reason: str = ""
+
+
+Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, SetView, Delete]
 
 ZONES = {Create: "creation", SetSystemAttributes: "system", SetMemberships: "system", SetSystemNote: "system note",
-         SetStatus: "transition", AppendLink: "links", RejectLink: "links", SetView: "views"}
+         SetStatus: "transition", AppendLink: "links", RejectLink: "links", SetView: "views", Delete: "deletion"}
 
-ACTIONS = ("created", "updated", "unchanged", "refused", "existing")
+ACTIONS = ("created", "updated", "unchanged", "refused", "existing", "deleted")
 
 
 @dataclass(frozen=True)
@@ -106,7 +115,7 @@ def zone(op: Op) -> str:
     return ZONES[type(op)]
 
 
-_VERB = {"created": "CREATE", "updated": "UPDATE", "unchanged": "KEEP", "refused": "REFUSE", "existing": "EXISTS"}
+_VERB = {"created": "CREATE", "updated": "UPDATE", "unchanged": "KEEP", "refused": "REFUSE", "existing": "EXISTS", "deleted": "DELETE"}
 
 
 def _subject(op: Op) -> str:
@@ -136,6 +145,8 @@ def _what(r: OpResult) -> str:
         return f"link {op.link.get('url')}" + (f"  {r.detail}" if r.detail else "")
     if isinstance(op, RejectLink):
         return f"reject {op.url}" + (f"  {r.detail}" if r.detail else "")
+    if isinstance(op, Delete):
+        return (op.reason or "delete") + (f"  {r.detail}" if r.detail else "")
     return r.detail
 
 
@@ -676,6 +687,15 @@ class IndexObserver:
 
     def applied(self, result: OpResult) -> None:
         op = result.op
+        if isinstance(op, Delete):
+            if result.action == "deleted":
+                # §7.1: automatic index cleanup — the entry and any identity-promotion
+                # alias (`_put` copies an entry under its future key) naming this note.
+                doomed = [k for k, e in self.index.entries.items() if k == op.ref.key() or (result.note_id and e.get("note_id") == result.note_id)]
+                for k in doomed:
+                    self.index.entries.pop(k, None)
+                self.index.save()
+            return
         if isinstance(op, Create) or isinstance(op, SetView) or result.action in ("refused",):
             return
         if result.note_id and op.ref in self.desired and op.ref != LIBRARY_REF:

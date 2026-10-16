@@ -27,7 +27,7 @@ class SyncReport:
             if n:
                 self.counts[action] = n
         for r in applied:
-            if r.action in ("created", "updated", "refused"):
+            if r.action in ("created", "updated", "refused", "deleted"):
                 self.add("Operations", describe_line(r))
             elif r.action == "existing":
                 # Defect 2 (ownership-zone audit, F1): a `Create` that resolves to a note
@@ -82,3 +82,17 @@ class SyncReport:
         existing = path.read_text(encoding="utf-8") if path.exists() else ""
         atomic_write_text(path, existing + ("\n---\n\n" if existing else "") + self.render())
         return path
+
+
+def write_markdown(reports_dir: Path, name: str, today: str, title: str, sections: dict[str, list[str]]) -> Path:
+    """One Markdown report per command per day: `reports/<date>-<name>.md` (plan decision
+    D13). A section with no lines renders `_none_` so an empty audit is visibly empty."""
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {title}", "", f"_generated {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}_", ""]
+    for heading, rows in sections.items():
+        lines += [f"## {heading}", ""]
+        lines += [row if row.startswith("```") else f"- {row}" for row in rows] if rows else ["_none_"]   # a fenced block is emitted verbatim (prune's pre-delete dump)
+        lines.append("")
+    path = reports_dir / f"{today}-{name}.md"
+    atomic_write_text(path, "\n".join(lines))
+    return path

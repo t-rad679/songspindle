@@ -13,8 +13,8 @@ from tinkertune.config.titles import config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
 from tinkertune.core.links import normalize_url
-from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships, SetStatus,
-                                  SetSystemAttributes, SetSystemNote, SetView)
+from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, RejectLink, SetMemberships,
+                                  SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError, UsageError
 
@@ -488,6 +488,11 @@ class TriliumBackend(StorageBackend):
         except (ValueError, KeyError, TypeError) as exc:
             return LinksDoc(False, [], f"Links note does not parse as JSON: {exc}")
 
+    def read_body(self, note_id: str) -> str | None:
+        if self._get_note_or_none(note_id) is None:
+            return None
+        return self.c.get_content(note_id)
+
     # ── test hooks (§14; abstract on StorageBackend) ──
     def parents_of(self, note_id: str) -> set[str]:
         return set(self.c.get_note(note_id)["parentNoteIds"])
@@ -611,6 +616,8 @@ class TriliumBackend(StorageBackend):
                 r = self._set_status(op, known, created_in_dry, dry)
             elif isinstance(op, (AppendLink, RejectLink)):
                 r = self._link(op, known, created_in_dry, dry)
+            elif isinstance(op, Delete):
+                r = self._delete(op, known, created_in_dry, dry)
             elif isinstance(op, SetView):
                 # Fix round 1: a silently-ignored write op is the worst shape for this
                 # interface — `SetView` is vestigial (no plan-building code emits one;
@@ -993,6 +1000,42 @@ class TriliumBackend(StorageBackend):
         if not dry:
             self.c.put_content(cid, json.dumps(data, indent=2, ensure_ascii=False))
         return OpResult(op, "updated", cid, "")
+
+    def _delete(self, op: Delete, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+        nid = self._resolve(op.ref, known, frozenset(created_in_dry))
+        note = None if nid is None or self._is_dry_placeholder(nid) else self._get_note_or_none(nid)
+        if note is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        kids = list(note.get("childNoteIds", []))
+        system_kids = []
+        for cid in kids:
+            child = self._get_note_or_none(cid)
+            if child is None:
+                continue
+            if self._labels(child, S.SYSTEM_LABEL):
+                system_kids.append(cid)
+            elif not self._relations(child, "template"):
+                # A container's member songs show up in `childNoteIds` too, under
+                # MULTI_PARENT (a song's `wantedIn`/`playableIn` membership is rendered
+                # as a clone branch) — never an owner-placed child, and never to be
+                # deleted either (§7.1 limit 1: a Delete must never cascade to a member
+                # song). Told apart from a genuine owner-placed child by its own
+                # `~template` relation, the same tool-ownership signal
+                # `_is_tool_owned_parent` already uses the other way around.
+                return OpResult(op, "refused", nid, f"owner-placed child note {cid}; not deleted")
+        if dry:
+            return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) would be removed")
+        # ETAPI `DELETE /notes/{id}` removes the note, every branch of it and its subtree —
+        # the system children go with it, while a multi-parent member song only loses
+        # this one branch (it keeps its other parents, so ETAPI's own cascade never
+        # touches the note itself). Trilium's own deletion is a soft delete with a
+        # retention window; `tests/conformance/test_trilium_live.py` verifies that (D14).
+        self.c.delete_note(nid)
+        self._identity.pop(nid, None)
+        self._pending_children.pop(nid, None)
+        if self._children is not None:
+            self._children.pop(nid, None)
+        return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) removed")
 
     # ── lock ──
     def _lock_label(self) -> tuple[dict | None, LockInfo | None]:

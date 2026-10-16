@@ -17,8 +17,8 @@ import json
 
 from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AppendLink, Create, RejectLink, SetMemberships, SetStatus, SetSystemAttributes,
-                                  SetSystemNote, SetView, SystemChild)
+from tinkertune.core.plan import (AppendLink, Create, Delete, RejectLink, SetMemberships, SetStatus,
+                                  SetSystemAttributes, SetSystemNote, SetView, SystemChild)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
 from tinkertune.errors import LockedError, RefusedError
 
@@ -753,6 +753,53 @@ def check_generated_by_relation_round_trips(b: StorageBackend):
     assert rule_rec.note_id == rule_id and rule_rec.relations["generatedCrate"] == (got.note_id,)
 
 
+def check_delete_removes_note_and_system_children_only(b: StorageBackend):
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    song = b.find("song", SONG.identity)
+    assert b.read_body(song.note_id) == "<p>song</p>"
+    dry = b.describe([Delete(SONG, "orphan")], {})
+    assert dry[0].action == "deleted" and b.find("song", SONG.identity) is not None, "describe never writes"
+    rep = b.apply([Delete(SONG, "orphan")], {}, None)
+    assert rep[0].action == "deleted" and rep[0].note_id == song.note_id
+    assert b.find("song", SONG.identity) is None and b.read_body(song.note_id) is None
+    assert b.read_system_note(SONG, SYNC_DETAILS) is None and b.read_system_note(SONG, LINKS) is None
+    for ref in (ALBUM, ARTIST, SRC, LIB):
+        assert b.find(ref.type, ref.identity) is not None, f"{ref} must survive a song deletion"
+
+
+def check_delete_container_never_touches_member_songs(b: StorageBackend):
+    """§7.1 limit 1: deleting a container cascades to the container and its system
+    children only — never to the songs that were members of it."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    rep = b.apply([Delete(SRC, "vanished-discovered-container")], {}, None)
+    assert rep[0].action == "deleted"
+    song = b.find("song", SONG.identity)
+    assert song is not None and song.memberships.wanted_in == (), "the dangling relation is dropped on read, the song is kept"
+    assert b.find("source_container", SRC.identity) is None
+
+
+def check_delete_refuses_unknown_ref_and_owner_children(b: StorageBackend):
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    rep = b.apply([Delete(Ref("song", "isrc:NOPE"), "orphan")], {}, None)
+    assert rep[0].action == "refused" and "isrc:NOPE" in rep[0].detail
+    assert b.find("song", SONG.identity) is not None
+
+
+def check_delete_resolves_known_before_find(b: StorageBackend):
+    """Plan decision D12: `prune apply` passes known={ref: note_id}; the backend must
+    delete THAT note even when `find()` cannot see it (search lag, duplicates)."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    song = b.find("song", SONG.identity)
+    b.hide_from_find(song.note_id)
+    assert b.find("song", SONG.identity) is None
+    rep = b.apply([Delete(SONG, "superseded-identity")], {SONG: song.note_id}, None)
+    assert rep[0].action == "deleted" and rep[0].note_id == song.note_id and b.read_body(song.note_id) is None
+
+
 ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_observer_fires_during_apply_in_plan_order,
               check_known_map_resumes_without_find, check_create_resumes_via_known_without_find,
               check_describe_never_writes, check_describe_never_writes_any_op_type,
@@ -766,4 +813,6 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed,
               check_list_includes_note_that_lost_template_relation,
               check_system_rewrite_survives_provider_losing_template_relation,
-              check_generated_by_relation_round_trips]
+              check_generated_by_relation_round_trips,
+              check_delete_removes_note_and_system_children_only, check_delete_container_never_touches_member_songs,
+              check_delete_refuses_unknown_ref_and_owner_children, check_delete_resolves_known_before_find]

@@ -66,3 +66,20 @@ def test_existing_only_plan_never_renders_all_zero_counters():
     assert "existing: 1" in rendered
     assert "## Operations" in rendered
     assert "EXISTS" in rendered
+
+
+def test_write_markdown_and_deleted_operations(tmp_path):
+    from tinkertune.core.plan import Delete, OpResult
+    from tinkertune.core.records import Ref
+    from tinkertune.core.report import SyncReport, write_markdown
+
+    class _Stats:
+        hand_edits = tag_changes = status_advances = title_drift = score_deltas = ()
+    r = SyncReport().from_plan([OpResult(Delete(Ref("song", "isrc:X"), "orphan"), "deleted", "n1", "")], _Stats(), [], [])
+    assert any(line.startswith("DELETE") for line in r.sections["Operations"]) and r.counts["deleted"] == 1
+    p = write_markdown(tmp_path / "reports", "prune-plan", "2026-10-16", "Prune plan", {"Eligible": ["a", "b"], "Protected": []})
+    assert p == tmp_path / "reports" / "2026-10-16-prune-plan.md"
+    text = p.read_text()
+    assert text.startswith("# Prune plan") and "## Eligible\n\n- a\n- b" in text and "## Protected\n\n_none_" in text
+    fenced = write_markdown(tmp_path / "reports", "x", "2026-10-16", "X", {"Dump": ["```json\n{}\n```"]}).read_text()
+    assert "## Dump\n\n```json\n{}\n```" in fenced, "a fenced block row is emitted verbatim, never bulleted"

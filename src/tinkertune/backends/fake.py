@@ -14,7 +14,7 @@ from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, 
 from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AppendLink, Create, Op, OpResult, PlanReport, RejectLink, SetMemberships,
+from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, RejectLink, SetMemberships,
                                   SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.errors import LockedError, NoLibraryError, UsageError
@@ -286,6 +286,10 @@ class FakeBackend(StorageBackend):
         except (ValueError, KeyError, TypeError) as exc:
             return LinksDoc(False, [], f"{LINKS_TITLE} note does not parse as JSON: {exc}")
 
+    def read_body(self, note_id: str) -> str | None:
+        n = self.notes.get(note_id)
+        return None if n is None else n.content
+
     # ── test hooks (every backend provides them for the conformance suite) ──
     def parents_of(self, note_id: str) -> set[str]:
         return set(self.notes[note_id].parents)
@@ -384,6 +388,8 @@ class FakeBackend(StorageBackend):
                 r = self._append_link(op, known)
             elif isinstance(op, RejectLink):
                 r = self._reject_link(op, known)
+            elif isinstance(op, Delete):
+                r = self._delete(op, known)
             elif isinstance(op, SetView):
                 # Fix round 1 (Task 11): `SetView` is vestigial — no plan-building code
                 # emits one — but a backend that silently ignored it if something did
@@ -687,6 +693,38 @@ class FakeBackend(StorageBackend):
         c.content = json.dumps(data, indent=2, ensure_ascii=False)
         self.op_count += 1
         return OpResult(op, "updated", c.note_id, "")
+
+    def _forget(self, note_id: str) -> None:
+        n = self.notes.pop(note_id)
+        for p in n.parents:
+            self._children.get(p, set()).discard(note_id)
+        self._children.pop(note_id, None)
+        for key, nid in list(self._identity_index.items()):
+            if nid == note_id:
+                del self._identity_index[key]
+        self._hidden_from_find.discard(note_id)
+        self.op_count += 1
+
+    def _delete(self, op: Delete, known: dict[Ref, str]) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        kids = sorted(self._children.get(nid, ()))
+        system_kids = [cid for cid in kids if self.notes[cid].label_values(V.SYSTEM_LABEL)]
+        # A container's member songs show up here too, under MULTI_PARENT (a song's
+        # `wantedIn`/`playableIn` membership is rendered as a clone branch, so the
+        # song is literally a "child" of the container note) — never an owner-placed
+        # child, and never to be deleted either (§7.1 limit 1: a Delete must never
+        # cascade to a member song). Told apart from a genuine owner-placed child by
+        # its own `~template` relation, the same tool-ownership signal
+        # `_is_tool_owned_parent` already uses the other way around.
+        owner_kids = [cid for cid in kids if cid not in system_kids and not self.notes[cid].relation_targets("template")]
+        if owner_kids:
+            return OpResult(op, "refused", nid, f"owner-placed child note {owner_kids[0]}; not deleted")
+        for cid in system_kids:
+            self._forget(cid)
+        self._forget(nid)
+        return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) removed")
 
     # ── interface: setup / views / lock / config ──
     def setup(self, spec: LibrarySpec) -> Library:

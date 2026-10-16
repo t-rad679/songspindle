@@ -114,7 +114,7 @@ class EtapiClient:
         return self._req("PATCH", f"/notes/{note_id}", json=fields)
 
     def delete_note(self, note_id: str) -> None:
-        # Test teardown only — TriliumBackend (Task 10) never calls this.
+        # Cycle 2 §7.1: the Delete op's write; also test teardown.
         self._req("DELETE", f"/notes/{note_id}", expect_json=False)
 
     def search(self, query: str, ancestor: str | None = None, include_archived: bool = True, fast: bool = False,

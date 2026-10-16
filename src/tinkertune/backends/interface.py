@@ -107,6 +107,12 @@ class StorageBackend(ABC):
     def read_links(self, record: Record) -> LinksDoc: ...
 
     @abstractmethod
+    def read_body(self, note_id: str) -> str | None:
+        """The note's own content, or None if no such note exists. Used by `prune apply`'s
+        pre-delete dump (Cycle 2 §7.1) and by the conformance suite."""
+        ...
+
+    @abstractmethod
     def describe(self, plan: list[Op], known: dict[Ref, str]) -> PlanReport:
         """Render `plan` without writing anything; same report shape `apply` would
         produce. `known` must be the same ref→note-id map passed to `apply`, so a note
