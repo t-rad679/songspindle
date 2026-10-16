@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime
 from typing import Any
 
 from tinkertune.config.records import ProviderConfig
@@ -14,6 +15,25 @@ SIGNALS = ("top_tracks", "saved", "recently_played", "container_recency", "artis
 
 class NotSupported(ProviderError):
     """set_members on an adapter without writable_membership (exit 9 inside the adapter, 2 at the command)."""
+
+
+@dataclass(frozen=True)
+class MutationOutcome:
+    """What a provider reports after a successful mutating call (Cycle 2 §6.3)."""
+    backup: str | None
+    integrity: str | None
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class MutationFailed(ProviderError):
+    """A mutating provider call failed. `committed` is the adapter's verdict on whether the
+    write reached the store: False (proven rolled back), True (post-commit failure, the
+    write is in), None (cannot tell — the caller must assume it is in). Plan decision D10."""
+
+    def __init__(self, message: str, *, committed: bool | None, backup: str | None = None, integrity: str | None = None,
+                 details: dict[str, Any] | None = None, choices: tuple[str, ...] = ()):
+        super().__init__(message, choices)
+        self.committed, self.backup, self.integrity, self.details = committed, backup, integrity, dict(details or {})
 
 
 @dataclass(frozen=True)
@@ -114,8 +134,16 @@ class Adapter(ABC):
     @abstractmethod
     def fetch_signals(self, skip: frozenset[str] = frozenset()) -> dict[str, list[CanonicalRecord]]: ...
 
-    def set_members(self, noun: str, container_id: str, track_ids: list[str]) -> None:
+    def create_container(self, noun: str, container_name: str) -> tuple[ContainerInfo, MutationOutcome]:
+        raise NotSupported(f"provider {self.provider.name!r} cannot create containers")
+
+    def set_members(self, noun: str, container_id: str, track_ids: list[str]) -> MutationOutcome:
         raise NotSupported(f"provider {self.provider.name!r} cannot set container members")
+
+    def source_mtime(self) -> "datetime | None":
+        """When the provider's store was last modified, or None when that cannot be
+        determined (the stale-snapshot guard then fails safe, Cycle 2 §2.4)."""
+        return None
 
 
 def load_adapter(provider: ProviderConfig, role: str) -> Adapter:

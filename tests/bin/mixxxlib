@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Stand-in for the mixxxlib executable: replays fixtures by argv, exit codes by env (§14)."""
+"""Stand-in for the mixxxlib executable (§14): replays fixtures by argv, forces exit codes by
+env, and — Cycle 2 — accepts `crate create` / `crate set-tracks`, persisting their effect in
+MIXXXLIB_FAKE_STATE so later `crate list` / `crate show` calls see it. MIXXXLIB_FAKE_FAIL
+("<n>:<mode>") fails the n-th mutating call with one of mixxxlib's real error-envelope
+shapes (see src/mixxxlib/db/connection.py: run_mutation)."""
 import json, os, sys
 
 raw = sys.argv[1:]
@@ -8,36 +12,133 @@ if log:
     with open(log, "a") as f:
         f.write(json.dumps(raw) + "\n")
 fake_dir = os.environ["MIXXXLIB_FAKE_DIR"]
-# Strip global flags (--json, --settings-path VALUE) so command routing below
-# only ever sees the actual subcommand words, regardless of what global flags
-# the adapter prepended.
-args = []
-skip_next = False
+state_path = os.environ.get("MIXXXLIB_FAKE_STATE")
+args, skip_next = [], False
 for a in raw:
     if skip_next:
         skip_next = False
         continue
-    if a == "--json":
+    if a in ("--json", "--yes"):
         continue
     if a == "--settings-path":
         skip_next = True
         continue
     args.append(a)
+
+
+def fail(code, name, message, details):
+    sys.stderr.write(json.dumps({"ok": False, "error": {"code": name, "exit_code": code, "message": message, "details": details}}))
+    sys.exit(code)
+
+
+def emit(command, data, warnings=(), mutation=None):
+    env = {"ok": True, "command": command, "data": data, "warnings": list(warnings)}
+    if mutation:
+        env["mutation"] = mutation
+    sys.stdout.write(json.dumps(env))
+
+
+def fixture(name):
+    path = os.path.join(fake_dir, name)
+    if not os.path.exists(path):
+        fail(3, "not_found", f"no fixture for {args}", {})
+    return json.load(open(path))
+
+
+def load_state():
+    if state_path and os.path.exists(state_path):
+        return json.load(open(state_path))
+    return {"next_id": 100, "crates": {}, "mutations": 0}
+
+
+def save_state(st):
+    if state_path:
+        json.dump(st, open(state_path, "w"))
+
+
 forced = os.environ.get("MIXXXLIB_FAKE_EXIT")
 if forced:
     code = int(forced)
     names = {3: "not_found", 4: "validation", 5: "mixxx_running", 6: "schema_unsupported", 7: "database"}
-    sys.stderr.write(json.dumps({"ok": False, "error": {"code": names.get(code, "internal"), "exit_code": code,
-                                                        "message": f"forced {names.get(code, 'internal')}", "details": {}}}))
-    sys.exit(code)
-key = {("info",): "info.json", ("crate", "list"): "crate-list.json", ("track", "list"): "track-list.json"}
-cmd = tuple(args[:2]) if args[:1] != ["info"] else ("info",)
-if args[:2] == ["crate", "show"]:
-    name = f"crate-show-{args[2]}.json"
+    fail(code, names.get(code, "internal"), f"forced {names.get(code, 'internal')}", {})
+
+MUTATING = {("crate", "create"), ("crate", "set-tracks")}
+cmd = tuple(args[:2])
+if cmd in MUTATING:
+    st = load_state()
+    st["mutations"] += 1
+    n = st["mutations"]
+    backup = f"/fake/backups/mixxxdb.{n}.sqlite"
+    forced_fail = os.environ.get("MIXXXLIB_FAKE_FAIL")
+    if forced_fail and int(forced_fail.split(":")[0]) == n:
+        mode = forced_fail.split(":")[1]
+        save_state(st)                              # the counter advances even when the call fails
+        if mode == "validation":
+            fail(4, "validation", "forced validation failure before create_backup", {})
+        if mode == "precommit":
+            fail(7, "database", "forced sqlite error; rolled back", {"backup": backup, "file_rollback": []})
+        if mode == "backuponly":
+            fail(7, "database", "forced failure with an ambiguous envelope", {"backup": backup})
+        if mode == "garbage":
+            sys.stderr.write("Traceback (most recent call last): not an envelope at all")
+            sys.exit(7)
+        # postcommit: the write IS applied, then integrity_check fails
+    if cmd == ("crate", "create"):
+        name = args[2]
+        if len(name) > 48 or not name.strip():
+            fail(4, "validation", f"crate name is {len(name)} characters; Mixxx allows at most 48", {"name": name, "length": len(name), "max_length": 48})
+        if any(c["name"] == name for c in st["crates"].values()) or name in {c["name"] for c in fixture("crate-list.json")["data"]}:
+            fail(4, "validation", f"a crate named {name!r} already exists at the root", {"name": name})
+        cid = st["next_id"]
+        st["next_id"] += 1
+        crate = {"id": cid, "name": name, "parent_id": None, "locked": False, "show": True, "autodj_source": False, "track_count": 0}
+        st["crates"][str(cid)] = {**crate, "tracks": []}
+        data = {"crate": crate}
+    else:
+        cid, ids = args[2], [int(x) for x in args[3:] if x != "--id"]
+        known = {t["id"] for t in fixture("track-list.json")["data"]}
+        unknown = sorted(set(ids) - known)
+        if unknown:
+            fail(4, "validation", f"{len(unknown)} track id(s) do not exist: {unknown[:10]}", {"track_ids": unknown})
+        crate = st["crates"].get(cid)
+        if crate is None:
+            fixture_crate = next((c for c in fixture("crate-list.json")["data"] if str(c["id"]) == cid), None)
+            if fixture_crate is None:
+                fail(3, "not_found", f"crate {cid} does not exist", {"crate_id": cid})
+            current = [t["id"] for t in fixture(f"crate-show-{cid}.json")["data"]["tracks"]]
+            crate = st["crates"][cid] = {**fixture_crate, "tracks": current}
+        before = set(crate["tracks"])
+        crate["tracks"] = ids
+        crate["track_count"] = len(ids)
+        data = {"crate": {k: v for k, v in crate.items() if k != "tracks"}, "added": [i for i in ids if i not in before],
+                "removed": sorted(before - set(ids)), "unchanged": [i for i in ids if i in before]}
+    save_state(st)
+    if forced_fail and int(forced_fail.split(":")[0]) == n and forced_fail.split(":")[1] == "postcommit":
+        fail(7, "database", "integrity_check failed after commit: *** in database main *** page 7: forced", {"backup": backup, "integrity": "*** in database main ***"})
+    emit(" ".join(cmd), data, mutation={"dry_run": False, "backup": backup, "integrity": "ok", "statements": 1})
+    sys.exit(0)
+
+st = load_state()
+if args[:1] == ["info"]:
+    env = fixture("info.json")
+    env["data"]["paths"]["db"] = os.environ.get("MIXXXLIB_FAKE_DB", env["data"]["paths"]["db"])
+    sys.stdout.write(json.dumps(env))
+elif cmd == ("crate", "list"):
+    env = fixture("crate-list.json")
+    by_id = {str(c["id"]): dict(c) for c in env["data"]}
+    for cid, c in st["crates"].items():
+        by_id[cid] = {k: v for k, v in c.items() if k != "tracks"}
+    env["data"] = sorted(by_id.values(), key=lambda c: (c["name"], c["id"]))
+    sys.stdout.write(json.dumps(env))
+elif cmd == ("crate", "show"):
+    cid = args[2]
+    if cid in st["crates"]:
+        c = st["crates"][cid]
+        tracks = [t for t in fixture("track-list.json")["data"] if t["id"] in set(c["tracks"])]
+        emit("crate show", {"crate": {k: v for k, v in c.items() if k != "tracks"}, "tracks": tracks})
+    else:
+        sys.stdout.write(json.dumps(fixture(f"crate-show-{cid}.json")))
+elif cmd == ("track", "list"):
+    sys.stdout.write(json.dumps(fixture("track-list.json")))
 else:
-    name = key.get(cmd)
-path = os.path.join(fake_dir, name or "")
-if not name or not os.path.exists(path):
-    sys.stderr.write(json.dumps({"ok": False, "error": {"code": "not_found", "exit_code": 3, "message": f"no fixture for {args}", "details": {}}}))
-    sys.exit(3)
-sys.stdout.write(open(path).read())
+    fail(3, "not_found", f"no fixture for {args}", {})
