@@ -52,7 +52,10 @@ def test_sync_creates_discovered_containers_and_populates_playable_in(project, t
     assert hand.attributes["trackRows"] == 2 and hand.memberships.generated_by is None
     songs = {s.identity: s for s in b.list("song")}
     in_hand = [s for s in songs.values() if any(r.identity == hand.identity for r in s.memberships.playable_in)]
-    assert sorted(x for s in in_hand for x in s.attributes["mixxxTrackId"]) == ["551", "783"]
+    # R13: row 783 belongs to a duplicate-format group (783/817/981) in the fixture, so the
+    # song carries the other ids too — assert membership per song, not per row id.
+    assert len(in_hand) == 2
+    assert {"551", "783"} <= {x for s in in_hand for x in s.attributes["mixxxTrackId"]}
     assert all(any(r.identity == "mixxx:1" for r in s.memberships.playable_in) for s in in_hand), "pair membership kept alongside the discovered one"
     code, out, err = run(["sync"], project)
     assert code == 0 and "created: 0" in out and "updated: 0" in out, "discovery is deterministic: a second sync applies nothing"
