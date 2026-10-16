@@ -71,3 +71,16 @@ def refuse_if_snapshot_stale(snap: "ContainerSnap", source_mtime: datetime | Non
         return f"proceeding over a stale snapshot because --allow-stale-snapshot was passed: {reason}"
     raise ProviderError(f"refusing to plan: {reason}",
                         choices=("run `tinkertune fetch` and retry", "pass --allow-stale-snapshot to plan over the stale snapshot anyway"))
+
+
+def refuse_if_backend_unsynced(snapshots, containers) -> None:
+    """Plan decision D18: a note `sync` would have identity-promoted must never look
+    superseded to `prune`, and `crates` projects the ids stored on song notes. Both need the
+    backend to reflect the snapshots they plan over: every loaded container snapshot that
+    has a container note must carry that snapshot's hash."""
+    from tinkertune.errors import UsageError
+    by_identity = {c.identity: c for c in containers}
+    behind = [s.identity for s in snapshots if s.identity in by_identity and by_identity[s.identity].attributes.get("snapshotHash") != s.content_hash]
+    if behind:
+        raise UsageError("the backend has not been synced with the current snapshots for: " + ", ".join(sorted(behind)),
+                         choices=("run `tinkertune sync` first, then retry",))
