@@ -42,8 +42,18 @@ def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current
         library = D.load_container(session.paths, pair.library, "library")
         discovered = []
         manifest = read_manifest(session.paths, pair.library.provider.name)
+        # R15 (Fix round 3): a discovered container is a crate NO enabled pair on this
+        # provider uses as its OWN library container — not just the current pair's. Two
+        # enabled pairs on one provider may legally use different crates as their library
+        # container; each pair must see the OTHER's library crate as an ordinary,
+        # pair-scoped library_container, never as a discovered one, regardless of which
+        # pair's diff this loop computes first (the old per-pair-only exclusion was
+        # order-dependent: whichever pair ran last could overwrite the other's correct
+        # `pair`/`paired` with the discovered branch's `pair=[]`/`paired=()`).
+        other_library_ids = {p.library.container_id for p in session.config.enabled_pairs()
+                             if p.library.provider.name == pair.library.provider.name and p.library.noun == "crate"}
         for c in (manifest or {}).get("crates", []):
-            if pair.library.noun == "crate" and str(c["id"]) == pair.library.container_id:
+            if str(c["id"]) in other_library_ids:
                 continue
             discovered.append(D.load_container(session.paths, ContainerRef(pair.library.provider, "crate", str(c["id"])), "library"))
         for snap in (*wanted, library, *discovered):

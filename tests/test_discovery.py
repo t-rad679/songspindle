@@ -59,3 +59,29 @@ def test_sync_creates_discovered_containers_and_populates_playable_in(project, t
     assert all(any(r.identity == "mixxx:1" for r in s.memberships.playable_in) for s in in_hand), "pair membership kept alongside the discovered one"
     code, out, err = run(["sync"], project)
     assert code == 0 and "created: 0" in out and "updated: 0" in out, "discovery is deterministic: a second sync applies nothing"
+
+
+def test_discovery_excludes_every_enabled_pairs_own_library_crate(project):
+    """R15 (Fix round 3): `compute_diffs` used to exclude only the CURRENT pair's own
+    library container id when building its `discovered` list. With two enabled pairs on
+    one provider using DIFFERENT crates as their own library, each pair's diff wrongly
+    marked the OTHER pair's library crate as 'discovered' — which wipes a container's
+    `pair`/`paired` attributes down to `pair=[]`/`paired=()` — and which pair's attributes
+    survived was order-dependent (whichever diff `build_plan` processed last won). Fixed by
+    excluding every enabled pair's own library crate on this provider, not just the current
+    pair's, so neither diff ever calls the other's library crate 'discovered' at all."""
+    b = _backend(project)
+    mx = next(r.note_id for r in b.list("provider") if r.attributes.get("providerName") == "mixxx")
+    sp = next(r.note_id for r in b.list("provider") if r.attributes.get("providerName") == "spotify")
+    b.create_config("pair", {"pairId": "white-pair", "enabled": True, "sourceNoun": "playlist",
+                              "sourceContainerId": "white", "libraryNoun": "crate", "libraryContainerId": "2"},
+                    {"sourceProvider": sp, "libraryProvider": mx})
+    code, _, err = run(["--pair", "world-bass", "fetch"], project); assert code == 0, err
+    code, _, err = run(["--pair", "white-pair", "fetch"], project); assert code == 0, err
+    code, out, err = run(["sync"], project); assert code == 0, err
+    containers = {c.identity: c for c in _backend(project).list("library_container")}
+    world, white = containers["mixxx:1"], containers["mixxx:2"]
+    assert world.attributes["pair"] == ["world-bass"] and world.memberships.paired, \
+        "pair A's own library crate must keep its own pair scope, not be wiped to [] by pair B's diff"
+    assert white.attributes["pair"] == ["white-pair"] and white.memberships.paired, \
+        "pair B's own library crate must keep its own pair scope, not be wiped to [] by pair A's diff"
