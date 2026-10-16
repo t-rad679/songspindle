@@ -107,3 +107,32 @@ def test_live_etapi_wire_format_for_methods_the_backend_never_calls(live_backend
     before_pos = c.get_branch(branch_id)["notePosition"]
     patched_branch = c.patch_branch(branch_id, notePosition=before_pos)   # no-op: same position
     assert patched_branch["notePosition"] == before_pos
+
+
+def test_live_delete_removes_note_and_children_and_is_not_repeatable(live_backend):
+    """D14 (§7.1): verify against real ETAPI, not mocks, what `Delete` actually does —
+    the note and its `#tinkertuneSystem` children 404, the parent's `childNoteIds` no
+    longer lists it, a second delete of the same id is a 404 (not a silent success),
+    and the deletion never cascades past the note and its system children."""
+    from tinkertune.backends.trilium.etapi import EtapiError
+    from tinkertune.core.plan import Delete
+    live_backend.open()
+    live_backend.apply(suite._seed_plan(), {}, None)
+    song = live_backend.find("song", suite.SONG.identity)
+    c = live_backend.c
+    kids = dict(song.system_children)
+    assert kids
+    parent_before = c.get_note(live_backend.roles["songs"])["childNoteIds"]
+    assert song.note_id in parent_before
+    rep = live_backend.apply([Delete(suite.SONG, "orphan")], {}, None)
+    assert rep[0].action == "deleted"
+    for nid in (song.note_id, *kids.values()):
+        with pytest.raises(EtapiError) as e:
+            c.get_note(nid)
+        assert e.value.status == 404, nid
+    assert song.note_id not in c.get_note(live_backend.roles["songs"])["childNoteIds"]
+    with pytest.raises(EtapiError) as e:
+        c.delete_note(song.note_id)
+    assert e.value.status == 404, "deleting an already-deleted note is a 404, not a silent success"
+    for ref in (suite.ALBUM, suite.ARTIST, suite.SRC, suite.LIB):
+        assert live_backend.find(ref.type, ref.identity) is not None
