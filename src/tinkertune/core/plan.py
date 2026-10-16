@@ -200,15 +200,21 @@ def _identity_rung(identity: str) -> int:
     (Finding 1): lower wins. Checked every identity form a song diff entry can
     carry before writing this — `core.match.identity_of` produces only `isrc:`
     and `key:<norm_key>`; `core.diff.py`'s `lib_entry` (library-only rows no
-    source track claimed) produces a third, bare `<provider>:<item id>` form
-    that never goes through `identity_of` at all and carries no matching
-    provenance of its own. There is no literal "binding:"-prefixed identity
+    source track claimed) used to produce a third, bare `<provider>:<item id>`
+    form that never went through `identity_of` at all and carried no matching
+    provenance of its own. Cycle 2 §7.5 retired that third form: `lib_entry`
+    now derives a library-only row's identity from `identity_of(None, norm_key)`
+    like any other ISRC-less track, so no code path still produces the bare
+    form. It survives only on notes written before Cycle 2, which `tinkertune
+    prune` retires as `superseded-identity`; this function still ranks it
+    below `key:` so any such legacy note loses to a current identity rather
+    than winning by accident. There is no literal "binding:"-prefixed identity
     anywhere in the codebase — `via` (binding/isrc/fresh, MATCHING.md's ladder)
     records *how* a source track matched a library row, but never changes the
     identity STRING, which is always the source track's own `isrc:`/`key:`
-    (or, for an unmatched library row, the bare provider:id form). So the
+    (or, on a pre-Cycle-2 note, the legacy bare provider:id form). So the
     highest-information, most stable form (`isrc:`) outranks the
-    normalised-key form (`key:`), which outranks the bare library-row id
+    normalised-key form (`key:`), which outranks the legacy bare library-row id
     (least stable: an arbitrary library item id, not even norm_key-derived).
     """
     if identity.startswith("isrc:"):
