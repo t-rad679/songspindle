@@ -71,3 +71,30 @@ def test_widget_html_empty_states():
     assert "Nothing missing" in next_up_html([])
     assert "No release covers more than one queued track" in bundles_html([], [])
     assert "<tr><th>all</th><th>0</th>" in burn_down_html([])
+
+
+def test_crates_html_groups_by_rule_and_is_deterministic():
+    from tinkertune.core.records import Memberships, Record, Ref
+    from tinkertune.core.render import crates_html
+    rule = Record("crate_rule", "Mana", "r1", "Mana", {"crateName": "Mana", "family": "combinations", "tagPrefix": "color/", "maxSize": 2, "members": 5, "missing": 1})
+    simple = Record("crate_rule", "Fast", "r2", "Fast", {"crateName": "Fast", "criteria": "bpm >= 140", "members": 2, "missing": 0})
+    c1 = Record("library_container", "mixxx:40", "n40", "Mana - Two - Blue/White", {"containerName": "Mana - Two - Blue/White", "segments": ["Mana", "Two", "Blue/White"], "members": 3, "missing": 1}, Memberships(generated_by=Ref("crate_rule", "Mana")))
+    c2 = Record("library_container", "mixxx:41", "n41", "Fast", {"containerName": "Fast", "segments": ["Fast"], "members": 2, "missing": 0}, Memberships(generated_by=Ref("crate_rule", "Fast")))
+    hand = Record("library_container", "mixxx:1", "n1", "World Bass", {"containerName": "World Bass"})
+    html = crates_html([rule, simple], [c2, c1, hand])
+    assert html == crates_html([simple, rule], [c1, hand, c2]), "sorted, not input order"
+    assert html.index("Fast") < html.index("Mana") and "bpm >= 140" in html and "combinations over color/ (sizes 1..2)" in html
+    assert "World Bass" not in html and "<td>3</td><td>1</td>" in html and 'href="#root/n40"' in html
+    assert crates_html([], []) == "<p>No generated crates. Add a Crate Rule under TINKERTUNE/Crate Rules and run <code>tinkertune crates apply</code>.</p>"
+
+
+def test_crates_html_escapes_lt_in_criteria_but_not_gte():
+    from tinkertune.core.records import Memberships, Record, Ref
+    from tinkertune.core.render import crates_html
+    rule = Record("crate_rule", "Slow", "r3", "Slow", {"crateName": "Slow", "criteria": "bpm < 120 AND tag:a"})
+    c = Record("library_container", "mixxx:42", "n42", "Slow", {"containerName": "Slow", "segments": ["Slow"], "members": 1, "missing": 0},
+               Memberships(generated_by=Ref("crate_rule", "Slow")))
+    html = crates_html([rule], [c])
+    assert "bpm &lt; 120 AND tag:a" in html
+    code_cell = html[html.index("<code>"):html.index("</code>") + len("</code>")]
+    assert "<" not in code_cell.replace("<code>", "").replace("</code>", ""), "no raw '<' leaks into the cell's content"
