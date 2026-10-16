@@ -9,10 +9,11 @@ from tinkertune.core import validate as VAL
 from tinkertune.errors import ValidationFindings
 
 
-def validate(ctx: typer.Context, json_out: bool = typer.Option(False, "--json")) -> None:
+def validate(ctx: typer.Context, json_out: bool = typer.Option(False, "--json"),
+            allow_large_expansion: bool = typer.Option(False, "--allow-large-expansion")) -> None:
     """Check every note, view and configuration for schema and state violations. Reports; never repairs. Exit 4 on findings."""
     s = open_session(ctx, writing=False)
-    findings = VAL.run_checks(VAL.context_from_session(s))
+    findings = VAL.run_checks(VAL.context_from_session(s, allow_large_expansion=allow_large_expansion))
     if s.paths:
         VAL.write_findings(s.paths, findings)
     if json_out:

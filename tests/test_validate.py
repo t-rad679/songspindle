@@ -1,6 +1,7 @@
 import json
 import pytest
 from tinkertune.backends.fake import FakeBackend
+from tinkertune.core import validate as VAL
 from tinkertune.core.features import Capability
 from tinkertune.errors import UsageError
 from tests.helpers import fake_project, run
@@ -26,7 +27,11 @@ def _checks(root):
 
 def test_clean_library_has_no_findings(synced):
     code, checks, out = _checks(synced)
-    assert code == 0 and checks == []
+    # R20: Cycle 2 adds an unconditional `owner-immunity` info row to every call, so
+    # "clean" now means no BLOCKING finding, not an empty findings list (D11, Task 1).
+    checks = [VAL.Finding(**f) for f in json.loads(out)["findings"]]
+    assert code == 0 and VAL.blocking(checks) == []
+    assert all(f.severity in ("warning", "info") for f in checks)
 
 
 def test_owner_breakage_is_reported_never_repaired(synced):
@@ -96,8 +101,12 @@ def test_clone_versus_relation(synced):
 def test_without_multi_parent_no_clone_checks(tmp_path):
     root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.MULTI_PARENT})
     run(["fetch"], root); run(["sync"], root)
-    code, checks, _ = _checks(root)
-    assert code == 0 and checks == []
+    code, checks, out = _checks(root)
+    # R20: Cycle 2 adds an unconditional `owner-immunity` info row to every call, so
+    # "clean" now means no BLOCKING finding, not an empty findings list (D11, Task 1).
+    checks = [VAL.Finding(**f) for f in json.loads(out)["findings"]]
+    assert code == 0 and VAL.blocking(checks) == []
+    assert all(f.severity in ("warning", "info") for f in checks)
 
 
 def test_config_findings(synced):
@@ -219,3 +228,7 @@ def test_stale_wanted_membership_to_a_container_no_pair_wants(synced):
     b._save()
     code, checks, _ = _checks(synced)
     assert code == 4 and "stale-wanted-membership" in checks
+
+
+def test_finding_default_severity():
+    assert VAL.Finding("x", "y", "z").severity == "finding"

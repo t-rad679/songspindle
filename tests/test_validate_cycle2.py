@@ -1,0 +1,124 @@
+import pytest
+
+from tinkertune.core import validate as VAL
+from tinkertune.core.diff import ContainerSnap
+from tinkertune.core.records import Memberships, Record, Ref
+from tests.test_prune import LIBRARY, SOURCE, _container, _lib, _snap, _song
+
+# Needed for test_context_from_session_loads_snapshots_and_reports_missing's
+# `fetch`/`sync` calls to resolve a fake source/library adapter — every other test
+# module under tests/ that drives `fetch`/`sync` against `fake_project` registers
+# this same autouse fixture (see tests/test_validate.py, tests/test_cli_prune.py,
+# etc.); the brief's test block omitted it, which is a gap in the brief, not a
+# weakened assertion — no assertion below is touched.
+pytest_plugins = ["tests.fixtures.providers"]
+
+
+def _rule(name, **attrs):
+    return Record("crate_rule", name, "r-" + name, name, {"crateName": name, "enabled": True, **attrs}, Memberships(), relations={"generatedCrate": attrs.pop("_gc", ())})
+
+
+def _ctx(records=None, rules=(), snapshots=(SOURCE, LIBRARY), manifest=frozenset(), allow_large=False):
+    recs = {"song": [], "album": [], "artist": [], "source_container": [], "library_container": [_container("mixxx:*", "n-lib", "library")]}
+    recs.update(records or {})
+
+    class Cfg:
+        crate_rules = list(rules); problems = []; pairs = {}; tag_mappings = []
+        def enabled_pairs(self): return []
+    return VAL.ValidateContext(records=recs, config=Cfg(), capabilities=frozenset(), version=None, recorded_version=None, roles_labels={},
+                               links_reader=lambda r: None, parents_reader=lambda n: set(), note_ids={f"{t}:{r.identity}": r.note_id for t in recs for r in recs[t]},
+                               index_status={}, roles={}, config_titles={}, snapshots=list(snapshots), manifest_crate_ids=manifest,
+                               allow_large_expansion=allow_large, library_provider="mixxx")
+
+
+def _codes(ctx):
+    return {(f.check, f.severity) for f in VAL.run_checks(ctx)}, VAL.run_checks(ctx)
+
+
+@pytest.mark.parametrize("attrs,code", [
+    ({"criteria": "key = Am"}, "criteria-syntax"),
+    ({"criteria": "tag:a AND"}, "criteria-syntax"),
+    ({"family": "combinations", "tagPrefix": "color/"}, "crate-rule-schema"),
+    ({"family": "combinations", "tagPrefix": "color/", "minSize": 3, "maxSize": 2}, "crate-rule-schema"),
+    ({"family": "combinations", "tagPrefix": "color/", "maxSize": 2, "matchMode": "sideways"}, "crate-rule-schema"),
+    ({"criteria": "in:crate/nowhere"}, "criteria-reference"),
+])
+def test_rule_findings_fire(attrs, code):
+    codes, findings = _codes(_ctx(rules=[_rule("R", **attrs)]))
+    assert (code, "finding") in codes, codes
+    assert any(f.ref == "crate_rule R" for f in findings)
+
+
+def test_missing_cratename_and_ceiling_and_collision_and_length():
+    songs = [_song(f"isrc:{i}", f"k{i}", f"n{i}", tag=[f"mood/{i}"]) for i in range(7)]
+    rules = [Record("crate_rule", "untitled", "r0", "untitled", {"criteria": "tag:x", "enabled": True}, Memberships(), relations={"generatedCrate": ()}),
+             _rule("Moods", family="combinations", tagPrefix="mood/", maxSize=7),
+             _rule("Dup A", criteria="tag:a"), _rule("dup  a", criteria="tag:b"),
+             _rule("Long", family="combinations", tagPrefix="mood/", maxSize=1, namePattern=["A very long base name that cannot possibly fit anywhere", "{tags}"])]
+    codes, findings = _codes(_ctx({"song": songs}, rules))
+    for code in ("crate-rule-schema", "expansion-ceiling", "crate-name-collision", "crate-name-length"):
+        assert (code, "finding") in codes, code
+    ceiling = next(f for f in findings if f.check == "expansion-ceiling")
+    assert "7 tag" in ceiling.message and "127 crate" in ceiling.message
+    codes2, _ = _codes(_ctx({"song": songs}, rules, allow_large=True))
+    assert not any(c == "expansion-ceiling" for c, _ in codes2)
+
+
+def test_generated_in_reference_names_rule_and_tag_mapping():
+    gen = _container("mixxx:40", "n-40", segments=("Mana", "White"), generated_by=Ref("crate_rule", "Mana"))
+    gen.attributes["containerName"] = "Mana - White"
+    codes, findings = _codes(_ctx({"library_container": [_container("mixxx:*", "n-lib", "library"), gen]},
+                                  [_rule("Mana", family="combinations", tagPrefix="color/", maxSize=1), _rule("Derived", criteria="in:mana/white")]))
+    f = next(f for f in findings if f.check == "criteria-reference")
+    assert "Mana" in f.message and "Tag Mapping" in f.message and "generated" in f.message
+
+
+def test_generated_crate_link_disagreement_and_dangling():
+    cont = _container("mixxx:40", "n-40", segments=("Mana", "White"), generated_by=Ref("crate_rule", "Mana"))
+    songs = [_song("isrc:1", "k1", "n1", tag=["color/white"])]
+    rules = [_rule("Mana", family="combinations", tagPrefix="color/", maxSize=1, namePattern=["Mana", "{tags}"], _gc=("n-40",))]
+    codes, _ = _codes(_ctx({"song": songs, "library_container": [_container("mixxx:*", "n-lib", "library"), cont]}, rules))
+    assert not any(c == "generated-crate-link" for c, _ in codes), "rule and container agree"
+    rules_bad = [_rule("Mana", family="combinations", tagPrefix="color/", maxSize=1, namePattern=["Mana", "{tags}"], _gc=("n-ghost",))]
+    codes, findings = _codes(_ctx({"song": songs, "library_container": [_container("mixxx:*", "n-lib", "library"), cont]}, rules_bad))
+    msgs = [f.message for f in findings if f.check == "generated-crate-link"]
+    assert any("n-ghost" in m for m in msgs) and any("n-40" in m for m in msgs)
+
+
+def test_identity_drift_and_library_key_notation_and_immunity_info():
+    songs = [_song("mixxx:551", "apashe::majesty", "n-old"), _song("key:nobody::gone", "nobody::gone", "n-orphan", mem=Memberships(), ownerTag=["keep"])]
+    bad_lib = _snap("mixxx:*", "library", "library", "*", [_lib(551), {**_lib(552), "key": "Am"}, {**_lib(553), "key": "F#m"}])
+    codes, findings = _codes(_ctx({"song": songs}, snapshots=(SOURCE, bad_lib)))
+    drift = [f for f in findings if f.check == "identity-drift"]
+    assert len(drift) == 1 and drift[0].ref == "song mixxx:551" and "superseded" in drift[0].message
+    key = next(f for f in findings if f.check == "library-key-notation")
+    assert "2" in key.message and "Am" in key.message and "Camelot" in key.message and key.ref == "library_container mixxx:*"
+    info = next(f for f in findings if f.check == "owner-immunity")
+    assert info.severity == "info" and "1 note" in info.message
+
+
+def test_warnings_for_no_tags_matchmode_stranding_and_adoption():
+    unclaimed = _container("mixxx:41", "n-41", segments=("Mana", "Old"), generated_by=Ref("crate_rule", "Mana"))
+    gone = _container("mixxx:42", "n-42", segments=("Retired",), generated_by=Ref("crate_rule", "Retired"))
+    hand = _container("mixxx:7", "n-7"); hand.attributes["containerName"] = "Simple"
+    songs = [_song("isrc:1", "k1", "n1", tag=["color/white"])]
+    rules = [_rule("Mana", family="combinations", tagPrefix="color/", maxSize=1, namePattern=["Mana", "{tags}"]),
+             _rule("Empty", family="combinations", tagPrefix="mood/", maxSize=1),
+             _rule("Simple", criteria="tag:color/white", matchMode="union")]
+    codes, findings = _codes(_ctx({"song": songs, "library_container": [_container("mixxx:*", "n-lib", "library"), unclaimed, gone, hand]}, rules, manifest=frozenset({"41", "7"})))
+    for code in ("family-no-tags", "matchmode-on-simple", "stranded-container", "stranded-crate", "adoption-candidate"):
+        assert (code, "warning") in codes, code
+    assert [f.ref for f in findings if f.check == "stranded-crate"] == ["library_container mixxx:41"]
+    assert sorted(f.ref for f in findings if f.check == "stranded-container") == ["library_container mixxx:41", "library_container mixxx:42"]
+    assert not VAL.blocking([f for f in findings if f.severity != "finding"])
+
+
+def test_context_from_session_loads_snapshots_and_reports_missing(tmp_path, monkeypatch):
+    from tests.helpers import fake_project, run
+    monkeypatch.setenv("MIXXXLIB_FAKE_STATE", str(tmp_path / "s.json"))
+    root = fake_project(tmp_path)
+    code, out, err = run(["validate"], root)
+    assert code == 0 and "snapshot-missing" in out and "(info)" in out
+    assert run(["fetch"], root)[0] == 0 and run(["sync"], root)[0] == 0
+    code, out, err = run(["validate"], root)
+    assert code == 0 and "snapshot-missing" not in out and "owner-immunity" in out

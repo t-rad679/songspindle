@@ -11,18 +11,18 @@ from typing import Optional
 import typer
 
 from tinkertune.cli._context import Session, open_session
-from tinkertune.config.records import ContainerRef, wanted_containers
 from tinkertune.core import diff as D
 from tinkertune.core import family as F
 from tinkertune.core import guards
 from tinkertune.core import prune as P
+from tinkertune.core import snapshots as SNAP
 from tinkertune.core.criteria import CriteriaReferenceError
 from tinkertune.core.plan import Delete, IndexObserver, describe_line
 from tinkertune.core.records import Ref
 from tinkertune.core.report import write_markdown
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import NoLibraryError, RefusedError, UsageError
-from tinkertune.providers.fetch import AdapterPool, read_manifest
+from tinkertune.providers.fetch import AdapterPool
 from tinkertune.state.atomic import atomic_write_text
 
 prune_app = typer.Typer(no_args_is_help=True, help="Authorized note pruning: superseded identities, true orphans, stranded containers.")
@@ -58,26 +58,15 @@ def _load(s: Session, allow_stale_snapshot: bool) -> Loaded:
     if not pairs:
         raise UsageError("no enabled pair; prune recomputes identities over every enabled pair's snapshots")
     pool = AdapterPool(s.config)
-    snaps: list[D.ContainerSnap] = []
-    seen: set[str] = set()
     notices: list[str] = []
     provider = pairs[0].library.provider
-    manifest_ids: frozenset[str] | None = None
+    # prune refuses on a missing snapshot (validate only reports it) — see `load_all_snapshots`'s
+    # module docstring: it is shared with `core/validate.py`, which reports `missing` as an info
+    # finding instead of raising.
+    snaps, manifest_ids, missing = SNAP.load_all_snapshots(s.paths, s.config, records["source_container"])
+    if missing:
+        raise UsageError(f"no snapshot for {', '.join(sorted(missing))}; run tinkertune fetch")
     for pair in pairs:
-        for w in wanted_containers(s.config, pair, records["source_container"]):
-            snap = D.load_container(s.paths, w.ref, "source", w.tag_values, w.is_pair_source)
-            if snap.identity not in seen:
-                snaps.append(snap); seen.add(snap.identity)
-        lib = D.load_container(s.paths, pair.library, "library")
-        if lib.identity not in seen:
-            snaps.append(lib); seen.add(lib.identity)
-        manifest = read_manifest(s.paths, pair.library.provider.name)
-        if manifest is not None:
-            manifest_ids = (manifest_ids or frozenset()) | frozenset(str(c["id"]) for c in manifest["crates"])
-            for c in manifest["crates"]:
-                ref = ContainerRef(pair.library.provider, "crate", str(c["id"]))
-                if f"{ref.provider.name}:{ref.container_id}" not in seen and s.paths.snapshot_path(ref.provider.name, "crate", ref.container_id).exists():
-                    snaps.append(D.load_container(s.paths, ref, "library")); seen.add(snaps[-1].identity)
         mtime = pool.get(pair.library, "library").source_mtime()
         for snap in snaps:
             if snap.role == "library" and snap.provider == pair.library.provider.name:

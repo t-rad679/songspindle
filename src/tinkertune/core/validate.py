@@ -25,6 +25,7 @@ from tinkertune.core.features import Capability
 from tinkertune.core.links import validate_link
 from tinkertune.core.plan import INVALID_TAG
 from tinkertune.core.records import Record
+from tinkertune.core import snapshots as SNAP
 from tinkertune.core.state_machine import STATES, is_owner_edge
 from tinkertune.core.values import CONTAINER_TYPES, CONTENT_TYPES
 from tinkertune.providers.snapshot import utcnow_iso
@@ -75,17 +76,30 @@ class ValidateContext:
     index_status: dict[str, str]                  # song identity → status last written by the tool
     roles: dict[str, str]
     config_titles: dict[str, tuple[str, str, str]]  # note id → (type, current title, canonical title)
+    snapshots: list = ()                            # list[ContainerSnap] (Cycle 2 §10)
+    manifest_crate_ids: "frozenset[str] | None" = None
+    allow_large_expansion: bool = False
+    library_provider: "str | None" = None
+    missing_snapshots: list = ()                    # identities with no snapshot file (Cycle 2 §10)
 
 
-def context_from_session(session) -> ValidateContext:
+def context_from_session(session, allow_large_expansion: bool = False) -> ValidateContext:
     records = {t: session.backend.list(t) for t in CONTENT_TYPES}
     idx_status = {k.split(":", 1)[1]: e.get("status") for k, e in (session.index.entries.items() if session.index else []) if k.startswith("song:") and e.get("status")}
+    if session.paths:
+        snapshots, manifest_crate_ids, missing_snapshots = SNAP.load_all_snapshots(session.paths, session.config, records["source_container"])
+    else:
+        snapshots, manifest_crate_ids, missing_snapshots = [], None, []
+    enabled = session.config.enabled_pairs()
+    library_provider = enabled[0].library.provider.name if enabled else None
     return ValidateContext(records=records, config=session.config, capabilities=session.library.capabilities, version=session.library.version,
                            recorded_version=session.marker.backend_version if session.marker else None,
                            roles_labels=session.backend.tool_note_labels(), links_reader=session.backend.read_links,
                            parents_reader=session.backend.parents_of,
                            note_ids={f"{t}:{r.identity}": r.note_id for t in records for r in records[t]}, index_status=idx_status,
-                           roles=session.library.roles, config_titles=canonical_config_titles(session.backend))
+                           roles=session.library.roles, config_titles=canonical_config_titles(session.backend),
+                           snapshots=snapshots, manifest_crate_ids=manifest_crate_ids, allow_large_expansion=allow_large_expansion,
+                           library_provider=library_provider, missing_snapshots=missing_snapshots)
 
 
 def run_checks(ctx: ValidateContext) -> list[Finding]:
@@ -205,6 +219,87 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
                 add(f"song {r.identity}", "relation-without-clone", f"relation to note {p} has no clone branch")
             for p in parents - expected:
                 add(f"song {r.identity}", "clone-without-relation", f"clone under note {p} has no relation")
+
+    # ── Cycle 2 §10 ──
+    from tinkertune.core import crates as K                                               # noqa: F401
+    from tinkertune.core import criteria as C
+    from tinkertune.core import family as FAM
+    from tinkertune.core import prune as P
+    from tinkertune.core.containers import ContainerResolver
+    sev = {"finding": "finding", "warning": "warning"}
+    code_to_check = {"criteria-syntax": "criteria-syntax", "ceiling": "expansion-ceiling", "collision": "crate-name-collision",
+                     "over-length": "crate-name-length", "empty-name": "crate-name-length", "no-tags": "family-no-tags",
+                     "matchmode-on-simple": "matchmode-on-simple"}
+    songs = ctx.records.get("song", [])
+    universe = [s for s in songs if s.memberships.wanted_in or s.memberships.playable_in]
+    rules = list(getattr(ctx.config, "crate_rules", []))
+    expansion = FAM.expand_rules(FAM.rule_specs(rules), universe, ctx.allow_large_expansion)
+    for p in expansion.problems:
+        out.append(Finding(f"crate_rule {p.rule}", code_to_check.get(p.code, "crate-rule-schema"), p.message + "".join(f" — {c}" for c in p.choices), sev[p.severity]))
+    containers = ctx.records.get("source_container", []) + ctx.records.get("library_container", [])
+    try:
+        C.IndexContext.build(ContainerResolver.from_records(containers), [c.criteria for c in expansion.crates])
+    except C.CriteriaReferenceError as exc:
+        by_text = {C.render(ref): msg for ref, msg in exc.problems}
+        for crate in expansion.crates:
+            for ref in C.in_references(crate.criteria):
+                if C.render(ref) in by_text:
+                    add(f"crate_rule {crate.rule}", "criteria-reference", by_text[C.render(ref)])
+    # ~generatedCrate ⇄ ~generatedBy agreement
+    lc_by_note = {r.note_id: r for r in ctx.records.get("library_container", []) if r.note_id}
+    rule_by_identity = {r.identity: r for r in rules}
+    for r in rules:
+        for nid in r.relations.get("generatedCrate", ()):
+            c = lc_by_note.get(nid)
+            if c is None:
+                add(f"crate_rule {r.identity}", "generated-crate-link", f"~generatedCrate names note {nid}, which is not a library container note (deleted or wrong type)")
+            elif c.memberships.generated_by is None or c.memberships.generated_by.identity != r.identity:
+                add(f"crate_rule {r.identity}", "generated-crate-link", f"~generatedCrate names {nid} ({c.identity}) but that container's ~generatedBy is {c.memberships.generated_by.identity if c.memberships.generated_by else 'absent'}")
+    for c in ctx.records.get("library_container", []):
+        gb = c.memberships.generated_by
+        if gb is not None and c.note_id and gb.identity in rule_by_identity and c.note_id not in rule_by_identity[gb.identity].relations.get("generatedCrate", ()):
+            add(f"library_container {c.identity}", "generated-crate-link", f"~generatedBy names rule {gb.identity!r} but the rule's ~generatedCrate does not name {c.note_id}")
+    # stranding and adoption, same predicates as core/crates and core/prune
+    enabled_specs = {s.identity for s in FAM.rule_specs(rules) if s.enabled}
+    claims = {(c.rule, c.segments) for c in expansion.crates if c.rule in enabled_specs}
+    names = {FAM.normalized_name(c.name) for c in expansion.crates}
+    for c in ctx.records.get("library_container", []):
+        if ctx.library_provider and c.attributes.get("provider") != ctx.library_provider or c.attributes.get("containerNoun") != "crate":
+            continue
+        gb = c.memberships.generated_by
+        segs = tuple(str(x) for x in (c.attributes.get("segments") or ()))
+        if gb is not None and (gb.identity, segs) not in claims:
+            out.append(Finding(f"library_container {c.identity}", "stranded-container", f"generated container is no longer claimed by any enabled rule's expansion (~generatedBy {gb.identity}); `tinkertune prune plan` will list it", "warning"))
+            if ctx.manifest_crate_ids is not None and str(c.attributes.get("containerId")) in ctx.manifest_crate_ids:
+                out.append(Finding(f"library_container {c.identity}", "stranded-crate", "the crate still exists in the library provider and no active rule claims it; deleting it there is out of scope for Cycle 2", "warning"))
+        if gb is None and FAM.normalized_name(str(c.attributes.get("containerName") or c.title)) in names:
+            out.append(Finding(f"library_container {c.identity}", "adoption-candidate", f"crate {c.attributes.get('containerName')!r} matches an expanded rule crate but lacks ~generatedBy; `crates apply --adopt` would take it over", "warning"))
+    # identity drift and library key notation
+    if ctx.snapshots:
+        derived = P.recompute(list(ctx.snapshots))
+        for s in songs:
+            if s.identity not in derived.identities and s.attributes.get("normKey") in derived.norm_keys:
+                add(f"song {s.identity}", "identity-drift", f"stored identity is not derived by any loaded snapshot under current rules while its recording still is (normKey {s.attributes.get('normKey')!r}): superseded identity; `tinkertune prune plan` will list it")
+        for snap in ctx.snapshots:
+            if snap.role != "library":
+                continue
+            bad = [str(r.get("key")) for r in snap.records if r.get("key") not in (None, "") and C.canonical_camelot(str(r.get("key"))) is None]
+            if bad:
+                # Controller ruling R19: a WARNING, not a finding — a non-Camelot key
+                # notation is a provider preference, not corrupt data; §4.2 already
+                # degrades a `key` comparison on such a value to UNKNOWN safely, and an
+                # exit 4 that persists until the owner changes a Mixxx preference would
+                # make `validate` useless as a gate. Same message/ref as before; emitted
+                # directly through `Finding(...)` rather than `add()`, which always
+                # produces a `finding`-severity row.
+                out.append(Finding(f"library_container {snap.identity}", "library-key-notation",
+                    f"{len(bad)} track(s) have a key that is not Camelot notation (e.g. {', '.join(sorted(set(bad))[:5])}); switch the library provider's key notation preference to Camelot (Lancelot) so `key` criteria can evaluate them",
+                    "warning"))
+    immune = sum(1 for t in CONTENT_TYPES for r in ctx.records.get(t, []) if P.protecting_attribute(r) is not None)
+    out.append(Finding("library", "owner-immunity", f"{immune} note(s) carry owner-zone immunity markers and can never be pruned", "info"))
+    for ident in getattr(ctx, "missing_snapshots", []):
+        out.append(Finding(f"container {ident}", "snapshot-missing", "no snapshot file; identity-drift was not evaluated for it (run `tinkertune fetch`)", "info"))
+
     out.sort(key=lambda f: (f.ref, f.check, f.message))
     return out
 
