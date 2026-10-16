@@ -320,12 +320,20 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
                               "pathsVerified": m.get("paths_verified"), "pathsMissing": m.get("paths_missing"),
                               "sourceOnlyCount": s["source_only"], "libraryOnlyCount": s["library_only"], "overlapCount": s["both"]})
                 paired = tuple(Ref("source_container", x) for x, cc in d["_meta"]["containers"].items() if cc["role"] == "source" and cc["is_pair_source"])
+            cur_rec = current.get(ref)
+            gen_by = None
+            if t == "library_container" and cur_rec is not None:
+                # Plan decision D3: apply-owned metadata (Cycle 2 §3.2) survives sync untouched.
+                for k in V.GENERATION_ATTRIBUTES:
+                    if k in cur_rec.attributes:
+                        attrs[k] = cur_rec.attributes[k]
+                gen_by = cur_rec.memberships.generated_by
             prev = desired.get(ref)
             if prev:
                 attrs["pair"] = sorted(set(prev.attributes["pair"]) | {pair_id})
                 paired = tuple(dict.fromkeys(prev.memberships.paired + paired))
             desired[ref] = Desired(ref, c["name"], f"<h1>{c['name']}</h1><p>{c['provider']} {c['noun']} {c['container_id']}. This note's body is yours.</p>",
-                                   attrs, Memberships(paired=paired))
+                                   attrs, Memberships(paired=paired, generated_by=gen_by))
 
     # ── albums and artists (aggregated over every pair's songs) ──
     album_acc: dict[Ref, dict[str, Any]] = {}

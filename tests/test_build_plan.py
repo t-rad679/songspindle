@@ -34,6 +34,20 @@ def world(tmp_path, mixxx_snapshot):
     return root, b, doc
 
 
+@pytest.fixture
+def plan_inputs(world, tmp_path):
+    """A callable returning the module's standard `PlanInputs` (the `world` fixture's
+    one-pair diff, Mixxx crate 1 as library) — copied verbatim from the `world`-based
+    tests' own setup (e.g. `test_second_plan_over_unchanged_inputs_is_empty`), not
+    invented fixture data."""
+    root, b, doc = world
+
+    def make():
+        inputs, idx = _inputs(tmp_path, b, [doc])
+        return inputs
+    return make
+
+
 def _apply(b, idx, ops, desired):
     from tinkertune.core.plan import IndexObserver
     return b.apply(ops, idx.known_ids(), IndexObserver(idx, desired))
@@ -406,3 +420,26 @@ def test_two_pairs_sharing_one_library_claim_collapse_to_one_note(tmp_path, mixx
     inputs2, _ = _inputs(tmp_path, b, [doc1, doc2])
     ops2, _, stats2 = P.build_plan(inputs2)
     assert ops2 == [] and stats2.hand_edits == [], "a second sync over the same unchanged two-pair diffs must apply zero operations"
+
+
+def test_build_plan_keeps_apply_owned_container_metadata(plan_inputs):
+    """Plan decision D3: `crates apply` writes segments/depth/members/missing and
+    ~generatedBy on a library container; `sync` cannot compute them and must not strip them."""
+    from tinkertune.core.plan import SetMemberships, SetSystemAttributes, build_plan
+    from tinkertune.core.records import Memberships, Record, Ref
+    inp = plan_inputs()                                   # the module's standard inputs: one pair, Mixxx crate 1 as library
+    lib_ref = Ref("library_container", "mixxx:1")
+    rule = Ref("crate_rule", "World Bass")
+    ops, desired, _ = build_plan(inp)
+    first = next(o for o in ops if getattr(o, "ref", None) == lib_ref)
+    attrs = dict(first.attributes)
+    attrs.update({"segments": ["World Bass"], "depth": 1, "members": 16, "missing": 2})
+    inp.current["library_container"] = [Record("library_container", lib_ref.identity, "n-lib", "World Bass", attrs,
+                                                Memberships(paired=desired[lib_ref].memberships.paired, generated_by=rule))]
+    ops2, desired2, _ = build_plan(inp)
+    dz = desired2[lib_ref]
+    assert dz.attributes["segments"] == ["World Bass"] and dz.attributes["depth"] == 1
+    assert dz.attributes["members"] == 16 and dz.attributes["missing"] == 2
+    assert dz.memberships.generated_by == rule
+    touching = [o for o in ops2 if isinstance(o, (SetSystemAttributes, SetMemberships)) and o.ref == lib_ref]
+    assert touching == [], "unchanged apply-owned metadata must not produce an op"
