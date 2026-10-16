@@ -1,0 +1,40 @@
+"""Load every snapshot the configured pairs and the discovery manifest name (Cycle 2 §7.2,
+§10): shared by validate (reports what is missing) and prune (refuses on what is missing)."""
+from __future__ import annotations
+
+from tinkertune.config.records import ContainerRef, LibraryConfig, wanted_containers
+from tinkertune.core.diff import ContainerSnap, load_container
+from tinkertune.core.records import Record
+from tinkertune.errors import UsageError
+from tinkertune.providers.fetch import read_manifest
+from tinkertune.state.paths import StatePaths
+
+
+def load_all_snapshots(paths: StatePaths, config: LibraryConfig, source_containers: list[Record]) -> tuple[list[ContainerSnap], frozenset[str] | None, list[str]]:
+    snaps: list[ContainerSnap] = []
+    seen: set[str] = set()
+    missing: list[str] = []
+    manifest_ids: frozenset[str] | None = None
+
+    def take(ref: ContainerRef, role: str, tags=(), is_pair_source=False) -> None:
+        ident = f"{ref.provider.name}:{ref.container_id}"
+        if ident in seen:
+            return
+        try:
+            snaps.append(load_container(paths, ref, role, tags, is_pair_source))
+        except UsageError:
+            missing.append(ident)
+            return
+        seen.add(ident)
+
+    for pair in config.enabled_pairs():
+        for w in wanted_containers(config, pair, source_containers):
+            take(w.ref, "source", w.tag_values, w.is_pair_source)
+        take(pair.library, "library")
+        manifest = read_manifest(paths, pair.library.provider.name)
+        if manifest is not None:
+            ids = frozenset(str(c["id"]) for c in manifest["crates"])
+            manifest_ids = (manifest_ids or frozenset()) | ids
+            for cid in sorted(ids, key=lambda v: (0, int(v)) if v.isdigit() else (1, v)):
+                take(ContainerRef(pair.library.provider, "crate", cid), "library")
+    return snaps, manifest_ids, missing
