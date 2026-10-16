@@ -114,3 +114,12 @@ def test_family_plan_and_ceiling_refusal(project):
     assert code == 8 and "7 tag" in err and "127 crate" in err and "--allow-large-expansion" in err
     code, out, err = run(["crates", "plan", "--rule", "Moods", "--allow-large-expansion"], project)
     assert code == 0 and out.count("Moods - ") >= 127
+
+
+def test_crates_plan_refuses_an_unsynced_backend(project):
+    from tests.fixtures.providers import FakeLibrary
+    from tinkertune.config.records import ProviderConfig
+    FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library").set_members("crate", "1", ["551"])
+    assert run(["fetch"], project)[0] == 0
+    code, out, err = run(["crates", "plan"], project)
+    assert code == 2 and "tinkertune sync" in err

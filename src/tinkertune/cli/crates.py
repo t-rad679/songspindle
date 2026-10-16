@@ -41,15 +41,16 @@ def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_e
     manifest = read_manifest(s.paths, pair.library.provider.name)
     snaps = K.load_library_snapshots(s.paths, pair, manifest)
     notices: list[str] = []
+    containers = s.backend.list("source_container") + s.backend.list("library_container")
     mtime = adapter.source_mtime()
     for snap in snaps:
         guards.refuse_if_library_root_unavailable(snap)
         notice = guards.refuse_if_snapshot_stale(snap, mtime, allow_stale_snapshot)
         if notice:
             notices.append(notice)
+    guards.refuse_if_backend_unsynced(snaps, containers)
     if manifest is None:
         notices.append("no discovery manifest; run `tinkertune fetch` to discover every crate (stranded-crate detection is off)")
-    containers = s.backend.list("source_container") + s.backend.list("library_container")
     inputs = K.CratesInputs(songs=s.backend.list("song"), containers=containers, rules=s.config.crate_rules, library_snaps=snaps,
                             manifest_crate_ids=frozenset(str(c["id"]) for c in (manifest or {}).get("crates", [])),
                             adapter=pair.library.provider.adapter, provider=pair.library.provider.name,
