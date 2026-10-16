@@ -278,3 +278,139 @@ def plan_sections(plan: CratePlan, notices: list[str]) -> dict[str, list[str]]:
         "Notices": list(notices),
     }
     return sections
+
+
+from tinkertune.errors import ProviderError, RefusedError, UnsettledApplyError                  # noqa: E402
+from tinkertune.providers.interface import Adapter, MutationFailed                             # noqa: E402
+
+
+@dataclass(frozen=True)
+class ApplyFlags:
+    adopt: frozenset[str] = frozenset()
+    adopt_all: bool = False
+    allow_empty: frozenset[str] = frozenset()
+    allow_empty_all: bool = False
+    dry_run: bool = False
+
+
+@dataclass
+class CrateWrite:
+    membership: CrateMembership
+    action: str
+    container_id: str | None
+    pre_adoption: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WriteOutcome:
+    writes: list[CrateWrite]
+    written: list[str]
+    mutations: list[str]
+    restore_point: str | None
+    dry_run: bool
+
+
+def _authorised(name: str, explicit: frozenset[str], all_: bool) -> bool:
+    return all_ or F.normalized_name(name) in {F.normalized_name(x) for x in explicit}
+
+
+def check_gates(plan: CratePlan, flags: ApplyFlags) -> None:
+    """§6.3 adoption gate and empty-crate refusal — exit 8 with every entity and remedy named."""
+    problems: list[str] = []
+    choices: list[str] = []
+    for a in plan.adoption:
+        name = str(a.record.attributes.get("containerName") or a.record.title)
+        if not _authorised(name, flags.adopt, flags.adopt_all) and not _authorised(a.crate.name, flags.adopt, flags.adopt_all):
+            problems.append(f"crate {name!r} ({a.record.identity}) already exists in the library provider with {a.track_count} track(s) and no ~generatedBy")
+            choices += [f"--adopt {name!r} to take it over (its current membership is dumped to the report first)"]
+    if problems:
+        choices.append("--adopt-all to adopt every candidate")
+    wipe: list[str] = []
+    for w in plan.wipeouts:
+        if not _authorised(w.crate.name, flags.allow_empty, flags.allow_empty_all):
+            wipe.append(f"crate {w.crate.name!r} ({w.record.identity}) holds {w.previous_count} track(s) and would receive 0")
+            choices.append(f"--allow-empty {w.crate.name!r} to empty it")
+    if wipe:
+        choices.append("--allow-empty-crates to empty every such crate")
+    if problems or wipe:
+        raise RefusedError("refusing to apply: " + "; ".join(problems + wipe), choices=tuple(dict.fromkeys(choices)))
+
+
+def plan_writes(plan: CratePlan, flags: ApplyFlags) -> list[CrateWrite]:
+    candidates = {a.crate.name: a for a in plan.adoption}
+    out: list[CrateWrite] = []
+    for m in sorted(plan.memberships, key=lambda m: m.crate.name):
+        # Ruling R2: a crate with an already-claimed container (`m.existing is not None`)
+        # takes the set/unchanged path on that claimed container even when the crate also
+        # has an adoption candidate (Task 13 now detects candidates unconditionally); only
+        # an unclaimed crate whose name matches a candidate is "adopt".
+        if m.existing is not None:
+            if m.adds or m.removes:
+                out.append(CrateWrite(m, "set", str(m.existing.attributes.get("containerId"))))
+            else:
+                out.append(CrateWrite(m, "unchanged", str(m.existing.attributes.get("containerId"))))
+        elif m.crate.name in candidates:
+            rec = candidates[m.crate.name].record
+            out.append(CrateWrite(m, "adopt", str(rec.attributes.get("containerId")), list(m.current_track_ids)))
+        else:
+            out.append(CrateWrite(m, "create", None))
+    return out
+
+
+def write_crates(plan: CratePlan, flags: ApplyFlags, adapter: Adapter, noun: str = "crate") -> WriteOutcome:
+    """§6.3 interim per-crate loop: `create` then `set-tracks`, one crate at a time, each an
+    absolute write. The first mutation's backup is the apply-level restore point."""
+    writes = plan_writes(plan, flags)
+    out = WriteOutcome(writes, [], [], None, flags.dry_run)
+
+    def record(backup: str | None, crate: str, what: str) -> None:
+        if out.restore_point is None and backup:
+            out.restore_point = backup
+        out.mutations.append(what)
+        if crate not in out.written:
+            out.written.append(crate)
+
+    for w in writes:
+        name = w.membership.crate.name
+        try:
+            if w.action == "create":
+                if flags.dry_run:
+                    out.mutations.append(f"would create {name!r}")
+                else:
+                    info, res = adapter.create_container(noun, name)
+                    w.container_id = info.container_id
+                    record(res.backup, name, f"create {name!r} → id {info.container_id} (backup {res.backup})")
+            if w.action in ("create", "adopt", "set"):
+                ids = w.membership.track_ids
+                if w.action == "create" and not ids:
+                    continue                                   # a brand-new crate stays empty; nothing to set
+                if flags.dry_run:
+                    out.mutations.append(f"would set-tracks {name!r} (id {w.container_id or '<new>'}): {len(ids)} track(s), +{len(w.membership.adds)}/-{len(w.membership.removes)}")
+                else:
+                    res = adapter.set_members(noun, w.container_id, ids)
+                    record(res.backup, name, f"set-tracks {name!r} (id {w.container_id}): {len(ids)} track(s) (backup {res.backup})")
+        except MutationFailed as exc:
+            raise _classify(exc, name, out) from exc
+    return out
+
+
+def _classify(exc: MutationFailed, crate: str, out: WriteOutcome) -> ProviderError:
+    """Plan decision D10 and §6.3: proven rolled back with nothing committed → exit 9;
+    anything committed, or a verdict that is not a proven rollback → exit 10 with the
+    three-path restore report."""
+    if exc.committed is False and not out.written:
+        where = f"backup {exc.backup} was taken before the rolled-back transaction" if exc.backup else "no backup was taken (the call failed before create_backup)"
+        return ProviderError(f"crate {crate!r}: {exc.message}; the library provider is unmutated ({where})",
+                             choices=("fix the cause and re-run `tinkertune crates apply`",))
+    why = ("the failing call committed before its integrity check failed" if exc.committed is True else
+           "the failing call's result could not be interpreted, so the provider is assumed mutated" if exc.committed is None else
+           f"{len(out.written)} crate(s) were already committed before this call failed")
+    err = UnsettledApplyError(
+        f"crate {crate!r}: {exc.message}; the library provider was mutated (or could not be confirmed unmutated) during crate projection and "
+        f"the run halted before settling the backend — {why}",
+        choices=(f"apply-level restore point (state before this run): {out.restore_point or 'none captured'}",
+                 f"failing invocation's backup (state immediately before the broken crate): {exc.backup or 'none reported'}",
+                 "crates already written, in order: " + (", ".join(out.written) or "none"),
+                 "do not re-run without the owner (Hard Rule 5); re-running converges because set-tracks is absolute"))
+    err.written, err.restore_point, err.failing_backup = list(out.written), out.restore_point, exc.backup
+    return err
