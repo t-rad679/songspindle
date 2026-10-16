@@ -238,3 +238,39 @@ def test_settle_failure_is_exit_10_and_names_fetch_then_sync(project, monkeypatc
     rc, out, err = run(["crates", "apply", "--yes"], project)
     assert rc == 10 and "crates written, backend not settled" in err and "etapi 502" in err and "`tinkertune fetch`" in err and "`tinkertune sync`" in err
     assert not (project / "state" / ".lock").exists(), "the lock is released even on exit 10"
+
+
+def test_settle_refetches_every_library_snapshot_and_syncs_every_pair(project, monkeypatch):
+    """Final review I3: the owner's real layout is a whole-library pair beside a crate
+    pair. `settle` used to re-fetch only the applying pair's own library snapshot and to
+    sync only that pair, so the next `crates plan` judged the whole-library snapshot the
+    apply had just invalidated and refused. After an apply the backend is settled: a plan
+    exits 0 with no intervening `fetch`."""
+    b = _backend(project)
+    mx = next(r.note_id for r in b.list("provider") if r.attributes.get("providerName") == "mixxx")
+    sp = next(r.note_id for r in b.list("provider") if r.attributes.get("providerName") == "spotify")
+    b.create_config("pair", {"pairId": "whole", "enabled": True, "sourceNoun": "playlist",
+                             "sourceContainerId": "white", "libraryNoun": "library", "libraryContainerId": "*"},
+                    {"sourceProvider": sp, "libraryProvider": mx})
+    for pair_id in ("world-bass", "whole"):
+        code, out, err = run(["--pair", pair_id, "fetch"], project)
+        assert code == 0, err
+    code, out, err = run(["sync"], project)
+    assert code == 0, err
+    # Age the whole-library snapshot past the provider store's mtime, the way a real
+    # `crate set-tracks` leaves it (it moves the database file). The apply may proceed over
+    # it with --allow-stale-snapshot; settling must leave every loaded snapshot fresh again.
+    from datetime import datetime, timezone
+    from tests.fixtures.providers import FakeLibrary
+    monkeypatch.setattr(FakeLibrary, "source_mtime", lambda self: datetime(2020, 1, 1, tzinfo=timezone.utc))
+    whole = project / "state" / "providers" / "mixxx" / "snapshots" / "library-all.json"
+    doc = json.loads(whole.read_text())
+    doc["_meta"]["fetched_at"] = "2019-01-01T00:00:00Z"
+    whole.write_text(json.dumps(doc))
+    other_diff = project / "state" / "pairs" / "whole" / "diff.json"
+    before = other_diff.stat().st_mtime_ns
+    code, out, err = run(["--pair", "world-bass", "crates", "apply", "--yes", "--allow-stale-snapshot"], project)
+    assert code == 0, err
+    assert other_diff.stat().st_mtime_ns != before, "settle must sync every enabled pair, not only the applying one"
+    code, out, err = run(["--pair", "world-bass", "crates", "plan"], project)
+    assert code == 0, err

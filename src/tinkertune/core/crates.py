@@ -135,6 +135,17 @@ def load_library_snapshots(paths: StatePaths, pair: PairConfig, manifest: dict |
     return out
 
 
+def _library_refs(paths: StatePaths, pair: PairConfig) -> list[ContainerRef]:
+    """The library-role container refs `load_library_snapshots` would load for `pair`,
+    minus the manifest crates (`discover_crates` re-fetches those wholesale): the pair's
+    own library container, plus the whole-library container when a snapshot for it exists."""
+    prov = pair.library.provider
+    refs = [pair.library]
+    if paths.snapshot_path(prov.name, "library", "*").exists() and pair.library.container_id != "*":
+        refs.append(ContainerRef(prov, "library", "*"))
+    return refs
+
+
 def projection_track_id(row_ids: list[str], rows_by_id: dict[str, dict]) -> tuple[str | None, int, bool]:
     """§6.3 / D4: one library row per song — the MP3 row, lowest id among several MP3s, else
     the lowest id among whatever rows exist. Rows the snapshots no longer hold are ignored."""
@@ -481,15 +492,27 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
     provider = pair.library.provider
     try:
         session.renew_lock()
-        fetch_container(session.paths, adapter, pair.library, "library", out)
-        skip = frozenset({pair.library.container_id}) if pair.library.noun == "crate" else frozenset()
+        # Final review I3: re-fetch EVERY library-role snapshot the plan was judged over,
+        # not only this pair's own library container. `load_library_snapshots` also loads
+        # the whole-library snapshot when one exists (the owner's real layout is a
+        # whole-library pair beside a crate pair), and `prepare` stale-checks every loaded
+        # snapshot against the provider store's mtime — which `set-tracks` has just moved.
+        # Leaving one of them behind means the very next `crates plan`/`prune plan`
+        # refuses as stale until a full `fetch`, which §6.3 calls "settled".
+        refs = _library_refs(session.paths, pair)
+        for ref in refs:
+            fetch_container(session.paths, adapter, ref, "library", out)
+        skip = frozenset(r.container_id for r in refs if r.noun == "crate")
         discover_crates(session.paths, adapter, provider, skip, out)
         result.refetched = True
     except Exception as exc:  # noqa: BLE001 — every failure here is an unsettled backend, by definition
         raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "re-fetch") from exc
     try:
         session.renew_lock()
-        run_sync(session, [pair.pair_id], False, False, out)
+        # Final review I3: sync EVERY enabled pair, not just this one. Re-fetching a second
+        # pair's library snapshot without re-syncing its pair would trade the stale-snapshot
+        # refusal (exit 9) for `refuse_if_backend_unsynced` (exit 2) — equally unsettled.
+        run_sync(session, None, False, False, out)
         result.synced = True
     except Exception as exc:  # noqa: BLE001
         raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "sync") from exc
