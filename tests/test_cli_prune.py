@@ -212,3 +212,27 @@ def test_prune_refuses_undecidable_in_reference(project):
     b.create_config("crate_rule", {"crateName": "Ghost", "criteria": "in:crate/nowhere", "enabled": True}, {})
     code, out, err = run(["prune", "plan"], project)
     assert code == 8 and "resolves to nothing" in err and "Tag Mapping" in err
+
+
+def test_report_with_the_dump_is_written_before_the_deletions(project, monkeypatch):
+    """Final review I2: §7.1 / the prune skill promise the pre-delete dump is on disk
+    before anything is soft-deleted. A backend that dies mid-batch must still leave the
+    dump (and the pending Deleted/Refused marker) behind for the notes already gone."""
+    from tinkertune.errors import BackendUnreachable
+
+    assert run(["prune", "plan"], project)[0] == 0
+    plan = sorted((project / "reports").glob("*-prune-plan.json"))[-1]
+    real_apply = FakeBackend.apply
+
+    def _half_apply(self, ops, known, observer=None):
+        real_apply(self, ops[:1], known, observer)
+        raise BackendUnreachable("etapi 502 after the first delete")
+
+    monkeypatch.setattr(FakeBackend, "apply", _half_apply)
+    code, out, err = run(["prune", "apply", "--all", "--plan", str(plan), "--yes"], project)
+    assert code == 6 and "etapi 502" in err
+    report = sorted((project / "reports").glob("*-prune-report.md"))[-1].read_text()
+    assert report.count("```json") == 4 and '"reason": "superseded-identity"' in report and '"body"' in report
+    assert "pending" in report and "halted mid-batch" in report
+    monkeypatch.undo()
+    assert _backend(project).read_body(_ids(project)["orphan"]) is None, "the first deletion did land"

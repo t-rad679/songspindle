@@ -128,6 +128,40 @@ def _explicit_targets(L: Loaded, note_ids: list[str]) -> list[P.PruneTarget]:
     return sorted(out, key=lambda t: (0 if t.ref.type == "song" else 1, t.ref.identity))
 
 
+def _bind_targets(L: Loaded, all_: bool, plan_path: Optional[Path], file: Optional[Path], note_ids: Optional[list[str]]) -> list[P.PruneTarget]:
+    """Final review M2: the `--all` plan-binding (snapshot-hash drift, then digest/eligible-set
+    drift) and the explicit-id/file path were duplicated verbatim between `--dry-run` and the
+    real apply, where one copy could drift from the other. One copy, both callers."""
+    if not all_:
+        ids = list(note_ids or [])
+        if file:
+            ids += [line.strip() for line in Path(file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        return _explicit_targets(L, ids)
+    try:
+        doc = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+        planned = P.targets_from_json(doc)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise UsageError(f"plan file {plan_path} is unreadable: {exc}") from exc
+    current_snaps = {snap["identity"]: snap["content_hash"] for snap in L.plan.snapshots}
+    changed = [snap["identity"] for snap in doc.get("snapshots", []) if current_snaps.get(snap["identity"]) != snap["content_hash"]] + \
+              [i for i in current_snaps if i not in {snap["identity"] for snap in doc.get("snapshots", [])}]
+    if changed:
+        raise RefusedError("the snapshots have changed since the plan was written: " + ", ".join(sorted(changed)),
+                           choices=("run `tinkertune prune plan` again and review the new plan",))
+    added, removed = P.drift((t.note_id for t in planned), (t.note_id for t in L.plan.targets))
+    if added or removed or doc.get("digest") != L.plan.digest:
+        raise RefusedError("the eligible set drifted from the plan file: added " + (", ".join(added) or "none") + "; removed " + (", ".join(removed) or "none"),
+                           choices=("run `tinkertune prune plan` again and review the new plan",))
+    return L.plan.targets
+
+
+def _write_prune_report(L: Loaded, today: str, deleted: list[str], refused: list[str], dumps: list[dict]):
+    sections = {"Deleted": deleted, "Refused": refused,
+                "Pre-delete dump": [f"```json\n{json.dumps(d, indent=2, sort_keys=True, ensure_ascii=False)}\n```" for d in dumps],
+                "Guarantees": P.plan_sections(L.plan)["Guarantees"], "Notices": L.notices}
+    return write_markdown(L.session.paths.reports_dir, "prune-report", today, "Prune report", sections)
+
+
 def _reverify_immunity(L: Loaded, targets: list[P.PruneTarget]) -> None:
     by_id = {r.note_id: r for t in CONTENT_TYPES for r in L.inputs.records[t]}
     immune = [(t, P.protecting_attribute(by_id[t.note_id])) for t in targets if t.note_id in by_id and P.protecting_attribute(by_id[t.note_id])]
@@ -158,28 +192,7 @@ def apply(ctx: typer.Context,
         # §2.5: `--dry-run` writes nothing, like `plan`, so it stays lock-free — the thin
         # `load()` wrapper (open + load, no lock) is still exactly what it wants.
         L = load(ctx, allow_stale_snapshot)
-        if all_:
-            try:
-                doc = json.loads(Path(plan_path).read_text(encoding="utf-8"))
-                planned = P.targets_from_json(doc)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                raise UsageError(f"plan file {plan_path} is unreadable: {exc}") from exc
-            current_snaps = {s["identity"]: s["content_hash"] for s in L.plan.snapshots}
-            changed = [s["identity"] for s in doc.get("snapshots", []) if current_snaps.get(s["identity"]) != s["content_hash"]] + \
-                      [i for i in current_snaps if i not in {s["identity"] for s in doc.get("snapshots", [])}]
-            if changed:
-                raise RefusedError("the snapshots have changed since the plan was written: " + ", ".join(sorted(changed)),
-                                   choices=("run `tinkertune prune plan` again and review the new plan",))
-            added, removed = P.drift((t.note_id for t in planned), (t.note_id for t in L.plan.targets))
-            if added or removed or doc.get("digest") != L.plan.digest:
-                raise RefusedError("the eligible set drifted from the plan file: added " + (", ".join(added) or "none") + "; removed " + (", ".join(removed) or "none"),
-                                   choices=("run `tinkertune prune plan` again and review the new plan",))
-            targets = L.plan.targets
-        else:
-            ids = list(note_ids or [])
-            if file:
-                ids += [line.strip() for line in Path(file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
-            targets = _explicit_targets(L, ids)
+        targets = _bind_targets(L, all_, plan_path, file, note_ids)
         _reverify_immunity(L, targets)
         ops = [Delete(t.ref, t.reason) for t in targets]
         known = {t.ref: t.note_id for t in targets}
@@ -198,40 +211,25 @@ def apply(ctx: typer.Context,
     today = date.today().isoformat()
     with s.locked():
         L = _load(s, allow_stale_snapshot)
-        if all_:
-            try:
-                doc = json.loads(Path(plan_path).read_text(encoding="utf-8"))
-                planned = P.targets_from_json(doc)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                raise UsageError(f"plan file {plan_path} is unreadable: {exc}") from exc
-            current_snaps = {snap["identity"]: snap["content_hash"] for snap in L.plan.snapshots}
-            changed = [snap["identity"] for snap in doc.get("snapshots", []) if current_snaps.get(snap["identity"]) != snap["content_hash"]] + \
-                      [i for i in current_snaps if i not in {snap["identity"] for snap in doc.get("snapshots", [])}]
-            if changed:
-                raise RefusedError("the snapshots have changed since the plan was written: " + ", ".join(sorted(changed)),
-                                   choices=("run `tinkertune prune plan` again and review the new plan",))
-            added, removed = P.drift((t.note_id for t in planned), (t.note_id for t in L.plan.targets))
-            if added or removed or doc.get("digest") != L.plan.digest:
-                raise RefusedError("the eligible set drifted from the plan file: added " + (", ".join(added) or "none") + "; removed " + (", ".join(removed) or "none"),
-                                   choices=("run `tinkertune prune plan` again and review the new plan",))
-            targets = L.plan.targets
-        else:
-            ids = list(note_ids or [])
-            if file:
-                ids += [line.strip() for line in Path(file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
-            targets = _explicit_targets(L, ids)
+        targets = _bind_targets(L, all_, plan_path, file, note_ids)
         _reverify_immunity(L, targets)
         ops = [Delete(t.ref, t.reason) for t in targets]
         known = {t.ref: t.note_id for t in targets}
         dumps = [P.predelete_dump(L.session.backend, t) for t in targets]
+        # Final review I2: §7.1 makes the pre-delete dump the thing that "eliminates
+        # dependency on the backend's retention window", and the prune skill promises it is
+        # on disk BEFORE anything is soft-deleted. Write the report with the dump now —
+        # Deleted/Refused still pending — and rewrite it with the outcome once `apply`
+        # returns (`write_markdown` overwrites the same day's file). If `apply` dies
+        # mid-batch, the notes it already deleted still have their paper trail.
+        pending = ["pending — the deletion batch has not returned yet; if this line survives, "
+                   "the run halted mid-batch and some of the notes above may already be deleted"]
+        _write_prune_report(L, today, pending, pending, dumps)
         L.session.renew_lock()
         report = L.session.backend.apply(ops, known, IndexObserver(L.session.index, {}))
         L.session.index.save()
-    sections = {"Deleted": [describe_line(r) for r in report if r.action == "deleted"],
-                "Refused": [describe_line(r) for r in report if r.action == "refused"],
-                "Pre-delete dump": [f"```json\n{json.dumps(d, indent=2, sort_keys=True, ensure_ascii=False)}\n```" for d in dumps],
-                "Guarantees": P.plan_sections(L.plan)["Guarantees"], "Notices": L.notices}
-    path = write_markdown(L.session.paths.reports_dir, "prune-report", today, "Prune report", sections)
+    path = _write_prune_report(L, today, [describe_line(r) for r in report if r.action == "deleted"],
+                               [describe_line(r) for r in report if r.action == "refused"], dumps)
     for r in report:
         typer.echo(describe_line(r))
     typer.echo(f"report: {path.relative_to(L.session.paths.state_root)}")
