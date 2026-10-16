@@ -1,0 +1,396 @@
+# Cycle 2 plan decisions (2026-10-16)
+
+Where the Cycle 2 spec (`docs/superpowers/specs/2026-10-16-tinkertune-cycle-2-spec.md`) left a
+choice, or where two spec statements needed reconciling, the implementation plan
+(`docs/superpowers/plans/2026-10-16-tinkertune-cycle-2.md`) decided here so every task could rely
+on one answer. This file is that record, copied from the plan's "Decisions this plan makes"
+section (D1–D15) plus three further decisions the plan makes later in its own text (D16–D19).
+
+Two of these are spec corrections, not mere implementation choices — **D7** and **D9** are marked
+below. The repository never writes to Trilium notes directly; the owner (or Claude with the
+Trilium MCP) mirrors those two corrections into the Trilium note *Specs → Cycle 2 → Iteration 2*.
+
+A second section below, "Controller rulings during execution (R1–R23)", records the deviations
+the controller ruled on while the plan was built — five of those also need the same Trilium
+mirror and are marked.
+
+## Plan decisions (D1–D19)
+
+### D1 — Container identity stays `<provider>:<containerId>`; the segment tuple is the claim key
+
+Serves spec §3.2, §5.7, §6.1, §6.2/§6.3. Cycle 1 §6.1 keys every container note on `provider` +
+`containerId`, and `find()` in both backends resolves containers that way. §3.2's "the container's
+identity is this segment tuple" is realised as: a generated container note carries `segments`
+(ordered multi-valued system label) and `depth`, and a rule's recomputed expansion **claims** a
+container note when the note's `segments` equals one of the expansion's segment tuples — never by
+comparing the flat rendered name. Editing `namePattern`/`tagPrefix` changes every tuple, so every
+previously generated note becomes unclaimed (prunable) exactly as §5.7 requires. Adoption
+(§6.2/§6.3) sets `segments`, `depth` and `~generatedBy` on the existing `mixxx:<id>` note.
+
+### D2 — `~generatedBy` and `~generatedCrate` are `Memberships` fields
+
+Serves Cycle 1 §4.2. Relations on content types are rendered only from `Memberships` ("memberships,
+not parents"). `Memberships` gains `generated_by: Ref | None` (relation `generatedBy`, target type
+`crate_rule`) and `generated_crates: tuple[Ref, ...]` (relation `generatedCrate`, target type
+`library_container`). `as_dict()` emits these two keys only when set, so the `system_hash` of every
+existing note is byte-identical to before and no spurious hand-edit detection fires on the owner's
+library.
+
+### D3 — `sync` carries apply-owned container metadata forward
+
+Serves `core/plan.py`'s `SetSystemAttributes` contract ("the complete desired system set; absent
+means remove"). `build_plan` copies `segments`, `depth`, `members`, `missing` and the
+`generated_by` membership from the *current* library-container record into the desired record,
+since `sync` cannot compute them. Only `crates apply` (and adoption) sets or changes them.
+
+### D4 — Projection reads track ids from the song note, formats from the snapshot
+
+Serves spec §6.3. A song's library rows are its `<adapter>TrackId` label values
+(`provider_id_labels(adapter)[0]`), intersected with rows present in the loaded library snapshots
+(whole library + every discovered crate). The MP3 preference uses the snapshot row's `filetype`; a
+stored id the snapshots no longer contain is skipped and counted as a "stale row" in the report.
+One id per song, always.
+
+### D5 — The evaluation universe is songs with snapshot presence
+
+Serves spec §7.2. For `crates plan|apply` a song is in the universe when it has at least one
+`wantedIn` or `playableIn` membership; for `prune` presence is recomputed from snapshots. `members`
+counts matching songs with a projectable row; `missing` counts matching songs without one.
+
+### D6 — Discovery is a manifest plus one snapshot per crate
+
+Serves spec §7.2 item 3. `fetch --role library` also runs `crate list` and writes
+`state/providers/<provider>/snapshots/crate-<id>.json` per crate and
+`state/providers/<provider>/snapshots/discovered.json`
+(`{"fetched_at", "crates": [{"id","name","track_count"}]}`). A container note whose `containerId`
+is absent from the latest manifest is a *vanished discovered container*. Planning reads only
+files, so the manifest is what makes "deleted in Mixxx by hand" decidable without a live call.
+
+### D7 — `status:` values are the state machine's states — **spec correction**
+
+Serves spec §4.1. §4.1 lists `declined` and `unmatched`, which are not states anywhere in
+TinkerTune; `core/state_machine.STATES` (`missing, sourced, acquired, imported, playable,
+unavailable`) is the authority (Cycle 1 §9.4). An unknown value is a parse error with a column.
+
+**Spec correction — mirror into the Trilium note *Specs → Cycle 2 → Iteration 2* (§4.1 `status:`
+values).**
+
+### D8 — Owner immunity = `Zone.OWNER` minus `status`, with "set" defined per type
+
+Serves `core/values.py`. `TOOL_WRITTEN_OWNER_ATTRIBUTES = frozenset({"status"})`. A value is "set"
+when it is not `None`, `""`, `[]`, and for a BOOLEAN not `False` — because `build_plan` writes
+`exclude: False` at song creation, so only `exclude: True` can prove owner authoring.
+`statusNote`/`recheckAfter` written through `tinkertune transition` are the owner's instruction
+executed by proxy and keep immunity, as the spec lists them. Note bodies are never an immunity
+marker.
+
+### D9 — Family naming details — **spec correction**
+
+Serves spec §5.6. The display form of a tag inside `{tags}` is the tag with `tagPrefix` removed and
+its first character upper-cased (`color/white` → `White`, matching every spec example).
+`{sizeWord}` uses `One`…`Twelve`, numeric beyond. When a family rule has no `namePattern`, the
+pattern defaults to `[crateName, "{tags}"]` (the smallest hierarchy that keeps every leaf under the
+rule's own name). Collision comparison is `" ".join(name.split()).casefold()`.
+
+**Spec correction — mirror into the Trilium note *Specs → Cycle 2 → Iteration 2* (§5.6 tag
+display, `{sizeWord}` words, default `namePattern`).**
+
+### D10 — Mutation verdicts are the adapter's job
+
+Serves spec §6.3/§9.3. `providers/interface.MutationFailed(ProviderError)` carries
+`committed: bool | None`, `backup`, `integrity`, `details`. The Mixxx adapter sets `committed=False`
+when the envelope has no `details["integrity"]` and either no `details["backup"]` or
+`details["backup"]` with `details["file_rollback"]`; `committed=True` when `details["integrity"]`
+is present; `committed=None` when the envelope is uninterpretable or carries `backup` with neither
+marker. `core/crates.py` turns `False` into exit 9 (reporting the backup if present) and
+`True`/`None` into exit 10. `core/` never parses an envelope.
+
+### D11 — Severity on validate findings
+
+Serves spec §10.2/§10.3. `core/validate.Finding` gains `severity: str` (`"finding"` | `"warning"` |
+`"info"`). Only `"finding"` rows make `validate` exit 4 or flag a song in
+`state/validate-findings.json`; warnings and info print and render in the widget. This is how
+§10.2/§10.3 ride on the existing suite without a parallel reporter.
+
+### D12 — `Delete` resolves by `known` first
+
+Serves spec §7.1/§7.4. `prune apply` passes `known={ref: note_id}` for every target, so a duplicate
+note sharing an identity can never be deleted in place of the one the plan named. The op is
+`Delete(ref, reason)`; the action is `"deleted"`.
+
+### D13 — Report files
+
+Serves spec §6.2/§7.4. Markdown reports are written by `core/report.write_markdown(reports_dir,
+name, today, sections)`; a same-day re-run overwrites, exactly as `sync` does today. `prune plan`
+writes `.md` and `.json` side by side.
+
+### D14 — Live Trilium delete semantics are verified, not assumed
+
+Serves spec §7.1. `tests/conformance/test_trilium_live.py` gains a check that
+`DELETE /etapi/notes/{id}` leaves the note retrievable as deleted (soft delete) rather than hard-
+purging it. It runs only with `TINKERTUNE_TEST_ETAPI_URL` and is the spec's open verification task.
+The pre-delete dump exists regardless of the answer.
+
+### D15 — An owner-placed child note blocks deletion
+
+Serves spec §7.3 (the attribute audit cannot see a child note). Trilium's note delete removes the
+whole subtree. Both backends refuse a `Delete` whose target has a child without
+`#tinkertuneSystem`, with detail `owner-placed child note <id>; not deleted`. `prune apply` reports
+every refused op and exits 8 if any deletion was refused.
+
+### D16 — Container selector resolution never consults the flat rendered name
+
+Serves spec §4.1, §6.2. A *quoted* selector matches a container whose leaf equals it exactly, or
+whose segments joined by `" / "` equal it exactly. An *unquoted* selector is
+`[<noun>/]<slug>[/<slug>…]`: the optional noun prefix (`crate/`, `playlist/`, `library/`) restricts
+the noun; the rest matches `slugify(leaf)` or `"/".join(slugify(s) for s in segments)`. The flat
+rendered Mixxx name is never consulted. `in:` and `--crate` both call the same `resolve`.
+
+### D17 — Discovered tags and in-leaf tags are ordered by `casefold` sort
+
+Serves spec §5.1. Deterministic across libraries and runs; `ownerTag` is excluded from
+`discover_tags`.
+
+### D18 — A snapshot must match its container record's `snapshotHash` before pruning or planning
+
+Serves `core/guards.py`. Before pruning (and before crate planning, wired into `crates apply`'s
+`prepare`), every loaded container snapshot that has a container record must match it:
+`record.attributes["snapshotHash"] == snap.content_hash`, otherwise `UsageError` (exit 2) "run
+`tinkertune sync` first" — a note `sync` would have identity-promoted must never look superseded.
+
+### D19 — A blocking expansion problem makes container claims undecidable
+
+Serves spec §5.7/§7.2. A blocking expansion problem (collision, ceiling, over-length, syntax) makes
+container claims undecidable, so `prune` refuses (exit 8) until the rules are fixed.
+
+## Controller rulings during execution (R1–R23)
+
+These are plan deviations the controller ruled on mid-execution — not choices the plan itself
+made, but corrections to the plan's own code or tests discovered while building against it. The
+numbering below is the controller's; R5 and R8 were not issued (no deviation was needed at those
+points).
+
+### R1 — Independence gate scope
+
+No provider name (`mixxx`/`spotify`/`rekordbox`) may appear in any non-comment, non-docstring text
+under `src/tinkertune/` outside `providers/`, including string literals, section headings and
+option help; no `trilium`/`obsidian`/`etapi` in `core/`; no `branch`/`clone` in `core/`. Plan text
+that says "Mixxx"/"the Mixxx database"/"mixxxlib" in such strings is written as "the library
+provider" (etc.) instead. Decided because the independence gate (§11.1) is a global constraint and
+`tests/test_independence.py` strips only comments/docstrings, while the plan's own given tests
+assert numbers and entities, not the word Mixxx. Costs if wrong: slightly more generic wording in a
+few user-facing messages. No spec change needed — this governs internal code strings, not the
+spec's own vocabulary (which may say Mixxx and Trilium freely, including in this docs task).
+
+### R2 — Adoption candidate detection vs. a claimed container — **spec deviation, mirror**
+
+In `core/crates.plan_crates` an adoption candidate is detected whenever a provider crate record
+with no `~generatedBy` has the crate's normalised name, regardless of whether a claimed container
+also exists (spec §6.2 "flags any crate … whose name matches"; a given test demands it). In
+`plan_writes` a claimed container (`membership.existing`) wins: "adopt" only when `existing` is
+`None` and a candidate exists; otherwise set/unchanged on the claimed container. `check_gates`
+still refuses an unauthorised candidate (§6.3 adoption gate; scoping never relaxes a guard).
+Decided because the spec's own wording ("flags any crate") does not carve out the claimed-container
+case, and a test requires the candidate to be reported either way. Costs if wrong: an owner holding
+both a claimed container and a same-named hand crate must pass `--adopt`, and the hand crate is
+reported but not written to.
+
+**Spec deviation — mirror into the Trilium note** (§6.2 adoption candidate reporting beside a
+claimed container).
+
+### R3 — Settle writes the Crates widget after the rule roll-up
+
+`settle()` applies the rule roll-up ops (`members`/`missing` + `~generatedCrate`) first, then
+re-lists `crate_rule` and `library_container` records and writes the Crates widget in a second
+`backend.apply`, so the widget carries this apply's counts (§8: widget shows per-crate and rule
+counts "as of the last crates apply"). Costs if wrong: one extra `apply` call per `crates apply`.
+No spec change needed — this is an implementation ordering detail that satisfies the existing §8
+text.
+
+### R4 — An undecidable criteria reference on the CLI is a refusal, not a usage error
+
+`cli/prune.load()` catches `CriteriaReferenceError` from `build_prune_plan` and raises
+`RefusedError` (exit 8) with the discovered-crate / Tag Mapping remedy — D19 says undecidable
+claims refuse. Costs if wrong: exit 8 instead of 2 on one error path. No spec change needed; this
+is consistent with D19, which is already a plan decision.
+
+### R6 — Task 23's live Trilium run is the owner's to execute
+
+The task delivers the test and the `docs/TRILIUM.md` heading with the live outcome marked
+"pending — owner runs `<command>`"; it is listed under "what I left out" at the end of that task's
+report. Needs a throwaway Trilium instance and token (§12 item 13). Costs if wrong: nothing merges
+unverified — the live suite already skips without the URL. No spec change needed.
+
+### R7 — A tool-owned child note (one carrying `~template`) never blocks or is touched by deletion — **spec deviation, mirror**
+
+The original design classified every child without `#tinkertuneSystem` as owner-placed; under
+`MULTI_PARENT` a container's member songs are cloned children, so that check's own
+`check_delete_container_never_touches_member_songs` test failed against it. The fix: a child note
+carrying a `~template` relation is a tool-owned clone — it never blocks deletion of its parent, and
+is never itself cascaded to. Decided because §7.1 limit 1 (container deletion never touches member
+songs) is binding, and the original design contradicted its own test. Costs if wrong: an owner note
+that carries a TinkerTune template under a tool note would not block deletion of its parent (it is
+not itself deleted while it has another parent).
+
+**Spec deviation — mirror into the Trilium note** (§7.1/§7.3: a `~template`-bearing child is
+tool-owned and never blocks or cascades on container deletion).
+
+### R9 — A naive snapshot staleness timestamp is treated as UTC, not local time
+
+`refuse_if_snapshot_stale` calls `.astimezone(utc)` on `source_mtime`, which silently reinterprets
+a naive datetime as local time. Fix: a naive `source_mtime` is treated as UTC
+(`replace(tzinfo=utc)`), and the aware-UTC contract is documented in the function's docstring.
+Decided because the fail-safe guard must not drift by the host's UTC offset; the real adapter
+always passes aware UTC, so behaviour there is unchanged. Costs if wrong: a caller passing a naive
+*local* time would be judged in UTC (the same magnitude of error as before, now at least
+documented). No spec change needed — an implementation-level timezone-handling detail.
+
+### R10 — `crates plan`'s `in:` reference to a generated container is a CLI usage error (exit 2) — **spec deviation, mirror**
+
+The crates skill's Hard Rule 4 says `crates plan` rejects a generated-container `in:` reference
+with exit 2, which the spec text attributes only to `validate` (exit 4). Ruling: the skill's text
+stands. `cli/crates.py` maps `CriteriaReferenceError` to `UsageError` (exit 2), and a given test
+asserts exactly that — consistent with §9.3 treating CLI criteria errors as usage errors and §10's
+"a reference that does not resolve is an error, never an empty result". The refusal message names
+the generated container and the Tag Mapping remedy. Costs if wrong: the skill names an exit code
+the spec export does not.
+
+**Spec deviation — mirror into the Trilium note** (§9.3/§10: `crates plan`'s own CLI reference
+check exits 2, distinct from `validate`'s exit 4).
+
+### R11 — Name-segment rendering substitutes all tokens in one pass
+
+`render_segments` previously chained `.replace()` for `{tags}`/`{sizeWord}`/`{size}`, so a tag
+display text containing a literal token was re-substituted. Fix: substitute all three tokens in ONE
+pass (a regex over the original segment template), never over already-substituted text; a
+regression test was added. Decided because pure, deterministic naming must not corrupt a name
+(§5.7's name validation assumes rendering is faithful). Costs if wrong: none beyond a regex in
+place of three replaces. No spec change needed.
+
+### R12 — `Named` gains an optional `generated_by` field for refusal messages
+
+`Named` gains `generated_by: str | None = None` (in `containers.py`, outside the original file
+list) so `IndexContext.build` can name the generating rule in the generated-container refusal
+message, as a given test requires. Additive, with a default, so an existing positional `Named(...)`
+call is unaffected. Costs if wrong: one extra field on a frozen dataclass. No spec change needed.
+
+### R13 — A loosened assertion against a fixture with a duplicate-id group
+
+A given test asserted a hand crate's members' `mixxxTrackId` values were exactly `["551","783"]`,
+but fixture row `783` is one of a three-row duplicate group (`783`/`817`/`981`), so that song
+carries all three ids. The assertion becomes: exactly two songs are in the hand crate, and
+`{"551","783"}` is a subset of their stored ids. Decided because the test's intent (the two tracks
+set on the crate map to two member songs) is preserved; the literal list was wrong against the
+fixture. Costs if wrong: a looser assertion on one CLI test. No spec change needed.
+
+### R14 — An empty-name finding does not discard a rule's other crates
+
+An empty-name finding does not discard the rule's other crates the way the ceiling/over-length
+problems do. Ruling stands as originally written. Every consumer gates on `Expansion.blocking()`
+before reading `.crates` (`plan_crates`: `chosen = ... if not expansion.blocking() else []`;
+`prune`'s `load()` refuses on `blocking()`; `validate` only reports problems), so partial output
+never reaches a write. Costs if wrong: a future consumer that forgets the gate could plan over a
+partially-expanded rule. No spec change needed.
+
+### R15 — Discovery excludes every enabled pair's library crate, not just the current pair's — **spec deviation, mirror**
+
+A pair's own library-root crate was appearing as "discovered" in a sibling pair's diff, because the
+diff computation excluded only the *current* pair's library id. Fix: a discovered container is a
+crate that NO enabled pair on that provider uses as its library container — the diff computation
+excludes every enabled pair's library container id from the discovered list, with a regression test
+covering two pairs on one provider using different library crates, in both processing orders.
+Decided because D6 defines discovered crates as the provider's crates beyond what pairs configure,
+and a pair-owned crate is never "discovered". Costs if wrong: a crate that is both a pair's library
+and wanted as a criteria primitive is still reachable through its pair identity, so nothing is
+lost.
+
+**Spec deviation — mirror into the Trilium note** (§7.2 item 3 / D6: discovery excludes every
+enabled pair's library container, not only the current pair's).
+
+### R16 — Deterministic tie-breaks for container-name collisions and multi-snapshot row data
+
+Two Important findings, both plan-mandated fixes: (a) `by_norm_name` silently picked an order-
+dependent winner when two unclaimed containers normalised to one name; (b) `rows_by_id` had
+undefined precedence when snapshots disagreed on a row's data. Fix: (a) `by_norm_name` is built
+over crate records sorted by identity (lowest identity wins), with a plan notice naming every other
+container that shares the name; (b) `rows_by_id` is first-snapshot-wins over `library_snaps` order
+(pair library, whole library, then manifest crates) via `setdefault`, documented in the docstring;
+tests cover both. Decided per the global constraint that planning is deterministic and pure over
+sorted collections. Costs if wrong: the notice wording; a crate-only snapshot can never override
+the canonical library row data. No spec change needed.
+
+### R17 — A disabled rule with no matching note is modelled with an additive fixture line
+
+A given CLI fixture created a generated container with `~generatedBy` pointing at a rule note that
+did not exist, and the fake backend correctly refuses a `Create` whose relation target does not
+resolve. Fix: one additive fixture line (a DISABLED "Retired" rule with harmless criteria); no
+assertion changed, and the container stays unclaimed because a disabled rule expands to nothing.
+Costs if wrong: none — the scenario the test models (a rule that was disabled) is in fact §7.2's own
+example. No spec change needed.
+
+### R18 — `prune apply` takes the lock before load/binding/immunity checks, not only around the delete — implementation/test-side, no spec change
+
+Review found `prune apply` ran `load()`, plan-binding and immunity re-verification *before* taking
+the lock; only the dump and delete were locked. Fix: a writing `prune apply` takes
+`session.locked()` immediately after `open_session` and performs load, binding checks, immunity
+re-verification, pre-delete dump and `backend.apply` all inside it (`load()` is split into
+`open_session` plus a session-taking loader so `prune plan` and `--dry-run` stay lock-free).
+Decided because §2.5 ("hold the library lock for their whole run") means the checks the lock
+protects must not run in an unlocked window. Costs if wrong: the lock is held a few hundred ms
+longer. This is an implementation correctness fix for an existing constraint (§2.5), not a spec
+change — no mirror needed.
+
+### R19 — `library-key-notation` is a warning, not a finding — implementation/test-side, no spec change
+
+The plan's `library-key-notation` check was severity "finding", but the Cycle 1 Mixxx fixture
+stores keys as `"Am"`, so every fetch→sync→validate test exited 4. Fix: `library-key-notation` is a
+WARNING (§10.2/§10.3 class: provider state), not a finding. A non-Camelot key notation is a provider
+preference, not corrupt data; §4.2 already degrades `key` comparisons on such values to UNKNOWN
+safely, and an exit-4 that persists until the owner changes a Mixxx preference would make `validate`
+useless as a gate. Costs if wrong: an owner whose library uses Open Key notation gets a
+printed/widget warning instead of exit 4. This changes a severity assignment within D11's own
+severity vocabulary (§10.2/§10.3), which the spec already leaves to the implementation — no mirror
+needed, though the owner should know `library-key-notation` is a warning, not a finding, which this
+decisions file now records.
+
+### R20 — Cycle 1's "clean library has no findings" tests now assert zero *blocking* findings — implementation/test-side, no spec change
+
+Two Cycle 1 tests asserted `checks == []`. Cycle 2 adds an unconditional `owner-immunity` info row
+(mandated, and the plan's own acceptance test expects it) and, on the fixture, a key-notation
+warning. The two tests now assert `VAL.blocking(checks) == []` and that every remaining row has
+severity info/warning — preserving the Cycle 1 intent ("a clean library produces no findings")
+under D11's definition of a finding. Costs if wrong: a Cycle 1 regression that surfaced only as a
+warning/info row would no longer fail those two tests (it would still print). No spec change
+needed — this is a test-assertion update to match D11's own severity model.
+
+### R21 — `_tag` test helper writes both `tag` and `ownerTag` — implementation/test-side, no spec change
+
+`tests/test_cli_crates.py`'s `_tag` helper wrote only the system `tag` label, which `build_plan`
+rewrites from Tag Mappings on every `sync`; since `settle` runs a sync, tag-keyed memberships
+vanished after the first apply. Fix: `_tag` writes BOTH `tag` (system; `discover_tags` scans system
+tags only, §5.1, and plan-only tests never sync) and `ownerTag` (criteria `tag:` matches `ownerTag`,
+§4.1, and owner tags survive sync — the owner's real manual-tagging path); `_tag(b, id)` with no
+tags clears both; the empty-crate-wipeout-gate test's untag loop selects songs by `tag` OR
+`ownerTag`. No `core/` change — system `tag` semantics are Cycle 1's and correct. Costs if wrong:
+the CLI tests model owner tags rather than mapping-derived tags; family discovery in a
+sync-then-plan flow would need real Tag Mappings. No spec change needed — this is a test-fixture
+fix, not a behaviour change.
+
+### R22 — `run_checks`'s Cycle 2 block stays inline for this cycle
+
+`run_checks` grew to ~200 lines with the Cycle 2 block (~80 lines, seven concerns) inline, as
+originally written. Ruling: real but structural; to be extracted into named helpers
+(`_cycle2_rule_findings` / `_cycle2_container_findings` / `_cycle2_library_findings`) in a future
+final-review fix wave, not this cycle. Decided because the behaviour is correct and tested, and a
+refactor now would churn a file no other Cycle 2 task touches. Costs if wrong: one larger future
+fix-wave diff. No spec change needed — purely a code-organisation deferral.
+
+### R23 — A mid-loop exit-10 apply report lists every write that ran before the halt
+
+On a mid-loop exit 10, the apply report's "Phase 1 — Crate writes" section read "nothing to write"
+because the CLI's exception handler copied only `.written`/`.restore_point` off the error.
+`UnsettledApplyError`/`ProviderError` raised by crate writes now also carry `.mutations` (the
+per-call lines so far), and the CLI copies them, so the report's Phase 1 lists every call that ran
+before the halt. Decided because Hard Rule 5 needs an accurate paper trail of what actually wrote
+before a halt. Costs if wrong: none beyond two attribute copies. No spec change needed —
+error-reporting fidelity, not new behaviour.

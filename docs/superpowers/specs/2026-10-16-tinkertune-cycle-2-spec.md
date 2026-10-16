@@ -520,3 +520,7 @@ The architecture test `tests/test_independence.py` enforces zero provider or bac
 11.  **Independence Gate:** Conformance of all `core/*.py` modules under `tests/test_independence.py`.
 12.  **Validation Suite Fixture Tests:** Asserting that every validation check defined in §10 (findings and warnings across crate rule schema, criteria references, generated crate structure, identity drift, and provider state) fires deterministically on crafted test fixtures ("a validate check nobody tests is a comment").
 13.  **ETAPI Soft-Delete Verification Test:** Integration test gated on `TINKERTUNE_TEST_ETAPI_URL` against a throwaway instance asserting that `DELETE /etapi/notes/{noteId}` routes through Trilium's soft-delete path (appearing in Show Deleted Notes with undelete capability and child note cascade) rather than executing an unrecoverable hard purge.
+
+## Plan decisions (2026-10-16)
+
+Implementation decisions and two corrections are recorded in `2026-10-16-cycle-2-plan-decisions.md`.

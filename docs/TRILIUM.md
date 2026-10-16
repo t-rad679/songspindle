@@ -32,14 +32,43 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
 
 1. Create an ETAPI token (Options → ETAPI), store it at `~/.config/tinkertune/etapi-token`.
 2. `tinkertune setup --parent <noteId> --etapi-url http://127.0.0.1:37840/etapi`
-3. Open the library note: it must show the dashboard with six text widgets — Burn-down,
-   Next up, Bundles, Last sync, Validation findings, Quick links. Before the first sync the
-   three derived ones show their empty states.
+3. Open the library note: it must show the dashboard with seven text widgets — Burn-down,
+   Next up, Bundles, Last sync, Validation findings, Quick links, Crates. Before the first
+   sync the derived ones show their empty states.
 4. Arrange widget layout and Table view columns once (§5.3: these are attachments/owner
    arrangement, never touched by the tool).
 5. Run `tinkertune setup --refresh-views` and confirm the arrangement from step 4 survived.
 6. Open the Pipeline: it is a Table ordered by tier then score. Column order and widths are
    yours to arrange once; `setup --refresh-views` never touches them.
+
+## The Crates widget and regenerated templates (Cycle 2 §3, §8)
+
+`setup --refresh-views` now also creates (or repairs, on a library predating Cycle 2) a
+seventh text widget, role `widget:crates`, title **Crates**. Like the other five tool-written
+text widgets it is a plain text note under the library note, rewritten in full on every
+`sync` and `crates apply` (never attachments/arrangement — that owner setup in step 4 above is
+untouched). It is rendered by `core/render.crates_html(rules, containers)` from the `crate_rule`
+and `library_container` records and shows, per rule and per generated crate, the counts
+`crates apply` last wrote: `members`/`missing` membership counts and the rule's generated-crate
+list, "as of the last crates apply" — a `crates plan` alone (no `--yes` apply) never touches it.
+
+Cycle 2 regenerated the Trilium note templates (`.venv/bin/python -m
+tinkertune.backends.trilium.templates --write`, per the global constraint that templates are
+files generated from `core/values.SCHEMA`) to add:
+
+- **`crate_rule`**: ordered multi-valued `namePattern` (one label per path segment, in order),
+  `tagSeparator`, `pathSeparator`.
+- **`library_container`**: multi-valued `segments` and single-valued `depth` (the claim key —
+  see decision D1), `members`/`missing` (membership counts written by `crates apply`, never by
+  `sync`), and the relations the Crates widget and `prune` read (`~generatedBy`,
+  `~generatedCrate`).
+- The uniform owner zone (`ownerTag`, `ownerRating`, `statusNote`, `recheckAfter`, `exclude`, …)
+  is now present on every content type's template (song, album, artist, source container,
+  library container) — decision D8's immunity audit reads these same labels on every type.
+
+These are files under `src/tinkertune/backends/trilium/templates/`, committed with the code
+that changed `core/values.SCHEMA`; `tests/test_templates.py` fails the build if they drift from
+the schema that generates them.
 
 ## Deletion semantics (Cycle 2 §7.1)
 

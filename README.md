@@ -59,8 +59,9 @@ a decision is an exit code plus the choices, printed to stderr.
 | 5 | the library is locked by another run |
 | 6 | the backend is unreachable or below its version floor |
 | 7 | a feature this command needs is unsupported by the active backend's capabilities |
-| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed, …) |
-| 9 | a provider error (a snapshot, a credential, or `mixxxlib` itself) |
+| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed, …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
+| 9 | a provider error (a snapshot, a credential, or `mixxxlib` itself), including a stale-snapshot refusal on `crates plan`/`apply` or `prune` |
+| 10 | partial `crates apply`: the library provider was mutated but the backend could not be settled afterward (`UnsettledApplyError`) — read the report named in the error before touching the library again |
 
 | Command | Writes? | What it does |
 |---|---|---|
@@ -75,6 +76,10 @@ a decision is an exit code plus the choices, printed to stderr.
 | `tinkertune transition NOTE STATUS --actor owner\|agent [...]` | yes | the one sanctioned owner-attribute write — the state machine |
 | `tinkertune unlock --force` | yes | clear a stale lock; never without the owner's say-so |
 | `tinkertune test [pytest args]` | no | run this package's own test suite |
+| `tinkertune crates plan [--rule R] [--crate C] [--allow-large-expansion] [--allow-stale-snapshot]` | no | evaluate every enabled crate rule over the library and report what `crates apply` would write |
+| `tinkertune crates apply [--rule R] [--crate C] [--adopt NAME \| --adopt-all] [--allow-empty-crates \| --allow-empty NAME] [--allow-large-expansion] [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | project every planned crate into the library provider, then re-fetch and sync so the backend reflects it |
+| `tinkertune prune plan [--allow-stale-snapshot]` | no | recompute identities across every snapshot and list what `prune apply` may delete |
+| `tinkertune prune apply (--all --plan PATH \| --file PATH \| NOTE_ID...) [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | delete eligible notes (songs first, then containers) with a pre-delete dump; `--all` is bound to a reviewed plan file by digest |
 
 ## The plugin
 
@@ -82,8 +87,19 @@ a decision is an exit code plus the choices, printed to stderr.
 claude plugin marketplace add ~/src/tinkertune
 ```
 
-installs the `tinkertune` plugin and its seven skills (`setup`, `fetch`, `sync`, `validate`,
-`status`, `research`, `import`) — see `skills/*/SKILL.md`.
+installs the `tinkertune` plugin and its nine skills (`setup`, `fetch`, `sync`, `validate`,
+`status`, `research`, `import`, `crates`, `prune`) — see `skills/*/SKILL.md`.
+
+## Cycle 2
+
+Cycle 2 adds rule-driven crate generation (`crates plan`/`apply`, automatic discovery of every
+crate in the provider, the `Delete` op and permissioned note pruning (`prune plan`/`apply`),
+library-only song identity on `key:<norm_key>` in place of `mixxx:<id>`, the Cycle 2 validate
+checks, the Crates dashboard widget, and the `crates`/`prune` skills. The full design is
+`docs/superpowers/specs/2026-10-16-tinkertune-cycle-2-spec.md`; the implementation decisions
+(and two spec corrections) it rests on are `docs/superpowers/specs/2026-10-16-cycle-2-plan-decisions.md`.
+Moving an existing library's song identity onto the new `key:` form is a supported, owner-run
+procedure — see `docs/MIGRATION-2026-10-cycle-2.md`.
 
 ## Testing
 
@@ -110,6 +126,12 @@ set.
 ## Further reading
 
 - `docs/superpowers/specs/2026-10-09-tinkertune-design-spec.md` — the full design spec.
+- `docs/superpowers/specs/2026-10-16-tinkertune-cycle-2-spec.md` — the Cycle 2 design spec
+  (crates, pruning, identity migration).
+- `docs/superpowers/specs/2026-10-16-cycle-2-plan-decisions.md` — Cycle 2's implementation
+  decisions and the two spec corrections they carry.
+- `docs/MIGRATION-2026-10-cycle-2.md` — the owner-run runbook for moving library-only song
+  identity onto `key:<norm_key>`.
 - `docs/TRILIUM.md` — the dashboard: what is proven against a real Trilium, what is still an
   open manual checklist item, and how a library built before the render-note JSX sandbox fix
   is migrated to today's tool-written widgets.
