@@ -151,3 +151,33 @@ def test_load_library_snapshots_reads_pair_whole_and_manifest(tmp_path):
         write_snapshot(paths.snapshot_path("mixxx", noun, cid), f"mixxx:{noun}:{cid}", [], extra_meta={"container_name": cid, "role": "library"})
     snaps = K.load_library_snapshots(paths, pair, {"crates": [{"id": "1"}, {"id": "2"}, {"id": "3"}]})
     assert [s.identity for s in snaps] == ["mixxx:1", "mixxx:*", "mixxx:2"], "pair library first, whole library, then manifest crates; crate 3 has no snapshot and is skipped with a notice"
+
+
+def test_adoption_candidate_is_deterministic_and_rivals_are_noted():
+    """R16a: two unclaimed hand-made containers that normalise to the same name must not
+    yield an order-dependent winner, and the loser must not simply vanish."""
+    seven = _container(HAND, "White Bass")
+    eight = _container(Ref("library_container", "mixxx:8"), "white   BASS", cid="8")
+    base = [_container(LIB, "Mixxx library", "library", cid="*")]
+
+    plan_a = K.plan_crates(_inputs(containers=base + [seven, eight]))
+    plan_b = K.plan_crates(_inputs(containers=base + [eight, seven]))
+
+    for plan in (plan_a, plan_b):
+        assert [a.record.identity for a in plan.adoption] == ["mixxx:7"], "the lowest identity is always the candidate, regardless of container order"
+        assert any("mixxx:7" in n and "mixxx:8" in n and "White Bass" in n for n in plan.notices), "the ignored rival is named in a notice"
+
+
+def test_rows_by_id_first_snapshot_wins_on_conflicting_filetype():
+    """R16b: when two snapshots disagree about the same row id's filetype, the snapshot
+    earlier in `library_snaps` order (pair library, then whole library, then manifest
+    crates) decides — never an unspecified dict-iteration order."""
+    mp3_snap = _snap("mixxx:*", "*", "Mixxx library", [_row(2, "mp3")], noun="library")
+    flac_snap = _snap("mixxx:40", "40", "Flac Crate", [_row(2, "flac")])
+    song = _song("isrc:X", [2], ["color/white"])
+
+    mp3_first = K.plan_crates(_inputs(songs=[song], library_snaps=[mp3_snap, flac_snap]))
+    flac_first = K.plan_crates(_inputs(songs=[song], library_snaps=[flac_snap, mp3_snap]))
+
+    assert mp3_first.memberships[0].flac_only == 0, "the earlier (mp3) snapshot's view of row 2 wins"
+    assert flac_first.memberships[0].flac_only == 1, "the earlier (flac) snapshot's view of row 2 wins"

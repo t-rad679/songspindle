@@ -4,15 +4,13 @@ Pure over records and snapshot files; the CLI runs the guards and the adapter.""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
 
 from tinkertune.config.records import ContainerRef, PairConfig
 from tinkertune.core import criteria as C
 from tinkertune.core import family as F
 from tinkertune.core.containers import ContainerResolver, Named
 from tinkertune.core.diff import ContainerSnap, load_container
-from tinkertune.core.records import Record, Ref
+from tinkertune.core.records import Record
 from tinkertune.core.values import provider_id_labels
 from tinkertune.state.paths import StatePaths
 
@@ -78,6 +76,9 @@ class CratePlan:
     stranded_containers: list[Record]
     rollups: dict[str, tuple[int, int]]
     scoped_rules: frozenset[str]
+    # `plan_crates` pre-populates this with its own planning-time notices (currently:
+    # adoption-candidate rivalry, R16a). A caller (the CLI) that adds its own notices
+    # (e.g. skipped manifest crates) must EXTEND this list, never overwrite it.
     notices: list[str] = field(default_factory=list)
 
     def blocking_problems(self) -> list[F.ExpansionProblem]:
@@ -159,18 +160,42 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
     scoped_rules = frozenset() if inp.crate_filter else frozenset(c.rule for c in chosen)
     resolver = ContainerResolver.from_records(inp.containers)
     ctx = C.IndexContext.build(resolver, [c.criteria for c in all_crates])          # raises CriteriaReferenceError (§10)
-    rows_by_id: dict[str, dict] = {str(r["provider_item_id"]): r for snap in inp.library_snaps for r in snap.records}
+    # Ruling R16b: when snapshots disagree about the same row id (stale data, a crate
+    # snapshot fetched at a different time than the whole-library one), the FIRST
+    # snapshot in `inp.library_snaps` order wins — that order is pair library, then the
+    # whole-library snapshot, then every manifest crate (`load_library_snapshots`'s own
+    # order), so `setdefault` here never lets a later, lower-priority snapshot overwrite
+    # an earlier one's view of a row.
+    rows_by_id: dict[str, dict] = {}
+    for snap in inp.library_snaps:
+        for r in snap.records:
+            rows_by_id.setdefault(str(r["provider_item_id"]), r)
     snap_rows = {snap.identity: sorted({str(r["provider_item_id"]) for r in snap.records}, key=_numeric) for snap in inp.library_snaps}
     track_label = provider_id_labels(inp.adapter)[0]
     crate_records = [r for r in inp.containers if _is_crate_record(r, inp.provider)]
     by_claim = {(r.memberships.generated_by.identity, tuple(str(s) for s in (r.attributes.get("segments") or ()))): r
                 for r in crate_records if r.memberships.generated_by is not None}
-    by_norm_name = {F.normalized_name(str(r.attributes.get("containerName") or r.title)): r
-                    for r in crate_records if r.memberships.generated_by is None}
+    # Ruling R16a: an adoption candidate is picked deterministically — among unclaimed
+    # crate-noun containers that normalise to the same name, the LOWEST identity is the
+    # candidate; every other such container is a "rival" and is surfaced in a notice
+    # rather than silently dropped (and silently order-dependent).
+    by_norm_name: dict[str, Record] = {}
+    norm_rivals: dict[str, list[Record]] = {}
+    for r in sorted((r for r in crate_records if r.memberships.generated_by is None), key=lambda r: r.identity):
+        key = F.normalized_name(str(r.attributes.get("containerName") or r.title))
+        if key in by_norm_name:
+            norm_rivals.setdefault(key, []).append(r)
+        else:
+            by_norm_name[key] = r
+
+    def _list_join(items: list[str]) -> str:
+        return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
     memberships: list[CrateMembership] = []
     adoption: list[AdoptionCandidate] = []
     wipeouts: list[Wipeout] = []
+    notices: list[str] = []
+    notified_keys: set[str] = set()
     rollup_members: dict[str, set[str]] = {}
     rollup_missing: dict[str, set[str]] = {}
     for crate in chosen:
@@ -195,11 +220,19 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
         # matching crate-noun container lacking ~generatedBy, even when this crate also
         # already has a claimed container. The claimed container still wins for the
         # wipeout/current-rows target (`target = existing or candidate`).
-        candidate = by_norm_name.get(F.normalized_name(crate.name))
+        name_key = F.normalized_name(crate.name)
+        candidate = by_norm_name.get(name_key)
         target = existing or candidate
         current = snap_rows.get(target.identity, []) if target is not None else []
         if candidate is not None:
             adoption.append(AdoptionCandidate(crate, candidate, len(snap_rows.get(candidate.identity, []))))
+            rivals = norm_rivals.get(name_key, [])
+            if rivals and name_key not in notified_keys:
+                notified_keys.add(name_key)
+                candidate_id, rival_ids = candidate.identity, [r.identity for r in rivals]
+                notices.append(f"adoption: containers {_list_join([candidate_id, *rival_ids])} both match crate {crate.name!r}; "
+                              f"{candidate_id} is the candidate, {_list_join(rival_ids)} "
+                              f"{'is' if len(rival_ids) == 1 else 'are'} ignored (rename one of them in the library provider)")
         if target is not None and current and not ids:
             wipeouts.append(Wipeout(crate, target, len(current)))
         memberships.append(CrateMembership(crate, members, missing, sorted(set(ids), key=_numeric), unknown, stale, suppressed, flac_only,
@@ -210,7 +243,7 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
     stranded_containers = sorted((r for (rule, segs), r in by_claim.items() if (rule, segs) not in claimed_keys), key=lambda r: r.identity)
     stranded_crates = [r for r in stranded_containers if str(r.attributes.get("containerId")) in inp.manifest_crate_ids]
     rollups = {rule: (len(rollup_members[rule]), len(rollup_missing[rule])) for rule in sorted(rollup_members)}
-    return CratePlan(expansion, memberships, adoption, wipeouts, stranded_crates, stranded_containers, rollups, scoped_rules)
+    return CratePlan(expansion, memberships, adoption, wipeouts, stranded_crates, stranded_containers, rollups, scoped_rules, notices)
 
 
 def summary_table(plan: CratePlan) -> list[str]:
