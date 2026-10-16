@@ -789,7 +789,8 @@ class FakeBackend(StorageBackend):
             p = self._new("Pipeline", lib.note_id)
         self.roles["pipeline"] = p.note_id
         for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles"),
-                            ("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links")):
+                            ("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links"),
+                            ("widget:crates", "Crates")):
             n = self._new(title, lib.note_id, content="<p>not yet</p>")
             self._set_label(n, V.SYSTEM_LABEL, "")
             self.roles[role] = n.note_id

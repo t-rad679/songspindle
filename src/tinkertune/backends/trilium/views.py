@@ -6,7 +6,7 @@ from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium import templates as T
 from tinkertune.config.titles import canonical_config_titles
-from tinkertune.core.render import bundles_html, burn_down_html, next_up_html
+from tinkertune.core.render import bundles_html, burn_down_html, crates_html, next_up_html
 from tinkertune.errors import NoLibraryError
 
 
@@ -81,7 +81,8 @@ def widget_contents(b, roles: dict[str, str]) -> dict[str, str]:
     songs = b.list("song")
     albums = b.list("album")
     return {"widget:burnDown": burn_down_html(songs), "widget:nextUp": next_up_html(songs),
-            "widget:bundles": bundles_html(albums, songs), "widget:quickLinks": quick_links_html(roles)}
+            "widget:bundles": bundles_html(albums, songs), "widget:quickLinks": quick_links_html(roles),
+            "widget:crates": crates_html(b.list("crate_rule"), b.list("library_container"))}
 
 
 def _existing_library_root(b, parent_id: str) -> str | None:
@@ -182,6 +183,12 @@ def _refresh_templates(b, roles: dict[str, str]) -> list[str]:
 def refresh(b) -> list[str]:
     """Recreate tool-owned labels (never notes the owner arranged); return the roles touched."""
     touched: list[str] = []
+    roles = b._load_roles(b.c.get_note(b.library_id))
+    b.roles = roles
+    for role, title in S.TEXT_WIDGETS.items():                     # a library that predates a widget's role gets it created here
+        if role not in roles:
+            _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content="<p>Run <code>tinkertune sync</code>.</p>")
+            touched.append(role)
     roles = b._load_roles(b.c.get_note(b.library_id))
     b.roles = roles
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():

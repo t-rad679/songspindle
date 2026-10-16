@@ -56,6 +56,8 @@ def test_sync_twice_second_applies_nothing(project):
     assert b.read_system_note(LIBRARY_REF, "Burn-down") == burn_down_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Next up") == next_up_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Bundles") == bundles_html(albums, songs)
+    from tinkertune.core.render import crates_html
+    assert b.read_system_note(LIBRARY_REF, "Crates") == crates_html(b.list("crate_rule"), b.list("library_container"))
     before = {t: b.read_system_note(LIBRARY_REF, t) for t in ("Burn-down", "Next up", "Bundles")}
     code, out, err = run(["sync"], project)
     assert code == 0, err
