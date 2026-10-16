@@ -25,6 +25,10 @@ def test_rule_spec_defaults_and_identity():
     missing = F.rule_spec(_rule(criteria="tag:x"))
     assert not missing.has_crate_name and missing.identity == "untitled" and missing.enabled is False
     assert F.rule_spec(_rule(crateName="Odd", enabled=True, unreadable=("enabled",))).enabled is False
+    # Final review M4: a single-valued multi-value attribute reads back as a plain string;
+    # it is one name segment, not one segment per character.
+    bare = F.rule_spec(_rule(crateName="Bare", family="combinations", tagPrefix="color/", enabled=True, namePattern="{tags}"))
+    assert bare.name_pattern == ("{tags}",)
 
 
 def test_rule_specs_sorted_by_identity():
