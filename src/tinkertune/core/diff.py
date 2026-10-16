@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tinkertune.core.bindings import BindingSet
-from tinkertune.core.match import DiffResult, LibraryGroup, LogicalTrack, collapse_source, compute_diff, group_library, record_norm
+from tinkertune.core.match import DiffResult, LibraryGroup, LogicalTrack, collapse_source, compute_diff, group_library, identity_of, record_norm
 from tinkertune.core.score import (SignalIndex, affinity_points, artist_affinity_table, artist_display_names, available_signals,
                                    order_key, recency_percentiles, score_track)
 from tinkertune.errors import UsageError
@@ -61,46 +61,6 @@ def load_signals(paths: StatePaths, provider: str) -> tuple[dict[str, list[dict]
 
 def _lib_view(r: dict[str, Any]) -> dict[str, Any]:
     return {k: r.get(k) for k in ("provider_item_id", "local_path", "filetype", "bpm", "key", "added_at", "title")}
-
-
-# Owner decision, 2026-10-14: when one recording is held as several library rows
-# (the same release ripped to more than one format), the row whose id becomes the
-# song's identity is the MP3. The reason is downstream hardware, not audio quality:
-# some Pioneer CDJs cannot play FLAC, so the MP3 is the copy that is certain to be
-# playable everywhere the owner takes the library. The owner is open to revisiting
-# this if a reason appears — change `_FORMAT_RANK` and nothing else.
-#
-# Why identity and not just a display preference: `lib_entry` derives a library-only
-# song's identity from the lowest item id IN THE GROUP AS THIS PAIR'S LIBRARY
-# CONTAINER SEES IT. Two pairs whose library containers hold different subsets of a
-# duplicate group therefore pick different ids and create two notes for one
-# recording — observed on the owner's library as 52 duplicate song notes across a
-# whole-library pair and a crate pair (118 flac/mp3 duplicate groups, 63 of them
-# split by the crate). Ranking the format first makes the choice depend on the row
-# rather than on which rows the container happens to hold, which is what makes the
-# two pairs agree.
-#
-# This is a narrowing of the arbitrariness in Ruling 150, not a removal of it: a
-# group with no MP3, or several MP3s split across containers, is still resolved by
-# lowest id and can still disagree across pairs. A structural fix would key
-# library-only identity on something container-independent (the `key:<norm_key>`
-# rung already exists for exactly this shape). Deliberately not done here.
-_FORMAT_RANK = {"mp3": 0}
-_FORMAT_RANK_DEFAULT = 1
-
-
-def _identity_item_id(g: "LibraryGroup") -> str:
-    """The item id that represents this duplicate group, preferring MP3 (see above),
-    then the same numeric-before-text ordering `library_item_ids` uses. Membership
-    order itself is deliberately left alone: reordering `library_item_ids` would
-    churn `mixxxTrackId` and the system-attribute hash on every existing note."""
-    fmt = {str(x.get("provider_item_id")): (x.get("filetype") or "").lower() for x in g.records}
-
-    def key(v: str) -> tuple[int, int, object]:
-        rank = _FORMAT_RANK.get(fmt.get(v, ""), _FORMAT_RANK_DEFAULT)
-        return (rank, 0, int(v)) if v.isdigit() else (rank, 1, v)
-
-    return min(g.item_ids, key=key)
 
 
 @dataclass
@@ -212,10 +172,14 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
     songs.sort(key=lambda e: order_key(e["score"]["score"], e["score"]["tier"], e["isrc"], e["identity"]))
 
     def lib_entry(g: LibraryGroup, excluded_flag: bool = False) -> dict[str, Any]:
+        # Cycle 2 §7.5: library-only identity is the recording's norm_key — the same rung
+        # a source track without an ISRC gets — so it no longer depends on which row, or
+        # which container, the diff happens to see. The MP3 preference that used to live
+        # here is now a projection rule in core/crates.py (§6.3), where it belongs.
         r = g.retained
         ids = sorted(g.item_ids, key=lambda v: (0, int(v)) if v.isdigit() else (1, v))
         recs = [_lib_view(x) for x in g.records]
-        return {"identity": f"{library.provider}:{_identity_item_id(g)}", "isrc": None, "norm_key": g.norm_key, "title": g.title,
+        return {"identity": identity_of(None, g.norm_key), "isrc": None, "norm_key": g.norm_key, "title": g.title,
                 "artists": [{"name": a.get("name"), "provider_artist_id": a.get("provider_artist_id")} for a in (r.get("artists") or [])],
                 "album": r.get("album"), "duration_ms": r.get("duration_ms"), "added_at": r.get("added_at"), "position": None,
                 "provider": library.provider, "provider_item_ids": [], "library_item_ids": ids, "library_records": recs,
