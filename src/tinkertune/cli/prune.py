@@ -74,7 +74,7 @@ def _load(s: Session, allow_stale_snapshot: bool) -> Loaded:
                 if notice:
                     notices.append(notice)
     for snap in snaps:
-        guards.refuse_if_library_root_unavailable(snap)
+        guards.refuse_if_library_root_unavailable(snap, "plan")
     guards.refuse_if_backend_unsynced(snaps, records["source_container"] + records["library_container"])
     if manifest_ids is None:
         notices.append("no discovery manifest; vanished-container detection is off until `tinkertune fetch` runs")

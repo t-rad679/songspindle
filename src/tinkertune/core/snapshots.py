@@ -20,12 +20,13 @@ def load_all_snapshots(paths: StatePaths, config: LibraryConfig, source_containe
         ident = f"{ref.provider.name}:{ref.container_id}"
         if ident in seen:
             return
+        # Final review M3: mark the identity seen BEFORE the load, so a container two pairs
+        # share whose snapshot file is absent is reported once, not once per pair.
+        seen.add(ident)
         try:
             snaps.append(load_container(paths, ref, role, tags, is_pair_source))
         except UsageError:
             missing.append(ident)
-            return
-        seen.add(ident)
 
     for pair in config.enabled_pairs():
         for w in wanted_containers(config, pair, source_containers):

@@ -44,7 +44,7 @@ def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_e
     containers = s.backend.list("source_container") + s.backend.list("library_container")
     mtime = adapter.source_mtime()
     for snap in snaps:
-        guards.refuse_if_library_root_unavailable(snap)
+        guards.refuse_if_library_root_unavailable(snap, "plan")
         notice = guards.refuse_if_snapshot_stale(snap, mtime, allow_stale_snapshot)
         if notice:
             notices.append(notice)
@@ -130,7 +130,7 @@ def apply(ctx: typer.Context,
     with p.session.locked():
         outcome = K.WriteOutcome([], [], [], None, False)
         try:
-            outcome = K.write_crates(p.plan, flags, p.adapter)
+            outcome = K.write_crates(p.plan, flags, p.adapter, renew=p.session.renew_lock)
             for line in outcome.mutations:
                 typer.echo(f"  {line}")
             settled = K.settle(p.session, p.pair, p.adapter, p.plan, outcome, typer.echo)

@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # pragma: no cover
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
-def refuse_if_library_root_unavailable(snap: "ContainerSnap") -> None:
+def refuse_if_library_root_unavailable(snap: "ContainerSnap", command: str = "sync") -> None:
     """The hard requirement behind Task 20: a Mixxx (or any other) library root that is
     unmounted reports every track path missing, which is indistinguishable from the owner
     having deleted their entire library — the adapter (Task 15/18) was changed to emit the
@@ -38,9 +38,12 @@ def refuse_if_library_root_unavailable(snap: "ContainerSnap") -> None:
         code = w.get("code") if isinstance(w, dict) else None
         if code == "library_root_unavailable":
             message = w.get("message", "library_root_unavailable") if isinstance(w, dict) else "library_root_unavailable"
+            # Final review M1: §2.6 — every refusal names the right remedy. `command` is the
+            # command being refused ("sync", "plan"), so a `crates`/`prune` caller does not
+            # get sent to retry `sync`.
             raise ProviderError(
-                f"refusing to sync: {snap.role} container {snap.identity} reports library_root_unavailable "
-                f"({message}); mount the library root and run `tinkertune fetch` again before retrying sync"
+                f"refusing to {command}: {snap.role} container {snap.identity} reports library_root_unavailable "
+                f"({message}); mount the library root and run `tinkertune fetch` again before retrying {command}"
             )
 
 

@@ -51,7 +51,10 @@ def rule_spec(record: Record) -> RuleSpec:
     has_name = isinstance(name, str) and bool(name.strip())
     identity = name.strip() if has_name else record.title
     family = a.get("family") or None
-    pattern = tuple(str(p) for p in (a.get("namePattern") or ())) or ((identity, "{tags}") if family else (identity,))
+    # Final review M4: a bare-string `namePattern` is one segment, not one segment per
+    # character — a single-valued multi-value attribute reads back as a plain string.
+    raw = a.get("namePattern") or ()
+    pattern = tuple(str(p) for p in ((raw,) if isinstance(raw, str) else raw)) or ((identity, "{tags}") if family else (identity,))
     enabled = False if "enabled" in record.unreadable else bool(a.get("enabled", False))
     return RuleSpec(identity=identity, note_id=record.note_id, title=record.title, enabled=enabled, has_crate_name=has_name,
                     criteria=(a.get("criteria") or None), family=family, tag_prefix=(a.get("tagPrefix") or None),

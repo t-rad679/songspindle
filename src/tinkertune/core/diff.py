@@ -101,7 +101,7 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
     discovered = list(discovered)
     member_rows = {snap.identity: {str(r["provider_item_id"]) for r in snap.records} for snap in discovered}
 
-    def playable(lib_ids: list[str]) -> list[str]:
+    def _playable_in(lib_ids: list[str]) -> list[str]:
         if not lib_ids:
             return []
         ids = set(lib_ids)
@@ -157,7 +157,7 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
             "artists": [{"name": a.get("name"), "provider_artist_id": a.get("provider_artist_id")} for a in (r.get("artists") or [])],
             "album": r.get("album"), "duration_ms": r.get("duration_ms"), "added_at": earliest.get(t.identity), "position": w.position,
             "provider": t.provider, "provider_item_ids": list(t.provider_item_ids), "library_item_ids": list(lib_ids), "library_records": recs,
-            "wanted_in": list(dict.fromkeys(w.containers)), "playable_in": playable(lib_ids), "direction": direction, "via": via,
+            "wanted_in": list(dict.fromkeys(w.containers)), "playable_in": _playable_in(lib_ids), "direction": direction, "via": via,
             "tags": sorted(w.tags), "score": score, "excluded": excluded_flag,
             "bpm": next((x["bpm"] for x in recs if x.get("bpm")), None), "key": next((x["key"] for x in recs if x.get("key")), None),
         }
@@ -183,7 +183,7 @@ def compute_pair_diff(pair_id: str, wanted: list[ContainerSnap], library: Contai
                 "artists": [{"name": a.get("name"), "provider_artist_id": a.get("provider_artist_id")} for a in (r.get("artists") or [])],
                 "album": r.get("album"), "duration_ms": r.get("duration_ms"), "added_at": r.get("added_at"), "position": None,
                 "provider": library.provider, "provider_item_ids": [], "library_item_ids": ids, "library_records": recs,
-                "wanted_in": [], "playable_in": playable(ids), "direction": "library_only", "via": "", "tags": [], "score": None,
+                "wanted_in": [], "playable_in": _playable_in(ids), "direction": "library_only", "via": "", "tags": [], "score": None,
                 "excluded": excluded_flag, "bpm": next((x["bpm"] for x in recs if x.get("bpm")), None), "key": next((x["key"] for x in recs if x.get("key")), None)}
     # Fix round 1: both halves of the library-only tail are deterministic on their
     # own (library_only and excluded_library are each built from the same sorted

@@ -158,7 +158,7 @@ def test_apply_writes_settles_and_converges(project, monkeypatch):
     monkeypatch.setenv("MIXXXLIB_FAKE_LOG", str(project / "mixxxlib.log"))
     code, out, err = run(["crates", "apply", "--yes"], project)
     assert code == 0, err
-    assert "Phase 1" in out or "create 'White Bass'" in out
+    assert "create 'White Bass'" in out
     state = _mixxx_state(project)
     crate = next(c for c in state["crates"].values() if c["name"] == "White Bass")
     assert len(crate["tracks"]) == 3

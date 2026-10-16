@@ -368,9 +368,15 @@ def plan_writes(plan: CratePlan, flags: ApplyFlags) -> list[CrateWrite]:
     return out
 
 
-def write_crates(plan: CratePlan, flags: ApplyFlags, adapter: Adapter, noun: str = "crate") -> WriteOutcome:
+def write_crates(plan: CratePlan, flags: ApplyFlags, adapter: Adapter, noun: str = "crate",
+                 renew: "Callable[[], None]" = lambda: None) -> WriteOutcome:
     """§6.3 interim per-crate loop: `create` then `set-tracks`, one crate at a time, each an
-    absolute write. The first mutation's backup is the apply-level restore point."""
+    absolute write. The first mutation's backup is the apply-level restore point.
+
+    Final review M8: `renew` is called once per crate so the write loop keeps the library
+    lock alive — 64 crates x 2 mutations, each taking a full backup of a large provider
+    store, is the one place a run could approach the 3600 s TTL. `settle` renews per phase;
+    this loop used not to renew at all."""
     writes = plan_writes(plan, flags)
     out = WriteOutcome(writes, [], [], None, flags.dry_run)
 
@@ -383,6 +389,8 @@ def write_crates(plan: CratePlan, flags: ApplyFlags, adapter: Adapter, noun: str
 
     for w in writes:
         name = w.membership.crate.name
+        if not flags.dry_run:
+            renew()
         try:
             if w.action == "create":
                 if flags.dry_run:
