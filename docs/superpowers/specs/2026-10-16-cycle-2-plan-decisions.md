@@ -340,7 +340,7 @@ protects must not run in an unlocked window. Costs if wrong: the lock is held a 
 longer. This is an implementation correctness fix for an existing constraint (§2.5), not a spec
 change — no mirror needed.
 
-### R19 — `library-key-notation` is a warning, not a finding — implementation/test-side, no spec change
+### R19 — `library-key-notation` is a warning, not a finding — **spec deviation, mirror**
 
 The plan's `library-key-notation` check was severity "finding", but the Cycle 1 Mixxx fixture
 stores keys as `"Am"`, so every fetch→sync→validate test exited 4. Fix: `library-key-notation` is a
@@ -348,10 +348,10 @@ WARNING (§10.2/§10.3 class: provider state), not a finding. A non-Camelot key 
 preference, not corrupt data; §4.2 already degrades `key` comparisons on such values to UNKNOWN
 safely, and an exit-4 that persists until the owner changes a Mixxx preference would make `validate`
 useless as a gate. Costs if wrong: an owner whose library uses Open Key notation gets a
-printed/widget warning instead of exit 4. This changes a severity assignment within D11's own
-severity vocabulary (§10.2/§10.3), which the spec already leaves to the implementation — no mirror
-needed, though the owner should know `library-key-notation` is a warning, not a finding, which this
-decisions file now records.
+printed/widget warning instead of exit 4.
+
+**Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§10 validation
+suite: `library-key-notation`'s severity is a warning, not a finding).
 
 ### R20 — Cycle 1's "clean library has no findings" tests now assert zero *blocking* findings — implementation/test-side, no spec change
 
@@ -394,3 +394,10 @@ per-call lines so far), and the CLI copies them, so the report's Phase 1 lists e
 before the halt. Decided because Hard Rule 5 needs an accurate paper trail of what actually wrote
 before a halt. Costs if wrong: none beyond two attribute copies. No spec change needed —
 error-reporting fidelity, not new behaviour.
+
+## Note on this task's own README edit
+
+While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
+cover the Cycle 2 refusal/provider-error classes those codes now also carry, beyond the brief's
+instruction to only "extend the exit-code table with 10". See `task-24-report.md`'s Concerns
+section for the rationale; nothing here depends on it, flagged for visibility only.
