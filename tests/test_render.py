@@ -86,3 +86,15 @@ def test_crates_html_groups_by_rule_and_is_deterministic():
     assert html.index("Fast") < html.index("Mana") and "bpm >= 140" in html and "combinations over color/ (sizes 1..2)" in html
     assert "World Bass" not in html and "<td>3</td><td>1</td>" in html and 'href="#root/n40"' in html
     assert crates_html([], []) == "<p>No generated crates. Add a Crate Rule under TINKERTUNE/Crate Rules and run <code>tinkertune crates apply</code>.</p>"
+
+
+def test_crates_html_escapes_lt_in_criteria_but_not_gte():
+    from tinkertune.core.records import Memberships, Record, Ref
+    from tinkertune.core.render import crates_html
+    rule = Record("crate_rule", "Slow", "r3", "Slow", {"crateName": "Slow", "criteria": "bpm < 120 AND tag:a"})
+    c = Record("library_container", "mixxx:42", "n42", "Slow", {"containerName": "Slow", "segments": ["Slow"], "members": 1, "missing": 0},
+               Memberships(generated_by=Ref("crate_rule", "Slow")))
+    html = crates_html([rule], [c])
+    assert "bpm &lt; 120 AND tag:a" in html
+    code_cell = html[html.index("<code>"):html.index("</code>") + len("</code>")]
+    assert "<" not in code_cell.replace("<code>", "").replace("</code>", ""), "no raw '<' leaks into the cell's content"

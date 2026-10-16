@@ -18,6 +18,15 @@ def _e(v: Any) -> str:
     return html.escape("" if v is None else str(v))
 
 
+def _e_code(v: Any) -> str:
+    # Only `&` and `<` are escaped — `>` is legal, unescaped HTML text content, and the
+    # criteria renderer emits `>=`, so a full `html.escape()` here would turn readable
+    # criteria syntax (`bpm >= 140`) into `bpm &gt;= 140`. `<` still must be escaped: a
+    # criteria string containing it (`bpm < 120`, `in:"World <Bass>"`) would otherwise be
+    # parsed as a start tag and swallow the rest of the cell's content.
+    return ("" if v is None else str(v)).replace("&", "&amp;").replace("<", "&lt;")
+
+
 def first_artist(entry: dict[str, Any]) -> str:
     arts = entry.get("artists") or []
     return (arts[0].get("name") if arts else "") or "Unknown"
@@ -170,10 +179,10 @@ def crates_html(rules: list[Record], containers: list[Record]) -> str:
             summary = (summary + " AND " if summary else "") + f"{a['family']} over {a.get('tagPrefix') or '?'} (sizes {a.get('minSize') or 1}..{a.get('maxSize') or '?'})"
         rows.append(f"<tr><th colspan=\"2\">{_note_link(r, rule_id)}</th><td>{_e(a.get('members', ''))}</td><td>{_e(a.get('missing', ''))}</td></tr>")
         for c in sorted(by_rule[rule_id], key=lambda c: str(c.attributes.get("containerName") or c.title).casefold()):
-            # Criteria syntax (`bpm >= 140`) is rendered verbatim, not HTML-escaped — the
-            # grammar's own characters (`>=`, `"`) must stay readable, and no rule or
-            # family attribute can introduce markup.
-            rows.append(f"<tr><td>{_note_link(c, c.attributes.get('containerName') or c.title)}</td><td><code>{summary}</code></td>"
+            # Criteria syntax (`bpm >= 140`) is rendered through `_e_code`, not `_e` — the
+            # grammar's own `>=` must stay readable, but `&`/`<` are still escaped so a
+            # criteria string containing `<` cannot break the note's markup.
+            rows.append(f"<tr><td>{_note_link(c, c.attributes.get('containerName') or c.title)}</td><td><code>{_e_code(summary)}</code></td>"
                         f"<td>{_e(c.attributes.get('members', ''))}</td><td>{_e(c.attributes.get('missing', ''))}</td></tr>")
     return ("<table><thead><tr><th>Crate</th><th>Criteria</th><th>Members</th><th>Missing</th></tr></thead>"
             f"<tbody>{''.join(rows)}</tbody></table>")

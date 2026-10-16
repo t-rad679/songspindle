@@ -444,6 +444,10 @@ def _unsettled(reason: str, outcome: WriteOutcome, phase: str) -> UnsettledApply
         choices=("run `tinkertune fetch` and then `tinkertune sync` to settle the backend; do not re-run `crates apply` for this",
                  f"apply-level restore point: {outcome.restore_point or 'none captured'}",
                  "crates written, in order: " + (", ".join(outcome.written) or "none")))
+    # `failing_backup` is always None here: settle's own phases (re-fetch, sync, count
+    # writes) have no per-call backup concept the way `_classify`'s mixxxlib write loop
+    # does — the only backup worth reporting is the apply-level `outcome.restore_point`,
+    # already in `err.message`/`choices` above.
     err.written, err.restore_point, err.failing_backup = list(outcome.written), outcome.restore_point, None
     return err
 
