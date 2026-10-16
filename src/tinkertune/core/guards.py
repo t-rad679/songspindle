@@ -52,8 +52,13 @@ def refuse_if_snapshot_stale(snap: "ContainerSnap", source_mtime: datetime | Non
     """§2.4: a plan computed over a snapshot older than the provider's store would write
     yesterday's crates over today's library. An undeterminable mtime (unknown path,
     unmounted volume) is treated as stale — otherwise this guard's failure mode on an
-    unmounted drive would be to pass. Planning never fetches on its own (Constraint 3)."""
+    unmounted drive would be to pass. Planning never fetches on its own (Constraint 3).
+
+    `source_mtime` is expected as an aware datetime in UTC; if a naive datetime is passed,
+    it is interpreted as UTC (not local time)."""
     fetched = snapshot_fetched_at(snap)
+    if source_mtime is not None and source_mtime.tzinfo is None:
+        source_mtime = source_mtime.replace(tzinfo=timezone.utc)
     if source_mtime is None:
         reason = (f"the provider store's modification time could not be determined for {snap.identity} "
                   f"(unknown path or unmounted volume); the snapshot fetched {fetched.strftime(_FMT)} is treated as stale")

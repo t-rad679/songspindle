@@ -45,3 +45,14 @@ def test_library_root_guard_moved_but_still_reachable_from_sync():
     with pytest.raises(ProviderError):
         guards.refuse_if_library_root_unavailable(_snap(warnings=[{"code": "library_root_unavailable", "message": "all 16 paths missing"}]))
     guards.refuse_if_library_root_unavailable(_snap())
+
+
+def test_naive_source_mtime_is_interpreted_as_utc_for_stale_check():
+    """A naive datetime is treated as UTC, not local time."""
+    # Naive datetime older than snapshot should pass
+    assert guards.refuse_if_snapshot_stale(_snap(), datetime(2026, 10, 16, 9, 59)) is None
+    # Naive datetime newer than snapshot should be refused (same as aware-UTC)
+    with pytest.raises(ProviderError) as e:
+        guards.refuse_if_snapshot_stale(_snap(), datetime(2026, 10, 16, 10, 0, 1))
+    msg = str(e.value)
+    assert "2026-10-16T10:00:00Z" in msg and "2026-10-16T10:00:01Z" in msg
