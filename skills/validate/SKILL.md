@@ -57,3 +57,6 @@ It also runs automatically at the end of every `sync`, and its results are writt
 - `validate` never repairs anything — if the owner wants a fix applied, the fix is either
   "run `tinkertune:sync`" (system attributes) or "here is what to change by hand" (owner
   attributes), never a third path through this skill.
+- **Hard Rule 6:** when a finding rejects an `in:` reference to a generated container, relay the
+  alternative the finding names: a Tag Mapping on the pairing's source container. Never propose
+  reworking the generated container itself to accept the reference.

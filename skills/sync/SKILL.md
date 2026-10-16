@@ -50,7 +50,8 @@ unchanged inputs applies zero operations).
 
 ## What sync guarantees (do not work around these)
 
-- Never deletes or renames a note, never rewrites the body outside its own system children,
+- Never deletes or renames a note (deletion is `tinkertune:prune`'s job, with explicit
+  permission), never rewrites the body outside its own system children,
   never writes an owner attribute after creation. The one sanctioned exception, always
   reported: a song's `status` advancing to `playable` when the diff proves its row now sits
   in the library container.
