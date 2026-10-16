@@ -91,3 +91,5 @@ from tinkertune.cli.link import link_app as _link_app   # noqa: E402
 app.add_typer(_link_app, name="link")
 from tinkertune.cli.transition import transition as _transition_cmd   # noqa: E402
 app.command("transition")(_transition_cmd)
+from tinkertune.cli.crates import crates_app as _crates_app   # noqa: E402
+app.add_typer(_crates_app, name="crates")

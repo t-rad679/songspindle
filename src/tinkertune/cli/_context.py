@@ -21,7 +21,7 @@ from tinkertune.state.lock import ProcessLock
 from tinkertune.state.paths import StatePaths
 
 LOCK_TTL = 3600
-WRITING_COMMANDS = ("sync", "fetch", "link", "transition")
+WRITING_COMMANDS = ("sync", "fetch", "link", "transition", "crates", "prune")
 
 
 def default_holder() -> str:
@@ -38,6 +38,11 @@ class Session:
     paths: StatePaths | None
     index: Index | None
     holder: str
+
+    def renew_lock(self) -> None:
+        """Cycle 2 §2.5: re-take the backend lock for this holder so a long apply never
+        outlives the 1-hour TTL mid-run. The local O_EXCL lock has no TTL to renew."""
+        self.backend.lock(self.holder, LOCK_TTL)
 
     @contextlib.contextmanager
     def locked(self) -> Iterator[None]:
