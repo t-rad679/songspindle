@@ -1,0 +1,247 @@
+"""Crate planning and projection (Cycle 2 §6): evaluate every enabled rule's expansion over
+the library, decide one Mixxx row per matching song, and compare with what Mixxx holds.
+Pure over records and snapshot files; the CLI runs the guards and the adapter."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from tinkertune.config.records import ContainerRef, PairConfig
+from tinkertune.core import criteria as C
+from tinkertune.core import family as F
+from tinkertune.core.containers import ContainerResolver, Named
+from tinkertune.core.diff import ContainerSnap, load_container
+from tinkertune.core.records import Record, Ref
+from tinkertune.core.values import provider_id_labels
+from tinkertune.state.paths import StatePaths
+
+
+@dataclass
+class CratesInputs:
+    songs: list[Record]
+    containers: list[Record]
+    rules: list[Record]
+    library_snaps: list[ContainerSnap]
+    manifest_crate_ids: frozenset[str]
+    adapter: str
+    provider: str
+    rule_filter: frozenset[str] = frozenset()
+    crate_filter: frozenset[str] = frozenset()
+    allow_large_expansion: bool = False
+
+
+@dataclass
+class CrateMembership:
+    crate: F.GeneratedCrate
+    members: list[Record]
+    missing: list[Record]
+    track_ids: list[str]
+    unknown: int
+    stale_rows: int
+    non_mp3_suppressed: int
+    flac_only: int
+    existing: Record | None
+    current_track_ids: list[str]
+
+    @property
+    def adds(self) -> list[str]:
+        return [i for i in self.track_ids if i not in set(self.current_track_ids)]
+
+    @property
+    def removes(self) -> list[str]:
+        want = set(self.track_ids)
+        return [i for i in self.current_track_ids if i not in want]
+
+
+@dataclass(frozen=True)
+class AdoptionCandidate:
+    crate: F.GeneratedCrate
+    record: Record
+    track_count: int
+
+
+@dataclass(frozen=True)
+class Wipeout:
+    crate: F.GeneratedCrate
+    record: Record
+    previous_count: int
+
+
+@dataclass
+class CratePlan:
+    expansion: F.Expansion
+    memberships: list[CrateMembership]
+    adoption: list[AdoptionCandidate]
+    wipeouts: list[Wipeout]
+    stranded_crates: list[Record]
+    stranded_containers: list[Record]
+    rollups: dict[str, tuple[int, int]]
+    scoped_rules: frozenset[str]
+    notices: list[str] = field(default_factory=list)
+
+    def blocking_problems(self) -> list[F.ExpansionProblem]:
+        return self.expansion.blocking()
+
+
+class ScopeError(ValueError):
+    def __init__(self, unmatched: list[str]):
+        self.unmatched = unmatched
+        super().__init__("unmatched selector(s): " + ", ".join(unmatched))
+
+
+def _numeric(v: str) -> tuple[int, int | str]:
+    return (0, int(v)) if v.isdigit() else (1, v)
+
+
+def select_crates(crates: list[F.GeneratedCrate], rule_filter: frozenset[str], crate_filter: frozenset[str]) -> list[F.GeneratedCrate]:
+    """§6.2 scoping: `--rule` by rule identity, `--crate` through the one container resolver
+    over the EXPANDED crates (leaf or full path, slug or quoted; never the flat name)."""
+    unmatched = sorted(r for r in rule_filter if r not in {c.rule for c in crates})
+    out = [c for c in crates if not rule_filter or c.rule in rule_filter]
+    if crate_filter:
+        resolver = ContainerResolver([Named(c.name, "crate", c.segments, True) for c in out])
+        keep: set[str] = set()
+        for sel in sorted(crate_filter):
+            quoted = len(sel) >= 2 and sel[0] == sel[-1] == '"'
+            hits = resolver.resolve(sel[1:-1] if quoted else sel, quoted)
+            if not hits:
+                unmatched.append(sel)
+            keep.update(h.key for h in hits)
+        out = [c for c in out if c.name in keep]
+    if unmatched:
+        raise ScopeError(unmatched)
+    return out
+
+
+def load_library_snapshots(paths: StatePaths, pair: PairConfig, manifest: dict | None) -> list[ContainerSnap]:
+    """Pair library first, then the whole-library snapshot when one exists, then every
+    manifest crate (D6) that has a snapshot file. Deduplicated by identity."""
+    prov = pair.library.provider
+    out: list[ContainerSnap] = [load_container(paths, pair.library, "library")]
+    seen = {out[0].identity}
+    whole = ContainerRef(prov, "library", "*")
+    if paths.snapshot_path(prov.name, "library", "*").exists() and f"{prov.name}:*" not in seen:
+        out.append(load_container(paths, whole, "library"))
+        seen.add(out[-1].identity)
+    for c in (manifest or {}).get("crates", []):
+        ref = ContainerRef(prov, "crate", str(c["id"]))
+        ident = f"{prov.name}:{ref.container_id}"
+        if ident in seen or not paths.snapshot_path(prov.name, "crate", ref.container_id).exists():
+            continue
+        out.append(load_container(paths, ref, "library"))
+        seen.add(ident)
+    return out
+
+
+def projection_track_id(row_ids: list[str], rows_by_id: dict[str, dict]) -> tuple[str | None, int, bool]:
+    """§6.3 / D4: one library row per song — the MP3 row, lowest id among several MP3s, else
+    the lowest id among whatever rows exist. Rows the snapshots no longer hold are ignored."""
+    present = sorted((i for i in row_ids if i in rows_by_id), key=_numeric)
+    if not present:
+        return None, 0, False
+    mp3 = [i for i in present if (rows_by_id[i].get("filetype") or "").lower() == "mp3"]
+    chosen = mp3[0] if mp3 else present[0]
+    return chosen, len(present) - 1, bool(mp3)
+
+
+def _is_crate_record(r: Record, provider: str) -> bool:
+    return r.type == "library_container" and r.attributes.get("provider") == provider and r.attributes.get("containerNoun") == "crate"
+
+
+def plan_crates(inp: CratesInputs) -> CratePlan:
+    specs = F.rule_specs(inp.rules)
+    universe = [s for s in inp.songs if s.memberships.wanted_in or s.memberships.playable_in]
+    expansion = F.expand_rules(specs, universe, inp.allow_large_expansion)
+    enabled = {s.identity for s in specs if s.enabled}
+    all_crates = expansion.crates
+    chosen = select_crates(all_crates, inp.rule_filter, inp.crate_filter) if not expansion.blocking() else []
+    scoped_rules = frozenset() if inp.crate_filter else frozenset(c.rule for c in chosen)
+    resolver = ContainerResolver.from_records(inp.containers)
+    ctx = C.IndexContext.build(resolver, [c.criteria for c in all_crates])          # raises CriteriaReferenceError (§10)
+    rows_by_id: dict[str, dict] = {str(r["provider_item_id"]): r for snap in inp.library_snaps for r in snap.records}
+    snap_rows = {snap.identity: sorted({str(r["provider_item_id"]) for r in snap.records}, key=_numeric) for snap in inp.library_snaps}
+    track_label = provider_id_labels(inp.adapter)[0]
+    crate_records = [r for r in inp.containers if _is_crate_record(r, inp.provider)]
+    by_claim = {(r.memberships.generated_by.identity, tuple(str(s) for s in (r.attributes.get("segments") or ()))): r
+                for r in crate_records if r.memberships.generated_by is not None}
+    by_norm_name = {F.normalized_name(str(r.attributes.get("containerName") or r.title)): r
+                    for r in crate_records if r.memberships.generated_by is None}
+
+    memberships: list[CrateMembership] = []
+    adoption: list[AdoptionCandidate] = []
+    wipeouts: list[Wipeout] = []
+    rollup_members: dict[str, set[str]] = {}
+    rollup_missing: dict[str, set[str]] = {}
+    for crate in chosen:
+        members, missing, ids = [], [], []
+        stale = suppressed = flac_only = 0
+        for song in universe:
+            if not C.evaluate_criteria(crate.criteria, song, ctx):
+                continue
+            row_ids = [str(x) for x in (song.attributes.get(track_label) or [])]
+            chosen_id, sup, is_mp3 = projection_track_id(row_ids, rows_by_id)
+            stale += len([i for i in row_ids if i not in rows_by_id])
+            if chosen_id is None:
+                missing.append(song)
+                continue
+            members.append(song)
+            ids.append(chosen_id)
+            suppressed += sup
+            flac_only += 0 if is_mp3 else 1
+        unknown = C.count_unknown(crate.criteria, universe, ctx)
+        existing = by_claim.get((crate.rule, crate.segments))
+        # Ruling R2: detect the adoption candidate unconditionally — spec §6.2 flags any
+        # matching crate-noun container lacking ~generatedBy, even when this crate also
+        # already has a claimed container. The claimed container still wins for the
+        # wipeout/current-rows target (`target = existing or candidate`).
+        candidate = by_norm_name.get(F.normalized_name(crate.name))
+        target = existing or candidate
+        current = snap_rows.get(target.identity, []) if target is not None else []
+        if candidate is not None:
+            adoption.append(AdoptionCandidate(crate, candidate, len(snap_rows.get(candidate.identity, []))))
+        if target is not None and current and not ids:
+            wipeouts.append(Wipeout(crate, target, len(current)))
+        memberships.append(CrateMembership(crate, members, missing, sorted(set(ids), key=_numeric), unknown, stale, suppressed, flac_only,
+                                           existing, current))
+        rollup_members.setdefault(crate.rule, set()).update(s.identity for s in members)
+        rollup_missing.setdefault(crate.rule, set()).update(s.identity for s in missing)
+    claimed_keys = {(c.rule, c.segments) for c in all_crates if c.rule in enabled}
+    stranded_containers = sorted((r for (rule, segs), r in by_claim.items() if (rule, segs) not in claimed_keys), key=lambda r: r.identity)
+    stranded_crates = [r for r in stranded_containers if str(r.attributes.get("containerId")) in inp.manifest_crate_ids]
+    rollups = {rule: (len(rollup_members[rule]), len(rollup_missing[rule])) for rule in sorted(rollup_members)}
+    return CratePlan(expansion, memberships, adoption, wipeouts, stranded_crates, stranded_containers, rollups, scoped_rules)
+
+
+def summary_table(plan: CratePlan) -> list[str]:
+    lines = [f"{'crate':<48} {'members':>7} {'missing':>7} {'adds':>5} {'removes':>7} {'unknown':>7}"]
+    for m in plan.memberships:
+        lines.append(f"{m.crate.name:<48} {len(m.members):>7} {len(m.missing):>7} {len(m.adds):>5} {len(m.removes):>7} {m.unknown:>7}")
+    return lines
+
+
+def plan_sections(plan: CratePlan, notices: list[str]) -> dict[str, list[str]]:
+    def song_line(s: Record) -> str:
+        return f"{s.identity} — {s.title}"
+    sections: dict[str, list[str]] = {
+        "Summary": summary_table(plan),
+        "Planned writes": [f"{m.crate.name}: {'adopt and ' if any(a.crate is m.crate for a in plan.adoption) else ''}"
+                           f"{'create and ' if m.existing is None and not any(a.crate is m.crate for a in plan.adoption) else ''}"
+                           f"set {len(m.track_ids)} track(s) (+{len(m.adds)} / -{len(m.removes)})" for m in plan.memberships],
+        "Rule roll-ups (distinct songs)": [f"{rule}: members {mm}, missing {mi}" for rule, (mm, mi) in plan.rollups.items()],
+        "Adoption candidates": [f"{a.record.attributes.get('containerName')} ({a.record.identity}) holds {a.track_count} track(s) and lacks ~generatedBy; "
+                                f"pass --adopt {a.record.attributes.get('containerName')!r} or --adopt-all" for a in plan.adoption],
+        "Empty-crate wipeouts": [f"{w.crate.name} ({w.record.identity}) holds {w.previous_count} track(s) and would receive 0; "
+                                 f"pass --allow-empty {w.crate.name!r} or --allow-empty-crates" for w in plan.wipeouts],
+        "Suppressed non-MP3 rows": [f"{m.crate.name}: {m.non_mp3_suppressed} row(s) suppressed in favour of another row of the same song" for m in plan.memberships if m.non_mp3_suppressed],
+        "FLAC-only members": [f"{m.crate.name}: {m.flac_only} member(s) have no MP3 row; a non-MP3 row is projected" for m in plan.memberships if m.flac_only],
+        "Stale rows skipped": [f"{m.crate.name}: {m.stale_rows} stored row id(s) are no longer in any library snapshot (run sync)" for m in plan.memberships if m.stale_rows],
+        "Songs excluded by absent fields": [f"{m.crate.name}: {m.unknown}" for m in plan.memberships if m.unknown],
+        "Missing (collection gap)": [f"{m.crate.name}: " + ", ".join(song_line(s) for s in m.missing) for m in plan.memberships if m.missing],
+        "Stranded crates in the library provider": [f"{r.attributes.get('containerName')} ({r.identity}) is no longer claimed by any enabled rule; "
+                                                     f"deleting the crate in the library provider is out of scope" for r in plan.stranded_crates],
+        "Stranded container notes": [f"{r.attributes.get('containerName')} ({r.identity}, ~generatedBy {r.memberships.generated_by.identity}) is unclaimed; `tinkertune prune plan` will list it" for r in plan.stranded_containers],
+        "Problems": [f"[{p.severity}] {p.code}: {p.message}" + "".join(f" — {c}" for c in p.choices) for p in plan.expansion.problems],
+        "Notices": list(notices),
+    }
+    return sections
