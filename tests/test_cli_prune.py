@@ -168,6 +168,41 @@ def test_stale_snapshot_guard_applies_to_prune(project):
     assert run(["prune", "plan", "--allow-stale-snapshot"], project, env={"TINKERTUNE_TEST_STALE": "1"})[0] == 0
 
 
+def test_apply_holds_the_library_lock_for_its_whole_run(project, monkeypatch):
+    """R18 fix round 1: §2.5 — `prune apply` must hold the library lock for its whole run,
+    loading (identity recomputation) included, not just the pre-delete dump and the backend
+    apply (those two were already inside `with session.locked():` even before this fix — the
+    finding was specifically that `load()`/the plan-binding checks/`_reverify_immunity` ran
+    BEFORE it). Spy on `core.prune.build_prune_plan` — the step `_load` calls while building
+    the plan `apply` judges everything else against — to assert the backend lock is already
+    held by the time it runs, and confirm the local lock file is gone again afterwards.
+
+    Reproduction: this spy point genuinely distinguishes the two code shapes (unlike
+    `predelete_dump`/`FakeBackend.apply`, which were already lock-protected pre-fix and so
+    would pass against either): run against the pre-fix `apply` (the commit before this fix)
+    and this assertion fails with `locked() is False`; against the fixed code it passes."""
+    import tinkertune.core.prune as core_prune
+
+    assert run(["prune", "plan"], project)[0] == 0
+    plan = sorted((project / "reports").glob("*-prune-plan.json"))[-1]
+    seen: dict[str, bool] = {}
+    real_build_prune_plan = core_prune.build_prune_plan
+
+    def _spy(inputs):
+        # `inputs.records["song"]` entries carry no backend handle; reach the lock status
+        # through the module-level fake-backend state file instead — simplest is to check
+        # the process lock file, which `session.locked()` creates/removes around the whole
+        # `with` block, exactly mirroring what the backend lock (`lock_status()`) tracks.
+        seen["locked"] = (project / "state" / ".lock").exists()
+        return real_build_prune_plan(inputs)
+
+    monkeypatch.setattr(core_prune, "build_prune_plan", _spy)
+    code, out, err = run(["prune", "apply", "--all", "--plan", str(plan), "--yes"], project)
+    assert code == 0, err
+    assert seen.get("locked") is True, "the library lock was not held while build_prune_plan (inside _load) ran"
+    assert not (project / "state" / ".lock").exists()
+
+
 def test_prune_refuses_undecidable_in_reference(project):
     """Ruling R4: an enabled rule's `in:` reference that resolves to nothing makes
     claims over present songs undecidable; `load()` must catch the `CriteriaReferenceError`
