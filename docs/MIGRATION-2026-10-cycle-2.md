@@ -20,8 +20,17 @@ exit 9.
 
     tinkertune status --json | jq '.songs_total'     # baseline note count N0
     tinkertune fetch                                 # discovers every crate too
+    tinkertune crates plan                           # FRESHNESS SMOKE TEST: must exit 0
     tinkertune sync --dry-run | tee /tmp/sync-dry.txt
     grep -c "CREATE   song key:" /tmp/sync-dry.txt   # expected new key: notes = C
+
+**Do not proceed past a non-zero `crates plan`.** The stale-snapshot guard (§2.4) compares the
+Mixxx database's mtime with the snapshot's second-granularity `fetched_at`. If mixxxlib's own
+read path ever touches the database file — a WAL checkpoint when it closes the connection, say —
+then every plan is stale by construction, and the fake `mixxxlib` the test suite uses cannot show
+that: it is only observable here, against the real one. An exit 9 immediately after a `fetch`
+means exactly that, not a real staleness; stop and report it rather than reaching for
+`--allow-stale-snapshot` for the rest of the runbook.
 
 Expected after the migration: N0 + C − (old mixxx:<id> notes pruned) = N0 when every old note has a
 new counterpart.

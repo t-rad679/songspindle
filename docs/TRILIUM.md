@@ -84,9 +84,11 @@ what ETAPI actually does, not what the mocks assume it does:
 - The deletion never cascades past the note and its system children: the sibling songs'
   album, artist, source container, and library container all survive.
 
-It is skipped unless all three of `TINKERTUNE_TEST_ETAPI_URL`, `TINKERTUNE_TEST_ETAPI_TOKEN_FILE`,
-and `TINKERTUNE_TEST_PARENT_NOTE` are set. The owner runs it against a throwaway instance
-(never the live library) with:
+It is skipped only when `TINKERTUNE_TEST_ETAPI_URL` is unset — that one variable gates the
+whole module (`pytest.mark.skipif`), by the Cycle 1 pattern. With the URL set but
+`TINKERTUNE_TEST_ETAPI_TOKEN_FILE` or `TINKERTUNE_TEST_PARENT_NOTE` missing the test ERRORS
+(a `KeyError`), deliberately: a half-configured live run must be loud, not silently skipped.
+The owner runs it against a throwaway instance (never the live library) with all three:
 
 ```
 TINKERTUNE_TEST_ETAPI_URL=http://localhost:<port>/etapi TINKERTUNE_TEST_ETAPI_TOKEN_FILE=<path to a file holding the token> TINKERTUNE_TEST_PARENT_NOTE=<throwaway parent note id> .venv/bin/pytest tests/conformance/test_trilium_live.py -q

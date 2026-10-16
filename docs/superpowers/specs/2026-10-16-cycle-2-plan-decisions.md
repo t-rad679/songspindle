@@ -10,7 +10,7 @@ Two of these are spec corrections, not mere implementation choices — **D7** an
 below. The repository never writes to Trilium notes directly; the owner (or Claude with the
 Trilium MCP) mirrors those two corrections into the Trilium note *Specs → Cycle 2 → Iteration 2*.
 
-A second section below, "Controller rulings during execution (R1–R23)", records the deviations
+A second section below, "Controller rulings during execution (R1–R24)", records the deviations
 the controller ruled on while the plan was built — five of those also need the same Trilium
 mirror and are marked.
 
@@ -163,7 +163,7 @@ Serves `core/guards.py`. Before pruning (and before crate planning, wired into `
 Serves spec §5.7/§7.2. A blocking expansion problem (collision, ceiling, over-length, syntax) makes
 container claims undecidable, so `prune` refuses (exit 8) until the rules are fixed.
 
-## Controller rulings during execution (R1–R23)
+## Controller rulings during execution (R1–R24)
 
 These are plan deviations the controller ruled on mid-execution — not choices the plan itself
 made, but corrections to the plan's own code or tests discovered while building against it. The
@@ -385,6 +385,11 @@ final-review fix wave, not this cycle. Decided because the behaviour is correct 
 refactor now would churn a file no other Cycle 2 task touches. Costs if wrong: one larger future
 fix-wave diff. No spec change needed — purely a code-organisation deferral.
 
+**Resolved.** The extraction was carried out in the final fix wave after the whole-branch review,
+exactly as named above, with review items M6 and M7 folded into the new helpers.
+`core.crates` stays out of `core/validate.py` (it imports `core.sync`, which imports `validate`);
+`family`/`criteria`/`prune`/`containers` moved to the module top.
+
 ### R23 — A mid-loop exit-10 apply report lists every write that ran before the halt
 
 On a mid-loop exit 10, the apply report's "Phase 1 — Crate writes" section read "nothing to write"
@@ -395,9 +400,54 @@ before the halt. Decided because Hard Rule 5 needs an accurate paper trail of wh
 before a halt. Costs if wrong: none beyond two attribute copies. No spec change needed —
 error-reporting fidelity, not new behaviour.
 
+### R24 — mixxxlib exit 5 (Mixxx running) is exit 5 `LockedError`, not exit 9 `ProviderError` — plan deviation, no mirror
+
+Cycle 1's `MixxxAdapter._call` mapped mixxxlib's exit 5 to a plain `ProviderError` (exit 9), and
+the Cycle 2 plan carried that forward into `_mutate`, so the one condition §9.3 names for exit 5
+("Locked / Mixxx running") could never produce it and the skills' "exit 5 — locked" guidance never
+fired. Fix: both `_call` and `_mutate` raise `LockedError` (exit 5) on returncode 5, naming the
+remedy ("quit Mixxx and re-run the command"); `tests/test_mixxx.py::test_exit_codes_are_relayed`
+asserts exit 5 for that path, keeping its original intent. One consequence is deliberate: inside
+`core/crates.write_crates`'s per-crate loop a `LockedError` raised **after** a crate has already
+been committed is still escalated to exit 10 by `_classify`, because §9.3's exit 10 ("partial
+apply / unsettled backend") outranks the locked condition once the provider has been mutated;
+before any commit the exit 5 stands. Decided because the spec already says 5 in both §6.3 ("exit 5
+relayed from mixxxlib") and §9.3, and `errors.py` already keeps one class per exit code — the
+plan's exit 9 was the deviation, not the spec. Costs if wrong: a caller that branched on exit 9
+for a running Mixxx (none does; no skill or doc claims 9 for it) would need updating. **No Trilium
+mirror needed: this brings the implementation into line with the spec as written, rather than
+deviating from it.**
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
 cover the Cycle 2 refusal/provider-error classes those codes now also carry, beyond the brief's
 instruction to only "extend the exit-code table with 10". See `task-24-report.md`'s Concerns
 section for the rationale; nothing here depends on it, flagged for visibility only.
+
+## Deferred to Cycle 3
+
+Three findings from the final whole-branch review are real but out of scope for the one fix wave;
+each is correct as it stands today. Recorded here so the next cycle can pick them up without
+re-deriving them.
+
+- **M9 — the criteria universe is walked twice per crate, and tag sets are rebuilt per predicate.**
+  `core/crates.py:216` (`C.evaluate_criteria` per song) and `:228` (`C.count_unknown` over the same
+  universe) are two full passes where one tri-state pass could collect members, missing and unknown
+  together; `core/criteria.py:383` (`TagPredicate`) rebuilds `set(tag) | set(ownerTag)` for every
+  predicate for every song, where a per-plan `{song.identity: frozenset(tags)}` cache would do.
+  Together these dominate the cost of an intersection-mode family (many `NOT tag:` nodes) and
+  would more than halve it. Purely performance — no behaviour change, nothing incorrect today.
+- **M10 — prune and validate assume one library provider.** `cli/prune.py:62`
+  (`provider = pairs[0].library.provider`) and `core/validate.py:98`
+  (`library_provider = enabled[0].library.provider.name`) take the FIRST enabled pair's provider
+  and pass it down to `core/prune.py:125` (`build_prune_plan`'s container filter) and to
+  `_cycle2_container_findings`, so containers belonging to any other library provider are simply
+  not judged. Only one library provider exists today, which is why nothing is wrong; a second one
+  needs both call sites to iterate per provider rather than pick `[0]`.
+- **M13 — a stranded container stays in its rule's `~generatedCrate` until prune removes it.**
+  `core/crates.py:533-534` (`settle`) rebuilds `rule_crates` from every container still carrying
+  `~generatedBy`, including ones no enabled rule's expansion claims any more, so an unclaimed
+  container keeps its place in the rule's relation between the apply that stranded it and the
+  prune that deletes it. Consistent with `validate`'s `generated-crate-link` check (which is what
+  would otherwise fire), so nothing is reported wrong; mentioned for the record.
