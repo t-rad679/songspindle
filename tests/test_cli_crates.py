@@ -17,8 +17,19 @@ def _backend(root):
 
 
 def _tag(b, identity, *tags):
+    # R21: write both zones. System `tag` is what `discover_tags`'s plan-only family
+    # tag-prefix scan (§5.1, system-only) and the plan-only tests in this file read
+    # straight after tagging, with no sync in between. `ownerTag` is the owner-zone
+    # counterpart that `tag:` criteria also match (§4.1, `core/criteria.py`'s union) and
+    # that survives every sync (`SetSystemAttributes` never touches owner-zone labels,
+    # per `tests/test_cli_sync.py`/`tests/test_build_plan.py` precedent) — the manual-
+    # tagging path a second `crates apply`/`crates apply --adopt` needs to still see.
     rec = b.find("song", identity)
     b.apply([SetSystemAttributes(Ref("song", identity), {**V.system_attributes("song", rec.attributes), "tag": sorted(tags)})], {}, None)
+    nid = b.find("song", identity).note_id
+    n = b.notes[nid]
+    n.labels = [l for l in n.labels if l[0] != "ownerTag"] + [("ownerTag", t, False) for t in sorted(tags)]
+    b._save()
 
 
 def _rule(b, name, **attrs):
@@ -123,3 +134,107 @@ def test_crates_plan_refuses_an_unsynced_backend(project):
     assert run(["fetch"], project)[0] == 0
     code, out, err = run(["crates", "plan"], project)
     assert code == 2 and "tinkertune sync" in err
+
+
+def _mixxx_state(project, tmp_path=None):
+    import os
+    return json.loads(open(os.environ["MIXXXLIB_FAKE_STATE"]).read())
+
+
+def test_apply_requires_yes_unless_dry_run(project):
+    code, out, err = run(["crates", "apply"], project)
+    assert code == 2 and "--yes" in err
+    before = (project / "state/fake.json").read_text()
+    code, out, err = run(["crates", "apply", "--dry-run"], project)
+    assert code == 0, err
+    assert "would create 'White Bass'" in out and "would set-tracks 'White Bass'" in out
+    assert "fetch" in out and "sync" in out and "not simulated" in out and "backup" in out.lower()
+    assert (project / "state/fake.json").read_text() == before
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "dry run" in report and "none (dry run)" in report
+
+
+def test_apply_writes_settles_and_converges(project, monkeypatch):
+    monkeypatch.setenv("MIXXXLIB_FAKE_LOG", str(project / "mixxxlib.log"))
+    code, out, err = run(["crates", "apply", "--yes"], project)
+    assert code == 0, err
+    assert "Phase 1" in out or "create 'White Bass'" in out
+    state = _mixxx_state(project)
+    crate = next(c for c in state["crates"].values() if c["name"] == "White Bass")
+    assert len(crate["tracks"]) == 3
+    b = _backend(project)
+    cont = b.find("library_container", f"mixxx:{crate['id']}")
+    assert cont.memberships.generated_by == Ref("crate_rule", "White Bass") and cont.attributes["members"] == 3 and cont.attributes["missing"] == 1
+    assert b.find("crate_rule", "White Bass").attributes["members"] == 3
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "## Phase 1 — Crate writes" in report and "## Phase 2 — Re-fetch" in report and "## Phase 3 — Sync" in report and "crates written and settled" in report
+    assert not (project / "state" / ".lock").exists() and b.lock_status() is None
+    (project / "mixxxlib.log").write_text("")
+    code, out, err = run(["crates", "apply", "--yes"], project)
+    assert code == 0, err
+    mutating = [l for l in (project / "mixxxlib.log").read_text().splitlines() if '"create"' in l or '"set-tracks"' in l]
+    assert mutating == [], "a second apply over unchanged inputs mutates nothing"
+
+
+def test_adoption_gate_then_adopt(project):
+    from tests.fixtures.providers import FakeLibrary
+    from tinkertune.config.records import ProviderConfig
+    lib = FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library")
+    info, _ = lib.create_container("crate", "White Bass")
+    lib.set_members("crate", info.container_id, ["551"])
+    assert run(["fetch"], project)[0] == 0 and run(["sync"], project)[0] == 0
+    code, out, err = run(["crates", "apply", "--yes"], project)
+    assert code == 8 and "White Bass" in err and "1 track" in err and "--adopt 'White Bass'" in err and "--adopt-all" in err
+    code, out, err = run(["crates", "apply", "--yes", "--adopt", "White Bass"], project)
+    assert code == 0, err
+    b = _backend(project)
+    cont = b.find("library_container", f"mixxx:{info.container_id}")
+    assert cont.memberships.generated_by == Ref("crate_rule", "White Bass") and cont.attributes["segments"] == ["White Bass"]
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "## Adoption (pre-adoption membership)" in report and "551" in report
+    assert sorted(_mixxx_state(project)["crates"][info.container_id]["tracks"]) != [551]
+
+
+def test_empty_crate_wipeout_gate(project):
+    assert run(["crates", "apply", "--yes"], project)[0] == 0
+    b = _backend(project)
+    for s in b.list("song"):
+        if "color/white" in (s.attributes.get("tag") or []) or "color/white" in (s.attributes.get("ownerTag") or []):  # R21: `tag` was already wiped by the first apply's settle-sync; `ownerTag` (the surviving zone) still carries it
+            _tag(b, s.identity)                                    # untag everything
+    code, out, err = run(["crates", "apply", "--yes"], project)
+    assert code == 8 and "White Bass" in err and "3 track" in err and "--allow-empty 'White Bass'" in err and "--allow-empty-crates" in err
+    code, out, err = run(["crates", "apply", "--yes", "--allow-empty-crates"], project)
+    assert code == 0, err
+    assert next(c for c in _mixxx_state(project)["crates"].values() if c["name"] == "White Bass")["tracks"] == []
+
+
+@pytest.mark.parametrize("fail,code,needle", [("1:precommit", 9, "unmutated"), ("1:validation", 9, "no backup"),
+                                              ("1:postcommit", 10, "committed before its integrity check"), ("1:garbage", 10, "could not be interpreted"),
+                                              ("1:backuponly", 10, "could not be interpreted")])
+def test_first_write_failures_map_to_exit_9_or_10(project, fail, code, needle):
+    rc, out, err = run(["crates", "apply", "--yes"], project, env={"MIXXXLIB_FAKE_FAIL": fail})
+    assert rc == code and needle in err
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "## Restore points" in report and ("Phase 2 — Re-fetch\n\n- not reached" in report)
+
+
+def test_mid_loop_failure_reports_three_restore_paths_and_exit_10(project):
+    _rule(_backend(project), "Blue Bass", criteria="tag:color/blue")
+    rc, out, err = run(["crates", "apply", "--yes"], project, env={"MIXXXLIB_FAKE_FAIL": "3:precommit"})
+    assert rc == 10
+    assert "apply-level restore point" in err and "/fake/backups/mixxxdb.1.sqlite" in err
+    assert "failing invocation's backup" in err and "/fake/backups/mixxxdb.3.sqlite" in err
+    assert "crates already written, in order: Blue Bass" in err and "do not re-run without the owner" in err
+    assert [c["name"] for c in _mixxx_state(project)["crates"].values()] == ["Blue Bass"]
+    # R23 fix round 1: the report must keep the partial mutation list on a mid-loop halt,
+    # not fall back to the empty placeholder's "nothing to write".
+    report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
+    assert "create 'Blue Bass'" in report and "set-tracks 'Blue Bass'" in report and "nothing to write" not in report
+
+
+def test_settle_failure_is_exit_10_and_names_fetch_then_sync(project, monkeypatch):
+    import tinkertune.core.crates as K
+    monkeypatch.setattr(K, "run_sync", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("etapi 502")))
+    rc, out, err = run(["crates", "apply", "--yes"], project)
+    assert rc == 10 and "crates written, backend not settled" in err and "etapi 502" in err and "`tinkertune fetch`" in err and "`tinkertune sync`" in err
+    assert not (project / "state" / ".lock").exists(), "the lock is released even on exit 10"

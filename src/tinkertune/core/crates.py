@@ -400,8 +400,10 @@ def _classify(exc: MutationFailed, crate: str, out: WriteOutcome) -> ProviderErr
     three-path restore report."""
     if exc.committed is False and not out.written:
         where = f"backup {exc.backup} was taken before the rolled-back transaction" if exc.backup else "no backup was taken (the call failed before create_backup)"
-        return ProviderError(f"crate {crate!r}: {exc.message}; the library provider is unmutated ({where})",
-                             choices=("fix the cause and re-run `tinkertune crates apply`",))
+        err = ProviderError(f"crate {crate!r}: {exc.message}; the library provider is unmutated ({where})",
+                            choices=("fix the cause and re-run `tinkertune crates apply`",))
+        err.mutations, err.writes = list(out.mutations), list(out.writes)
+        return err
     why = ("the failing call committed before its integrity check failed" if exc.committed is True else
            "the failing call's result could not be interpreted, so the provider is assumed mutated" if exc.committed is None else
            f"{len(out.written)} crate(s) were already committed before this call failed")
@@ -413,6 +415,7 @@ def _classify(exc: MutationFailed, crate: str, out: WriteOutcome) -> ProviderErr
                  "crates already written, in order: " + (", ".join(out.written) or "none"),
                  "do not re-run without the owner (Hard Rule 5); re-running converges because set-tracks is absolute"))
     err.written, err.restore_point, err.failing_backup = list(out.written), out.restore_point, exc.backup
+    err.mutations, err.writes = list(out.mutations), list(out.writes)
     return err
 
 
@@ -449,6 +452,7 @@ def _unsettled(reason: str, outcome: WriteOutcome, phase: str) -> UnsettledApply
     # does — the only backup worth reporting is the apply-level `outcome.restore_point`,
     # already in `err.message`/`choices` above.
     err.written, err.restore_point, err.failing_backup = list(outcome.written), outcome.restore_point, None
+    err.mutations, err.writes = list(outcome.mutations), list(outcome.writes)
     return err
 
 
