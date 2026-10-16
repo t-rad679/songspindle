@@ -40,3 +40,34 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
 5. Run `tinkertune setup --refresh-views` and confirm the arrangement from step 4 survived.
 6. Open the Pipeline: it is a Table ordered by tier then score. Column order and widths are
    yours to arrange once; `setup --refresh-views` never touches them.
+
+## Deletion semantics (Cycle 2 §7.1)
+
+`tests/conformance/test_trilium_live.py::test_live_delete_removes_note_and_children_and_is_not_repeatable`
+runs the `Delete` op (§2.1) against a real Trilium instance — not `FakeEtapi` — and checks
+what ETAPI actually does, not what the mocks assume it does:
+
+- `GET /etapi/notes/{id}` returns 404 for the deleted note and for each of its
+  `#tinkertuneSystem` children (`Sync details`, `Links`).
+- The parent's `childNoteIds` no longer lists the deleted note.
+- A second `delete_note` of the same id raises the ETAPI 404, not a silent success —
+  deletion is not idempotent at the wire level.
+- The deletion never cascades past the note and its system children: the sibling songs'
+  album, artist, source container, and library container all survive.
+
+It is skipped unless all three of `TINKERTUNE_TEST_ETAPI_URL`, `TINKERTUNE_TEST_ETAPI_TOKEN_FILE`,
+and `TINKERTUNE_TEST_PARENT_NOTE` are set. The owner runs it against a throwaway instance
+(never the live library) with:
+
+```
+TINKERTUNE_TEST_ETAPI_URL=http://localhost:<port>/etapi TINKERTUNE_TEST_ETAPI_TOKEN_FILE=<path to a file holding the token> TINKERTUNE_TEST_PARENT_NOTE=<throwaway parent note id> .venv/bin/pytest tests/conformance/test_trilium_live.py -q
+```
+
+ETAPI has no endpoint listing deleted notes, so the other half of §7.1 — that a deleted
+note lands in Trilium's soft-delete / retention window rather than being purged outright —
+cannot be observed through the live test above. It is a one-time manual check in that same
+throwaway instance's UI: open **Recent changes** and confirm the deleted conformance song
+appears there with an **Undelete** action. If Undelete is *not* offered, the pre-delete dump
+(§7.1) is the only recovery path, and the `prune` skill must say so.
+
+**Outcome:** pending — owner runs the command above and records the result and date here.
