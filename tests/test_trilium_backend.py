@@ -2,7 +2,7 @@ import json
 import pytest
 from tinkertune.backends.trilium.backend import TriliumBackend
 from tinkertune.backends.interface import LibrarySpec
-from tinkertune.core.plan import AppendLink, Create, SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote
+from tinkertune.core.plan import AppendLink, Create, Delete, SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote
 from tinkertune.core.records import Memberships, Ref
 from tinkertune.errors import BackendUnreachable, NoLibraryError
 from tests.conformance import suite
@@ -89,6 +89,26 @@ def test_system_children_are_archived_and_bulk_loaded():
     links_id = songs[0].system_children["Links"]
     assert {a["name"] for a in etapi.get_note(links_id)["attributes"] if a["noteId"] == links_id} >= {"tinkertuneSystem", "archived"}
     assert json.loads(etapi.get_content(links_id)) == {"links": []}
+
+
+def test_owner_child_with_foreign_template_relation_still_blocks_deletion():
+    """Fix round 1 (task-2 review): `template` is Trilium's own native "apply
+    template" relation — an owner can attach it to any note of their own, pointed at
+    some unrelated note, never at one of TinkerTune's own template notes. A child
+    classification that only checked for the PRESENCE of a `template` relation
+    (instead of checking its TARGET) would mistake this for a tool-owned clone,
+    refuse nothing, and let `Delete`'s ETAPI cascade silently destroy the owner's
+    note along with the song."""
+    b, etapi = _backend()
+    b.open()
+    b.apply(suite._seed_plan(), {}, None)
+    song_id = b.find("song", suite.SONG.identity).note_id
+    owner, _ = etapi.create_note(song_id, "My own notes", "text")   # no #tinkertuneSystem label
+    etapi.create_attribute(owner["noteId"], "relation", "template", b.roles["providers"])   # a `template` relation, but not to any of OUR templates
+    rep = b.apply([Delete(suite.SONG, "orphan")], {}, None)
+    assert rep[0].action == "refused" and "owner-placed child" in rep[0].detail
+    assert b.find("song", suite.SONG.identity) is not None
+    assert etapi.get_note(owner["noteId"]), "the owner's note must survive untouched"
 
 
 def test_multi_label_order_is_kept():

@@ -43,3 +43,21 @@ def test_owner_placed_child_blocks_deletion():
     rep = b.apply([Delete(suite.SONG, "orphan")], {}, None)
     assert rep[0].action == "refused" and "owner-placed child" in rep[0].detail
     assert b.find("song", suite.SONG.identity) is not None
+
+
+def test_owner_child_with_foreign_template_relation_still_blocks_deletion():
+    """Fix round 1 (task-2 review): `template` is Trilium's own native "apply
+    template" relation — an owner can attach it to any note of their own, pointed at
+    some unrelated note, never at one of TinkerTune's own template notes. A child
+    classification that only checked for the PRESENCE of a `template` relation
+    (instead of checking its TARGET) would mistake this for a tool-owned clone and
+    let the whole note escape the owner-placed-child refusal."""
+    b = FakeBackend()
+    b.setup(suite.SPEC); b.open()
+    b.apply(suite._seed_plan(), {}, None)
+    song = b.find("song", suite.SONG.identity)
+    owner_note = b._new("My own template-tagged note", song.note_id)   # no #tinkertuneSystem label
+    owner_note.relations.append(("template", b.roles["providers"]))    # a `template` relation, but not to any of OUR templates
+    rep = b.apply([Delete(suite.SONG, "orphan")], {}, None)
+    assert rep[0].action == "refused" and "owner-placed child" in rep[0].detail
+    assert b.find("song", suite.SONG.identity) is not None

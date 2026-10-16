@@ -814,6 +814,24 @@ class TriliumBackend(StorageBackend):
         targets = {a["value"] for a in self._relations(note, "template")}
         return any(self.roles.get(f"template:{t}") in targets for t in ("album", "artist", "source_container", "library_container"))
 
+    def _is_tool_owned_content_note(self, note: dict) -> bool:
+        """Fix round 1 (task-2 review): the child-side counterpart of
+        `_is_tool_owned_parent` — true only when `note` is itself one of this
+        backend's own content-type instances (any of `V.CONTENT_TYPES`, which, unlike
+        `_is_tool_owned_parent`'s tuple, includes `song`: a member song is exactly the
+        kind of child `_delete` must recognise here, cloned under a container via a
+        `wantedIn`/`playableIn` branch). Matched the same way `_is_tool_owned_parent`
+        matches a parent: by the `template` relation's TARGET being one of this
+        backend's own template note ids — never by the mere PRESENCE of a relation
+        named `template`, which is Trilium's own native "apply template" relation and
+        can be hand-attached by the owner to any note of theirs (the bug this fixes:
+        that weaker check let an owner's own note, carrying `template` pointing at some
+        unrelated note, escape the owner-placed-child refusal and be silently destroyed
+        by Trilium's delete cascade). Takes the note dict directly, unlike
+        `_is_tool_owned_parent`, because `_delete` has already fetched it."""
+        targets = {a["value"] for a in self._relations(note, "template")}
+        return any(self.roles.get(f"template:{t}") in targets for t in V.CONTENT_TYPES)
+
     def _render_memberships(self, note: dict, type_: str, m: Memberships, known: dict[Ref, str],
                             created_in_dry: frozenset[Ref], dry: bool) -> tuple[list[str], str | None]:
         """Render `m` onto `note`'s relations (§4.2: memberships are relations always)
@@ -1014,14 +1032,14 @@ class TriliumBackend(StorageBackend):
                 continue
             if self._labels(child, S.SYSTEM_LABEL):
                 system_kids.append(cid)
-            elif not self._relations(child, "template"):
+            elif not self._is_tool_owned_content_note(child):
                 # A container's member songs show up in `childNoteIds` too, under
                 # MULTI_PARENT (a song's `wantedIn`/`playableIn` membership is rendered
                 # as a clone branch) — never an owner-placed child, and never to be
                 # deleted either (§7.1 limit 1: a Delete must never cascade to a member
-                # song). Told apart from a genuine owner-placed child by its own
-                # `~template` relation, the same tool-ownership signal
-                # `_is_tool_owned_parent` already uses the other way around.
+                # song). Told apart from a genuine owner-placed child by
+                # `_is_tool_owned_content_note` (fix round 1, task-2 review): see that
+                # method's own docstring for why presence-of-relation was the wrong check.
                 return OpResult(op, "refused", nid, f"owner-placed child note {cid}; not deleted")
         if dry:
             return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) would be removed")
