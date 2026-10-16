@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
-from tinkertune.config.records import PairConfig, resolve_pair, wanted_containers
+from tinkertune.config.records import ContainerRef, PairConfig, resolve_pair, wanted_containers
 from tinkertune.core import diff as D
 from tinkertune.core import validate as VAL
 from tinkertune.core.bindings import BindingSet
@@ -17,6 +17,7 @@ from tinkertune.core.render import bundles_html, burn_down_html, last_sync_html,
 from tinkertune.core.report import SyncReport
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import ProviderError
+from tinkertune.providers.fetch import read_manifest
 from tinkertune.providers.interface import load_adapter
 from tinkertune.providers.snapshot import utcnow_iso
 
@@ -39,14 +40,21 @@ def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current
     for pair in pairs:
         wanted = [D.load_container(session.paths, w.ref, "source", w.tag_values, w.is_pair_source) for w in wanted_containers(session.config, pair, containers)]
         library = D.load_container(session.paths, pair.library, "library")
-        for snap in (*wanted, library):
+        discovered = []
+        manifest = read_manifest(session.paths, pair.library.provider.name)
+        for c in (manifest or {}).get("crates", []):
+            if pair.library.noun == "crate" and str(c["id"]) == pair.library.container_id:
+                continue
+            discovered.append(D.load_container(session.paths, ContainerRef(pair.library.provider, "crate", str(c["id"])), "library"))
+        for snap in (*wanted, library, *discovered):
             _refuse_if_library_root_unavailable(snap)
         signals, hashes = D.load_signals(session.paths, pair.source.provider.name)
         src_caps = load_adapter(pair.source.provider, "source").describe()
         lib_caps = load_adapter(pair.library.provider, "library").describe()
         previous = D.read_diff(session.paths, pair.pair_id) if freeze_scores else None
         diffs.append(D.compute_pair_diff(pair.pair_id, wanted, library, signals, hashes, src_caps, lib_caps,
-                                         BindingSet.from_config(session.config.bindings), owner_state(current_songs), previous, date.today()))
+                                         BindingSet.from_config(session.config.bindings), owner_state(current_songs), previous, date.today(),
+                                         discovered=discovered))
     return diffs
 
 

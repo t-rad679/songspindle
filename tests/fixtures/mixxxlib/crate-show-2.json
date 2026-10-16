@@ -1,0 +1,9 @@
+{
+ "ok": true,
+ "command": "crate show",
+ "data": {
+  "crate": {"id": 2, "name": "Warm Up", "parent_id": null, "locked": false, "show": true, "autodj_source": false, "track_count": 0},
+  "tracks": []
+ },
+ "warnings": []
+}

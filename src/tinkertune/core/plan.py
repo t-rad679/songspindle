@@ -314,12 +314,20 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
                 for e in in_it:
                     for r in e["library_records"]:
                         fmts[r.get("filetype") or "?"] = fmts.get(r.get("filetype") or "?", 0) + 1
-                s = d["summary"]
-                attrs.update({"trackRows": m.get("row_count", c["record_count"]), "formats": [f"{k}={v}" for k, v in sorted(fmts.items())],
-                              "missingBpm": sum(1 for e in in_it for r in e["library_records"] if not r.get("bpm")),
-                              "pathsVerified": m.get("paths_verified"), "pathsMissing": m.get("paths_missing"),
-                              "sourceOnlyCount": s["source_only"], "libraryOnlyCount": s["library_only"], "overlapCount": s["both"]})
-                paired = tuple(Ref("source_container", x) for x, cc in d["_meta"]["containers"].items() if cc["role"] == "source" and cc["is_pair_source"])
+                if c.get("discovered"):
+                    attrs["pair"] = []
+                    attrs.update({"trackRows": m.get("row_count", c["record_count"]), "formats": [f"{k}={v}" for k, v in sorted(fmts.items())],
+                                  "missingBpm": sum(1 for e in in_it for r in e["library_records"] if not r.get("bpm")),
+                                  "pathsVerified": m.get("paths_verified"), "pathsMissing": m.get("paths_missing"),
+                                  "sourceOnlyCount": None, "libraryOnlyCount": None, "overlapCount": None})
+                    paired = ()
+                else:
+                    s = d["summary"]
+                    attrs.update({"trackRows": m.get("row_count", c["record_count"]), "formats": [f"{k}={v}" for k, v in sorted(fmts.items())],
+                                  "missingBpm": sum(1 for e in in_it for r in e["library_records"] if not r.get("bpm")),
+                                  "pathsVerified": m.get("paths_verified"), "pathsMissing": m.get("paths_missing"),
+                                  "sourceOnlyCount": s["source_only"], "libraryOnlyCount": s["library_only"], "overlapCount": s["both"]})
+                    paired = tuple(Ref("source_container", x) for x, cc in d["_meta"]["containers"].items() if cc["role"] == "source" and cc["is_pair_source"])
             cur_rec = current.get(ref)
             gen_by = None
             if t == "library_container" and cur_rec is not None:
