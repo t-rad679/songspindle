@@ -57,11 +57,16 @@
   [
    "label",
    "label:namePattern",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:tagSeparator",
    "promoted,single,text"
   ],
   [
    "label",
-   "label:separator",
+   "label:pathSeparator",
    "promoted,single,text"
   ],
   [
@@ -77,7 +82,7 @@
   [
    "label",
    "relation:generatedCrate",
-   "promoted,single"
+   "promoted,multi"
   ]
  ]
 }

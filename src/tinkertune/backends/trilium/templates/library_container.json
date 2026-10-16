@@ -106,8 +106,63 @@
   ],
   [
    "label",
+   "label:segments",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:depth",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:members",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:missing",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:ownerTag",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:statusNote",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:exclude",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:excludeReason",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:recheckAfter",
+   "promoted,single,date"
+  ],
+  [
+   "label",
+   "label:ownerRating",
+   "promoted,single,number"
+  ],
+  [
+   "label",
    "relation:pairedContainer",
    "promoted,multi"
+  ],
+  [
+   "label",
+   "relation:generatedBy",
+   "promoted,single"
   ],
   [
    "label",

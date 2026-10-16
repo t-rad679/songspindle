@@ -61,6 +61,36 @@
   ],
   [
    "label",
+   "label:ownerTag",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:statusNote",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:exclude",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:excludeReason",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:recheckAfter",
+   "promoted,single,date"
+  ],
+  [
+   "label",
+   "label:ownerRating",
+   "promoted,single,number"
+  ],
+  [
+   "label",
    "relation:albumArtist",
    "promoted,multi"
   ],

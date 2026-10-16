@@ -42,14 +42,23 @@ VIEW_LABELS = {"songs": {"viewType": "table"}, "albums": {"viewType": "table"}, 
 VIEW_FORBIDDEN_LABELS = {"pipeline": ("hidePromotedAttributes",)}   # hides every table column
 
 
+SEVERITIES = ("finding", "warning", "info")      # Cycle 2 §10.1–10.3 (plan decision D11)
+
+
 @dataclass
 class Finding:
     ref: str
     check: str
     message: str
+    severity: str = "finding"
 
     def as_dict(self) -> dict[str, str]:
         return asdict(self)
+
+
+def blocking(findings: list["Finding"]) -> list["Finding"]:
+    """Only `finding`-severity rows exit 4 and flag a song."""
+    return [f for f in findings if f.severity == "finding"]
 
 
 @dataclass
@@ -234,7 +243,7 @@ def _song(ctx: ValidateContext, r: Record, ref: str, add, by_isrc) -> None:
 
 def write_findings(paths: StatePaths, findings: list[Finding]) -> Path:
     p = paths.state_dir / "validate-findings.json"
-    flagged = sorted({f.ref.split(" ", 1)[1] for f in findings if f.ref.startswith("song ")})
+    flagged = sorted({f.ref.split(" ", 1)[1] for f in blocking(findings) if f.ref.startswith("song ")})
     atomic_write_text(p, json.dumps({"generated_at": utcnow_iso(), "flagged": flagged, "findings": [f.as_dict() for f in findings]}, indent=1) + "\n")
     return p
 

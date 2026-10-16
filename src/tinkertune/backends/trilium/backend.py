@@ -317,6 +317,9 @@ class TriliumBackend(StorageBackend):
                 self._identity[note_id] = None
                 return None
             t = self._type_of(n)
+            if t in V.CONFIG_TYPES:
+                self._identity[note_id] = (t, self._record(n, t).identity)
+                return self._identity[note_id]
             ident = self._labels(n, V.IDENTITY_LABEL)
             self._identity[note_id] = (t, ident[0]["value"]) if (t and ident) else None
         return self._identity[note_id]
@@ -394,9 +397,11 @@ class TriliumBackend(StorageBackend):
                 mem = Memberships(artists=refs("albumArtist", ("artist",)))
             else:
                 album = refs("album", ("album",))
+                gen_by = refs("generatedBy", ("crate_rule",))
                 mem = Memberships(album=album[0] if album else None, artists=refs("artist", ("artist",)),
                                   wanted_in=refs("wantedIn", ("source_container",)), playable_in=refs("playableIn", ("library_container",)),
-                                  paired=refs("pairedContainer", ("source_container", "library_container")))
+                                  paired=refs("pairedContainer", ("source_container", "library_container")),
+                                  generated_by=gen_by[0] if gen_by else None)
         return Record(type=type_, identity=identity, note_id=note["noteId"], title=note["title"], attributes=attrs, memberships=mem,
                       relations={k: v for k, v in rels.items() if type_ in V.CONFIG_TYPES},
                       system_children=dict(self._system_children().get(note["noteId"], {})) if type_ == "song" else {},

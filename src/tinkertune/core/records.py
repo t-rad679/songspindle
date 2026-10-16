@@ -41,15 +41,24 @@ class Memberships:
     wanted_in: tuple[Ref, ...] = ()
     playable_in: tuple[Ref, ...] = ()
     paired: tuple[Ref, ...] = ()
+    generated_by: Ref | None = None               # library_container → crate_rule (Cycle 2 §3.2)
+    generated_crates: tuple[Ref, ...] = ()        # crate_rule → library_container (Cycle 2 §3.1)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        # Plan decision D2: the two generation keys are emitted only when set, so the
+        # system hash of every note written before Cycle 2 stays byte-identical.
+        d: dict[str, Any] = {
             "album": self.album.key() if self.album else None,
             "artists": [r.key() for r in self.artists],
             "wanted_in": [r.key() for r in self.wanted_in],
             "playable_in": [r.key() for r in self.playable_in],
             "paired": [r.key() for r in self.paired],
         }
+        if self.generated_by:
+            d["generated_by"] = self.generated_by.key()
+        if self.generated_crates:
+            d["generated_crates"] = [r.key() for r in self.generated_crates]
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Memberships":
@@ -59,6 +68,8 @@ class Memberships:
             wanted_in=tuple(Ref.from_key(k) for k in d.get("wanted_in", [])),
             playable_in=tuple(Ref.from_key(k) for k in d.get("playable_in", [])),
             paired=tuple(Ref.from_key(k) for k in d.get("paired", [])),
+            generated_by=Ref.from_key(d["generated_by"]) if d.get("generated_by") else None,
+            generated_crates=tuple(Ref.from_key(k) for k in d.get("generated_crates", [])),
         )
 
     def targets(self) -> tuple[Ref, ...]:
@@ -69,13 +80,16 @@ class Memberships:
         out.extend(self.wanted_in)
         out.extend(self.playable_in)
         out.extend(self.paired)
+        if self.generated_by:
+            out.append(self.generated_by)
+        out.extend(self.generated_crates)
         return tuple(dict.fromkeys(out))
 
     # Relation name per field, in the order the §6 tables list them. The sole
     # source of truth for the field → relation-name mapping; `by_relation()`
     # is derived from it below so the two cannot drift apart.
     FIELDS = (("album", "album"), ("artists", "artist"), ("wanted_in", "wantedIn"), ("playable_in", "playableIn"),
-              ("paired", "pairedContainer"))
+              ("paired", "pairedContainer"), ("generated_by", "generatedBy"), ("generated_crates", "generatedCrate"))
 
     def by_relation(self) -> dict[str, tuple[Ref, ...]]:
         """Relation name → targets, for backends to render. Derived from FIELDS."""

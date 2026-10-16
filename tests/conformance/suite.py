@@ -729,6 +729,30 @@ def check_unknown_attribute_is_refused_not_crashed(b: StorageBackend):
     assert rep3[0].action == "refused" and "notARealAttribute" in rep3[0].detail
 
 
+RULE_NAME = "World Bass Combos"
+
+
+def check_generated_by_relation_round_trips(b: StorageBackend):
+    """§3.2: a library container's `~generatedBy` points at a Crate Rule note; a rule's
+    `~generatedCrate` points back. Both are Memberships fields rendered as relations."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    rule_id = b.create_config("crate_rule", {"crateName": RULE_NAME, "criteria": "tag:color/white", "enabled": True}, {})
+    rule = Ref("crate_rule", RULE_NAME)
+    gen = Ref("library_container", "mixxx:7")
+    rep = b.apply([Create(gen, "World Bass - White", "<p/>", {"identity": gen.identity, "provider": "mixxx", "providerRole": "library",
+                                                            "containerNoun": "crate", "containerId": "7", "containerName": "World Bass - White",
+                                                            "segments": ["World Bass", "White"], "depth": 2},
+                          Memberships(generated_by=rule))], {}, None)
+    assert rep[0].action == "created"
+    got = b.find("library_container", gen.identity)
+    assert got.memberships.generated_by == rule and got.attributes["segments"] == ["World Bass", "White"] and got.attributes["depth"] == 2
+    rep2 = b.apply([SetMemberships(rule, Memberships(generated_crates=(gen,)))], {}, None)
+    assert rep2[0].action == "updated"
+    rule_rec = b.find("crate_rule", RULE_NAME)
+    assert rule_rec.note_id == rule_id and rule_rec.relations["generatedCrate"] == (got.note_id,)
+
+
 ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_observer_fires_during_apply_in_plan_order,
               check_known_map_resumes_without_find, check_create_resumes_via_known_without_find,
               check_describe_never_writes, check_describe_never_writes_any_op_type,
@@ -741,4 +765,5 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_hand_added_label_sharing_provider_id_shape_survives_system_rewrite,
               check_list_is_sorted_by_identity, check_unknown_attribute_is_refused_not_crashed,
               check_list_includes_note_that_lost_template_relation,
-              check_system_rewrite_survives_provider_losing_template_relation]
+              check_system_rewrite_survives_provider_losing_template_relation,
+              check_generated_by_relation_round_trips]

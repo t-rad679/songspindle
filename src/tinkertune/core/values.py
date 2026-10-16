@@ -54,6 +54,14 @@ _CONTAINER_BASE = (
     AttrDef("trackCount", N, S), AttrDef("lastFetched", DT, S), AttrDef("snapshotHash", T, S),
 )
 
+# Cycle 2 §3.3: the full six-attribute owner zone on every content type. Any non-empty
+# value here that the tool never writes confers pruning immunity (§7.3); see
+# `immunity_attributes()` below.
+_OWNER_ZONE = (
+    AttrDef("ownerTag", T, O, multi=True), AttrDef("statusNote", T, O), AttrDef("exclude", B, O),
+    AttrDef("excludeReason", T, O), AttrDef("recheckAfter", D, O), AttrDef("ownerRating", N, O),
+)
+
 SCHEMA: dict[str, tuple[AttrDef, ...]] = {
     "song": (
         AttrDef("identity", T, S), AttrDef("isrc", T, S), AttrDef("title", T, S), AttrDef("artistNames", T, S, multi=True),
@@ -61,26 +69,28 @@ SCHEMA: dict[str, tuple[AttrDef, ...]] = {
         AttrDef("bpm", N, S), AttrDef("key", T, S), AttrDef("direction", T, S), AttrDef("pair", T, S, multi=True),
         AttrDef("addedAt", DT, S), AttrDef("containerPosition", N, S), AttrDef("score", N, S), AttrDef("tier", T, S),
         AttrDef("scoreBasis", T, S), AttrDef("scoredAt", DT, S), AttrDef("snapshotHash", T, S), AttrDef("tag", T, S, multi=True),
-        AttrDef("ownerTag", T, O, multi=True), AttrDef("status", T, O), AttrDef("statusNote", T, O), AttrDef("exclude", B, O),
-        AttrDef("excludeReason", T, O), AttrDef("recheckAfter", D, O), AttrDef("ownerRating", N, O),
-    ),
+        AttrDef("status", T, O),
+    ) + _OWNER_ZONE,
     "album": (
         AttrDef("identity", T, S), AttrDef("albumName", T, S), AttrDef("albumType", T, S), AttrDef("releaseDate", D, S),
         AttrDef("totalTracks", N, S), AttrDef("knownTracks", N, S), AttrDef("coverUrl", T, S), AttrDef("queuedTracks", N, S),
         AttrDef("playableTracks", N, S),
-    ),
+    ) + _OWNER_ZONE,
     "artist": (
         AttrDef("identity", T, S), AttrDef("artistName", T, S), AttrDef("libraryCount", N, S), AttrDef("affinityPoints", N, S),
         AttrDef("isTopArtist", B, S), AttrDef("queuedCount", N, S),
-    ),
+    ) + _OWNER_ZONE,
     "source_container": _CONTAINER_BASE + (
         AttrDef("distinctIsrcs", N, S), AttrDef("duplicateReleases", N, S), AttrDef("episodesSkipped", N, S),
         AttrDef("localFiles", N, S), AttrDef("oldestAdded", DT, S), AttrDef("newestAdded", DT, S),
-    ),
+    ) + _OWNER_ZONE,
     "library_container": _CONTAINER_BASE + (
         AttrDef("trackRows", N, S), AttrDef("formats", T, S, multi=True), AttrDef("missingBpm", N, S), AttrDef("pathsVerified", N, S),
         AttrDef("pathsMissing", N, S), AttrDef("sourceOnlyCount", N, S), AttrDef("libraryOnlyCount", N, S), AttrDef("overlapCount", N, S),
-    ),
+        # Cycle 2 §3.2: generated-container metadata, written only by `crates apply`
+        # (and adoption); `sync` carries them forward (core/plan.py, GENERATION_ATTRIBUTES).
+        AttrDef("segments", T, S, multi=True), AttrDef("depth", N, S), AttrDef("members", N, S), AttrDef("missing", N, S),
+    ) + _OWNER_ZONE,
     "provider": (
         AttrDef("providerName", T, O), AttrDef("adapter", T, O), AttrDef("roles", T, O, multi=True), AttrDef("nouns", T, O, multi=True),
         AttrDef("credentialFile", T, O), AttrDef("rateLimitPerMinute", N, O), AttrDef("mixxxlibPath", T, O),
@@ -94,7 +104,8 @@ SCHEMA: dict[str, tuple[AttrDef, ...]] = {
     "crate_rule": (
         AttrDef("crateName", T, O), AttrDef("criteria", T, O), AttrDef("matchMode", T, O), AttrDef("enabled", B, O),
         AttrDef("family", T, O), AttrDef("tagPrefix", T, O), AttrDef("minSize", N, O), AttrDef("maxSize", N, O),
-        AttrDef("namePattern", T, O), AttrDef("separator", T, O), AttrDef("members", N, S), AttrDef("missing", N, S),
+        AttrDef("namePattern", T, O, multi=True), AttrDef("tagSeparator", T, O), AttrDef("pathSeparator", T, O),
+        AttrDef("members", N, S), AttrDef("missing", N, S),
     ),
     "binding": (AttrDef("kind", T, O), AttrDef("sourceItemId", T, O), AttrDef("libraryItemId", T, O, multi=True), AttrDef("note", T, O)),
 }
@@ -106,13 +117,43 @@ RELATIONS: dict[str, dict[str, bool]] = {
     "album": {"albumArtist": True},
     "artist": {},
     "source_container": {"pairedContainer": True},
-    "library_container": {"pairedContainer": True},
+    "library_container": {"pairedContainer": True, "generatedBy": False},
     "provider": {},
     "pair": {"sourceProvider": False, "libraryProvider": False},
     "tag_mapping": {"container": False, "pair": False},
-    "crate_rule": {"generatedCrate": False},
+    "crate_rule": {"generatedCrate": True},
     "binding": {"song": False},
 }
+
+# Cycle 2 §3.2 / plan decision D3: system attributes on a library container that `sync`
+# cannot compute and must therefore carry forward unchanged from the current record.
+GENERATION_ATTRIBUTES = ("segments", "depth", "members", "missing")
+
+# Cycle 2 §7.3: the owner-zone attributes the tool itself writes. `status` is written at
+# creation (`missing`) and advanced to `playable` by sync, so it can never prove owner
+# authoring and must not confer immunity — otherwise every song is immune forever.
+TOOL_WRITTEN_OWNER_ATTRIBUTES = frozenset({"status"})
+
+
+def immunity_attributes(type_: str) -> tuple[str, ...]:
+    """§7.3: Zone.OWNER attributes of `type_` that the tool never writes. Derived, not
+    listed, so a future owner attribute is protected the day it appears."""
+    return tuple(d.name for d in SCHEMA[type_] if d.zone is Zone.OWNER and d.name not in TOOL_WRITTEN_OWNER_ATTRIBUTES)
+
+
+def is_set(d: AttrDef, value: Any) -> bool:
+    """Plan decision D8: a value counts as owner-set when it is present and not the
+    tool's own creation default. `exclude: False` is what `build_plan` writes on every new
+    song, so only `True` proves an owner touched it; an empty list or blank text is absent."""
+    if value is None:
+        return False
+    if d.type is B:
+        return value is True
+    if d.multi:
+        return bool([x for x in value if x not in (None, "")])
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
 
 CONTENT_TYPES = ("album", "artist", "source_container", "library_container", "song")   # every content type (§4.2);
 # NOT a creation order — every consumer (`backends/fake.py`, `backends/trilium/backend.py`) uses this only as a

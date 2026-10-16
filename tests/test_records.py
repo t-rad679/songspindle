@@ -53,3 +53,16 @@ def test_targets_deduplicates_overlapping_refs():
     shared = Ref("artist", "x")
     m = Memberships(artists=(shared, shared), wanted_in=(shared,), playable_in=(shared,))
     assert m.targets() == (shared,)
+
+
+def test_memberships_as_dict_is_sparse_for_generation_fields():
+    from tinkertune.core.records import Memberships, Ref
+    plain = Memberships(album=Ref("album", "a"), artists=(Ref("artist", "b"),))
+    assert set(plain.as_dict()) == {"album", "artists", "wanted_in", "playable_in", "paired"}
+    gen = Memberships(generated_by=Ref("crate_rule", "World Bass"), generated_crates=(Ref("library_container", "mixxx:7"),))
+    d = gen.as_dict()
+    assert d["generated_by"] == "crate_rule:World Bass" and d["generated_crates"] == ["library_container:mixxx:7"]
+    assert Memberships.from_dict(d) == gen and Memberships.from_dict(plain.as_dict()) == plain
+    assert gen.by_relation()["generatedBy"] == (Ref("crate_rule", "World Bass"),)
+    assert gen.by_relation()["generatedCrate"] == (Ref("library_container", "mixxx:7"),)
+    assert Ref("crate_rule", "World Bass") in gen.targets()

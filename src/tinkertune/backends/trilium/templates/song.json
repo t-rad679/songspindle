@@ -116,13 +116,13 @@
   ],
   [
    "label",
-   "label:ownerTag",
-   "promoted,multi,text"
+   "label:status",
+   "promoted,single,text"
   ],
   [
    "label",
-   "label:status",
-   "promoted,single,text"
+   "label:ownerTag",
+   "promoted,multi,text"
   ],
   [
    "label",

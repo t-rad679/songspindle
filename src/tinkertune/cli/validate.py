@@ -19,7 +19,7 @@ def validate(ctx: typer.Context, json_out: bool = typer.Option(False, "--json"))
         typer.echo(json.dumps({"findings": [f.as_dict() for f in findings]}, indent=2))
     else:
         for f in findings:
-            typer.echo(f"{f.ref}: [{f.check}] {f.message}")
+            typer.echo(f"{f.ref}: [{f.check}] {f.message}" + (f"  ({f.severity})" if f.severity != "finding" else ""))
         typer.echo(f"{len(findings)} finding(s)")
-    if findings:
-        raise ValidationFindings(f"{len(findings)} finding(s)") if not json_out else typer.Exit(4)
+    if VAL.blocking(findings):
+        raise ValidationFindings(f"{len(VAL.blocking(findings))} finding(s)") if not json_out else typer.Exit(4)

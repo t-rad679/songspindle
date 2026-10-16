@@ -60,3 +60,10 @@ class RefusedError(TinkerTuneError):
 
 class ProviderError(TinkerTuneError):
     exit_code = 9
+
+
+class UnsettledApplyError(TinkerTuneError):
+    """Cycle 2 §6.3 outcome 2: Mixxx was mutated (or cannot be proven unmutated) by
+    `crates apply` and the run did not finish settling the backend. Hard Rule 5 keys on
+    this exit code: do not re-run without the owner."""
+    exit_code = 10

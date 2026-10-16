@@ -207,6 +207,9 @@ class FakeBackend(StorageBackend):
                         continue
                     for tt in ((t,) if isinstance(t, str) else t):
                         if self.roles.get(f"template:{tt}") in tn.relation_targets("template"):
+                            if tt in V.CONFIG_TYPES:
+                                out.append(Ref(tt, self._record(tn, tt).identity))      # Cycle 2: ~generatedBy → crate_rule
+                                continue
                             # Fix round 2, finding 4.4: a membership target whose
                             # `identity` label is gone (an owner hand-edit, or the
                             # same kind of corruption `corrupt_attribute`/Ruling 49
@@ -220,9 +223,11 @@ class FakeBackend(StorageBackend):
                                 out.append(Ref(tt, ident[0]))
                 return tuple(out)
             album = refs("album", "album")
+            gen_by = refs("generatedBy", "crate_rule")
             mem = Memberships(album=album[0] if album else None, artists=refs("artist", "artist"),
                               wanted_in=refs("wantedIn", "source_container"), playable_in=refs("playableIn", "library_container"),
-                              paired=refs("pairedContainer", ("source_container", "library_container")) + refs("albumArtist", "artist"))
+                              paired=refs("pairedContainer", ("source_container", "library_container")) + refs("albumArtist", "artist"),
+                              generated_by=gen_by[0] if gen_by else None)
             if type_ == "album":
                 mem = Memberships(artists=refs("albumArtist", "artist"))
         children = {}
