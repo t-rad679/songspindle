@@ -10,6 +10,7 @@ from tinkertune.config.records import PairConfig, resolve_pair, wanted_container
 from tinkertune.core import diff as D
 from tinkertune.core import validate as VAL
 from tinkertune.core.bindings import BindingSet
+from tinkertune.core.guards import refuse_if_library_root_unavailable as _refuse_if_library_root_unavailable
 from tinkertune.core.plan import IndexObserver, PlanInputs, PlanReport, SetSystemNote, build_plan, summary
 from tinkertune.core.records import LIBRARY_REF
 from tinkertune.core.render import bundles_html, burn_down_html, last_sync_html, next_up_html, validation_html
@@ -30,36 +31,6 @@ class SyncOutcome:
 
 def owner_state(records: list) -> dict[str, dict[str, Any]]:
     return {r.identity: {"exclude": r.attributes.get("exclude") is True, "status": r.attributes.get("status")} for r in records}
-
-
-def _refuse_if_library_root_unavailable(snap: "D.ContainerSnap") -> None:
-    """The hard requirement behind Task 20: a Mixxx (or any other) library root that is
-    unmounted reports every track path missing, which is indistinguishable from the owner
-    having deleted their entire library — the adapter (Task 15/18) was changed to emit the
-    `library_root_unavailable` warning onto the snapshot precisely so a consumer could
-    decide, and `fetch` (Task 15) prints it prominently but does not act on it. `sync` is
-    that consumer: computing or applying a diff from a snapshot carrying this warning would
-    write "every track gone" into the owner's library over what is, on an ordinary Tuesday,
-    just an unmounted external drive. Refuse before computing anything, naming the
-    condition and the remedy.
-
-    Checked against every loaded container (wanted and library), not only the library side:
-    the warning's *meaning* ("this container's near-total absence may be an artifact of the
-    read, not reality") is backend/provider neutral even though today only the Mixxx
-    adapter emits it, and `core/` must not assume which role a future adapter's own
-    unmountable root would affect.
-
-    Raises `ProviderError` (exit 9, §10): the condition is a provider-reported fact about
-    provider data, not a storage-backend failure (6), a usage error (2), or any of the
-    other exit-code classes — see the Task 20 report for the reasoning."""
-    for w in (snap.meta.get("warnings") or []):
-        code = w.get("code") if isinstance(w, dict) else None
-        if code == "library_root_unavailable":
-            message = w.get("message", "library_root_unavailable") if isinstance(w, dict) else "library_root_unavailable"
-            raise ProviderError(
-                f"refusing to sync: {snap.role} container {snap.identity} reports library_root_unavailable "
-                f"({message}); mount the library root and run `tinkertune fetch` again before retrying sync"
-            )
 
 
 def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current_songs: list) -> list[dict[str, Any]]:
