@@ -56,3 +56,17 @@ def test_naive_source_mtime_is_interpreted_as_utc_for_stale_check():
         guards.refuse_if_snapshot_stale(_snap(), datetime(2026, 10, 16, 10, 0, 1))
     msg = str(e.value)
     assert "2026-10-16T10:00:00Z" in msg and "2026-10-16T10:00:01Z" in msg
+
+
+def test_backend_unsynced_guard_compares_snapshot_hashes():
+    from tinkertune.core.records import Record
+    from tinkertune.errors import UsageError
+    snap = _snap()
+    snap.content_hash = "sha256:new"
+    synced = Record("library_container", "mixxx:*", "n", "L", {"identity": "mixxx:*", "snapshotHash": "sha256:new"})
+    stale = Record("library_container", "mixxx:*", "n", "L", {"identity": "mixxx:*", "snapshotHash": "sha256:old"})
+    guards.refuse_if_backend_unsynced([snap], [synced])
+    guards.refuse_if_backend_unsynced([snap], [])                 # a container with no note yet is not a mismatch
+    with pytest.raises(UsageError) as e:
+        guards.refuse_if_backend_unsynced([snap], [stale])
+    assert "mixxx:*" in str(e.value) and "tinkertune sync" in str(e.value)
