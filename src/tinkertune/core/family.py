@@ -4,6 +4,8 @@ expansion-time name validation. Pure functions over `Record`s and strings."""
 from __future__ import annotations
 
 import itertools
+import json
+import re
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -84,10 +86,17 @@ def combinations(tags: tuple[str, ...], min_size: int, max_size: int) -> list[tu
     return out
 
 
+_SEGMENT_TOKEN = re.compile(r"\{(tags|sizeWord|size)\}")
+
+
 def render_segments(pattern: tuple[str, ...], tags: tuple[str, ...], prefix: str, tag_separator: str) -> tuple[str, ...]:
+    """Substitute `{tags}`/`{sizeWord}`/`{size}` in ONE pass over each original template
+    segment (Ruling R11), so a tag whose display text happens to contain a literal token
+    (e.g. a system tag `color/{sizeWord}-thing`) is never re-scanned once substituted."""
     joined = tag_separator.join(tag_display(t, prefix) for t in tags)
     k = len(tags)
-    return tuple(seg.replace("{tags}", joined).replace("{sizeWord}", size_word(k)).replace("{size}", str(k)) for seg in pattern)
+    values = {"tags": joined, "sizeWord": size_word(k), "size": str(k)}
+    return tuple(_SEGMENT_TOKEN.sub(lambda m: values[m.group(1)], seg) for seg in pattern)
 
 
 def flat_name(segments: tuple[str, ...], path_separator: str) -> str:
@@ -106,3 +115,152 @@ class GeneratedCrate:
     criteria: C.Node
     tags: tuple[str, ...]
     size: int
+
+
+@dataclass(frozen=True)
+class ExpansionProblem:
+    code: str
+    severity: str
+    rule: str
+    message: str
+    choices: tuple[str, ...] = ()
+
+
+@dataclass
+class Expansion:
+    crates: list[GeneratedCrate]
+    problems: list[ExpansionProblem]
+    discovered_tags: dict[str, tuple[str, ...]]
+
+    def blocking(self) -> list[ExpansionProblem]:
+        return [p for p in self.problems if p.severity == "finding"]
+
+
+def _conj(nodes: list[C.Node]) -> C.Node:
+    node = nodes[0]
+    for n in nodes[1:]:
+        node = C.AndNode(node, n)
+    return node
+
+
+def rewrite_match_mode(base: C.Node | None, combo: tuple[str, ...], all_tags: tuple[str, ...], mode: str) -> C.Node:
+    """§5.4-§5.5: `Effective AST = (<base>) AND (<combination>)`; under `intersection` the
+    combination also negates every discovered tag NOT in it - strictly the complement within
+    the discovered set, so a track belongs only to its exact combination crate."""
+    parts: list[C.Node] = [C.TagPredicate(t) for t in combo]
+    if mode == "intersection":
+        parts += [C.NotNode(C.TagPredicate(t)) for t in all_tags if t not in combo]
+    return _conj(([base] if base is not None else []) + parts)
+
+
+def _schema_problems(spec: RuleSpec, tags: tuple[str, ...]) -> tuple[list[ExpansionProblem], C.Node | None]:
+    probs: list[ExpansionProblem] = []
+    base: C.Node | None = None
+    if not spec.has_crate_name:
+        probs.append(ExpansionProblem("missing-cratename", "finding", spec.identity,
+                                      f"crate rule note {spec.title!r} ({spec.note_id}) has no crateName; crateName is the rule's identity and the generated crate's name",
+                                      ("set crateName on the rule note",)))
+    if spec.criteria:
+        try:
+            base = C.parse(spec.criteria)
+        except C.CriteriaError as exc:
+            probs.append(ExpansionProblem("criteria-syntax", "finding", spec.identity, f"rule {spec.identity!r}: criteria {spec.criteria!r}: {exc}",
+                                          ("fix the criteria expression at the column named",)))
+    if spec.family:
+        if spec.family not in FAMILIES:
+            probs.append(ExpansionProblem("bad-family", "finding", spec.identity, f"rule {spec.identity!r}: family {spec.family!r} is not one of {', '.join(FAMILIES)}"))
+        if spec.max_size is None:
+            probs.append(ExpansionProblem("missing-maxsize", "finding", spec.identity,
+                                          f"rule {spec.identity!r}: family rule has no maxSize; maxSize is required (there is no implicit 'all discovered tags' default)",
+                                          ("set maxSize on the rule note",)))
+        elif spec.max_size < spec.min_size:
+            probs.append(ExpansionProblem("size-order", "finding", spec.identity,
+                                          f"rule {spec.identity!r}: maxSize {spec.max_size} is smaller than minSize {spec.min_size}"))
+        if spec.match_mode is not None and spec.match_mode not in MATCH_MODES:
+            probs.append(ExpansionProblem("bad-matchmode", "finding", spec.identity,
+                                          f"rule {spec.identity!r}: matchMode {spec.match_mode!r} is not one of {', '.join(MATCH_MODES)}"))
+        if not spec.tag_prefix:
+            probs.append(ExpansionProblem("missing-tagprefix", "finding", spec.identity, f"rule {spec.identity!r}: family rule has no tagPrefix"))
+        elif not tags:
+            probs.append(ExpansionProblem("no-tags", "warning", spec.identity,
+                                          f"rule {spec.identity!r}: tagPrefix {spec.tag_prefix!r} matches no system tag in the library; the family expands to nothing"))
+    elif spec.match_mode is not None:
+        probs.append(ExpansionProblem("matchmode-on-simple", "warning", spec.identity,
+                                      f"rule {spec.identity!r}: matchMode {spec.match_mode!r} has no effect on a rule without a family"))
+    if not spec.family and not spec.criteria:
+        probs.append(ExpansionProblem("missing-criteria", "finding", spec.identity, f"rule {spec.identity!r}: a rule without a family needs criteria"))
+    return probs, base
+
+
+def expand_rule(spec: RuleSpec, tags: tuple[str, ...], allow_large_expansion: bool = False) -> tuple[list[GeneratedCrate], list[ExpansionProblem]]:
+    probs, base = _schema_problems(spec, tags)
+    if any(p.severity == "finding" for p in probs):
+        return [], probs
+    if not spec.family:
+        return [GeneratedCrate(spec.identity, (spec.identity,), spec.identity, base, (), 0)], probs
+    if not tags:
+        return [], probs
+    assert spec.max_size is not None and spec.tag_prefix is not None
+    combos = combinations(tags, spec.min_size, spec.max_size)
+    if len(combos) > EXPANSION_CEILING and not allow_large_expansion:
+        probs.append(ExpansionProblem("ceiling", "finding", spec.identity,
+                                      f"rule {spec.identity!r}: tagPrefix {spec.tag_prefix!r} matched {len(tags)} tag(s) ({', '.join(tags)}); sizes "
+                                      f"{spec.min_size}..{spec.max_size} expand to {len(combos)} crate(s), above the ceiling of {EXPANSION_CEILING}",
+                                      ("correct the rule: narrow tagPrefix (an unintended tag usually matched) or lower maxSize",
+                                       "pass --allow-large-expansion to generate them anyway")))
+        return [], probs
+    mode = spec.match_mode or DEFAULT_MATCH_MODE
+    crates: list[GeneratedCrate] = []
+    longest: GeneratedCrate | None = None
+    for combo in combos:
+        segs = render_segments(spec.name_pattern, combo, spec.tag_prefix, spec.tag_separator)
+        name = flat_name(segs, spec.path_separator)
+        crate = GeneratedCrate(spec.identity, segs, name, rewrite_match_mode(base, combo, tags, mode), combo, len(combo))
+        if not name.strip() or any(not s.strip() for s in segs):
+            probs.append(ExpansionProblem("empty-name", "finding", spec.identity,
+                                          f"rule {spec.identity!r}: namePattern {list(spec.name_pattern)!r} renders an empty segment for tags {list(combo)!r}"))
+            continue
+        if longest is None or len(name) > len(longest.name):
+            longest = crate
+        crates.append(crate)
+    if longest is not None and len(longest.name) > MAX_NAME_LENGTH:
+        probs.append(ExpansionProblem("over-length", "finding", spec.identity,
+                                      f"rule {spec.identity!r}: namePattern {json.dumps(list(spec.name_pattern))} renders {longest.name!r} at "
+                                      f"{len(longest.name)} characters; the library provider allows at most {MAX_NAME_LENGTH} characters and TinkerTune never truncates",
+                                      ("shorten the base name segment",
+                                       'shorten the tier label, e.g. "{sizeWord}" instead of "{sizeWord} Color"',
+                                       "use a shorter tagSeparator or pathSeparator")))
+        return [], probs
+    return crates, probs
+
+
+def expand_rules(specs: list[RuleSpec], songs: Iterable[Record], allow_large_expansion: bool = False) -> Expansion:
+    songs = list(songs)
+    crates: list[GeneratedCrate] = []
+    problems: list[ExpansionProblem] = []
+    discovered: dict[str, tuple[str, ...]] = {}
+    for spec in specs:
+        tags = discover_tags(songs, spec.tag_prefix) if spec.family and spec.tag_prefix else ()
+        if spec.family:
+            discovered[spec.identity] = tags
+        found, probs = expand_rule(spec, tags, allow_large_expansion)
+        problems.extend(probs)
+        if spec.enabled:
+            crates.extend(found)
+    seen: dict[str, GeneratedCrate] = {}
+    for crate in crates:
+        key = normalized_name(crate.name)
+        first = seen.get(key)
+        if first is None:
+            seen[key] = crate
+        elif first.rule == crate.rule:
+            problems.append(ExpansionProblem("collision", "finding", crate.rule,
+                                             f"rule {crate.rule!r} generates the crate name {crate.name!r} twice (combinations {list(first.tags)!r} and {list(crate.tags)!r})",
+                                             ("change namePattern or tagSeparator so every combination renders a distinct name",)))
+        else:
+            problems.append(ExpansionProblem("collision", "finding", first.rule,
+                                             f"rules {first.rule!r} and {crate.rule!r} both generate the crate name {crate.name!r} "
+                                             f"(compared case-insensitively and whitespace-normalised; {first.name!r} vs {crate.name!r})",
+                                             (f"combine the two rules' criteria with OR in a single rule named {first.name!r}",
+                                              "rename one of the rules")))
+    return Expansion(crates, problems, discovered)
