@@ -414,3 +414,132 @@ def _classify(exc: MutationFailed, crate: str, out: WriteOutcome) -> ProviderErr
                  "do not re-run without the owner (Hard Rule 5); re-running converges because set-tracks is absolute"))
     err.written, err.restore_point, err.failing_backup = list(out.written), out.restore_point, exc.backup
     return err
+
+
+from dataclasses import replace                                                                 # noqa: E402
+from typing import Callable                                                                     # noqa: E402
+from tinkertune.core.plan import Desired, IndexObserver, SetMemberships, SetSystemAttributes, SetSystemNote   # noqa: E402
+from tinkertune.core.records import LIBRARY_REF, Memberships, Ref                               # noqa: E402
+from tinkertune.core.render import crates_html                                                  # noqa: E402
+from tinkertune.core.sync import run_sync                                                       # noqa: E402
+from tinkertune.core import values as V                                                         # noqa: E402
+from tinkertune.providers.fetch import discover_crates, fetch_container                         # noqa: E402
+
+CRATES_WIDGET_TITLE = "Crates"
+
+
+@dataclass
+class SettleOutcome:
+    refetched: bool = False
+    synced: bool = False
+    containers_written: list[str] = field(default_factory=list)
+    rules_written: list[str] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+
+
+def _unsettled(reason: str, outcome: WriteOutcome, phase: str) -> UnsettledApplyError:
+    err = UnsettledApplyError(
+        f"crates written, backend not settled: {phase} failed after the crate writes committed ({reason}); the library provider "
+        f"holds the new crate membership but the backend does not yet reflect it",
+        choices=("run `tinkertune fetch` and then `tinkertune sync` to settle the backend; do not re-run `crates apply` for this",
+                 f"apply-level restore point: {outcome.restore_point or 'none captured'}",
+                 "crates written, in order: " + (", ".join(outcome.written) or "none")))
+    err.written, err.restore_point, err.failing_backup = list(outcome.written), outcome.restore_point, None
+    return err
+
+
+def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome: WriteOutcome, out: Callable[[str], None]) -> SettleOutcome:
+    """§6.3 phases 2 and 3 plus the count writes, inside the caller's lock hold.
+
+    Ruling R3 (widget freshness): the rule roll-up ops (`SetSystemAttributes` +
+    `SetMemberships` on each rule) are applied FIRST, in their own `backend.apply`;
+    only THEN are `crate_rule` and `library_container` re-listed and the Crates widget
+    `SetSystemNote` written, in a second `backend.apply` — otherwise the widget would
+    be built from the stale, pre-roll-up rule records still held in memory."""
+    result = SettleOutcome()
+    provider = pair.library.provider
+    try:
+        session.renew_lock()
+        fetch_container(session.paths, adapter, pair.library, "library", out)
+        skip = frozenset({pair.library.container_id}) if pair.library.noun == "crate" else frozenset()
+        discover_crates(session.paths, adapter, provider, skip, out)
+        result.refetched = True
+    except Exception as exc:  # noqa: BLE001 — every failure here is an unsettled backend, by definition
+        raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "re-fetch") from exc
+    try:
+        session.renew_lock()
+        run_sync(session, [pair.pair_id], False, False, out)
+        result.synced = True
+    except Exception as exc:  # noqa: BLE001
+        raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "sync") from exc
+    try:
+        session.renew_lock()
+        ops: list = []
+        desired: dict[Ref, Desired] = {}
+        rule_crates: dict[str, list[Ref]] = {}
+        for c in session.backend.list("library_container"):
+            if c.memberships.generated_by is not None:
+                rule_crates.setdefault(c.memberships.generated_by.identity, []).append(c.ref)
+        for w in outcome.writes:
+            m = w.membership
+            cid = w.container_id or (str(m.existing.attributes.get("containerId")) if m.existing is not None else None)
+            if cid is None:
+                result.notices.append(f"{m.crate.name!r}: no container id after the write; counts not written")
+                continue
+            ref = Ref("library_container", f"{provider.name}:{cid}")
+            cur = session.backend.find("library_container", ref.identity)
+            if cur is None:
+                result.notices.append(f"{ref.identity}: container note not found after sync; counts not written")
+                continue
+            attrs = {**V.system_attributes("library_container", cur.attributes), "segments": list(m.crate.segments), "depth": len(m.crate.segments),
+                     "members": len(m.members), "missing": len(m.missing)}
+            mem = replace(cur.memberships, generated_by=Ref("crate_rule", m.crate.rule))
+            desired[ref] = Desired(ref, cur.title, "", attrs, mem)
+            ops.append(SetSystemAttributes(ref, attrs))
+            if cur.memberships != mem:
+                ops.append(SetMemberships(ref, mem))
+            rule_crates.setdefault(m.crate.rule, [])
+            if ref not in rule_crates[m.crate.rule]:
+                rule_crates[m.crate.rule].append(ref)
+            result.containers_written.append(ref.identity)
+        if ops:
+            session.backend.apply(ops, session.index.known_ids(), IndexObserver(session.index, desired))
+            session.index.save()
+        # Ruling R3: roll-up ops are their own apply, applied BEFORE the rule/container
+        # re-list that feeds the widget — never combined into the same batch as the
+        # widget write, or the widget would render the pre-roll-up counts.
+        rule_ops: list = []
+        if plan.scoped_rules:
+            for rule_id in sorted(plan.scoped_rules):
+                members, missing = plan.rollups.get(rule_id, (0, 0))
+                rule_ref = Ref("crate_rule", rule_id)
+                rule_ops.append(SetSystemAttributes(rule_ref, {"members": members, "missing": missing}))
+                rule_ops.append(SetMemberships(rule_ref, Memberships(generated_crates=tuple(sorted(rule_crates.get(rule_id, []))))))
+                result.rules_written.append(rule_id)
+        else:
+            result.notices.append("--crate scoping: container counts written, rule roll-ups skipped (a scoped run cannot compute a rule's distinct-song totals)")
+        if rule_ops:
+            session.backend.apply(rule_ops, {}, None)
+        rules = session.backend.list("crate_rule")
+        containers = session.backend.list("library_container")
+        session.backend.apply([SetSystemNote(LIBRARY_REF, CRATES_WIDGET_TITLE, crates_html(rules, containers))], {}, None)
+    except Exception as exc:  # noqa: BLE001
+        raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "count writes") from exc
+    return result
+
+
+def apply_sections(plan: CratePlan, outcome: WriteOutcome, settled: SettleOutcome | None, failure: str | None, notices: list[str]) -> dict[str, list[str]]:
+    status = ("dry run — nothing written; a fetch of the library provider and a full sync would follow in an execution run (not simulated)" if outcome.dry_run
+              else failure if failure else "crates written and settled")
+    sections = {
+        "Outcome": [status],
+        "Phase 1 — Crate writes": list(outcome.mutations) or ["nothing to write"],
+        "Phase 2 — Re-fetch": ["done" if settled and settled.refetched else "not reached"],
+        "Phase 3 — Sync": ["done" if settled and settled.synced else "not reached"],
+        "Restore points": [f"apply-level restore point: {outcome.restore_point or ('none (dry run)' if outcome.dry_run else 'none captured')}"],
+        "Adoption (pre-adoption membership)": [f"{w.membership.crate.name} (id {w.container_id}): {', '.join(w.pre_adoption) or 'empty'}" for w in outcome.writes if w.action == "adopt"],
+        "Counts written": ([f"container {c}" for c in (settled.containers_written if settled else [])] + [f"rule {r}" for r in (settled.rules_written if settled else [])]),
+        "Notices": list(notices) + (settled.notices if settled else []),
+    }
+    sections.update({k: v for k, v in plan_sections(plan, []).items() if k in ("Summary", "Missing (collection gap)", "Stranded crates in the library provider", "Stranded container notes")})
+    return sections

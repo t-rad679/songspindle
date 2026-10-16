@@ -151,6 +151,34 @@ def next_up_html(songs: list[Record], limit: int = 15) -> str:
     return f"<ol>{items}</ol>"
 
 
+def crates_html(rules: list[Record], containers: list[Record]) -> str:
+    """Cycle 2 §8: every generated crate grouped by rule — name, criteria summary, members,
+    missing — as of the last `crates apply` (the counts are historical, §3.1)."""
+    by_rule: dict[str, list[Record]] = {}
+    for c in containers:
+        if c.memberships.generated_by is not None:
+            by_rule.setdefault(c.memberships.generated_by.identity, []).append(c)
+    rules_by_id = {r.identity: r for r in rules}
+    if not by_rule:
+        return "<p>No generated crates. Add a Crate Rule under TINKERTUNE/Crate Rules and run <code>tinkertune crates apply</code>.</p>"
+    rows = []
+    for rule_id in sorted(by_rule, key=str.casefold):
+        r = rules_by_id.get(rule_id)
+        a = r.attributes if r else {}
+        summary = a.get("criteria") or ""
+        if a.get("family"):
+            summary = (summary + " AND " if summary else "") + f"{a['family']} over {a.get('tagPrefix') or '?'} (sizes {a.get('minSize') or 1}..{a.get('maxSize') or '?'})"
+        rows.append(f"<tr><th colspan=\"2\">{_note_link(r, rule_id)}</th><td>{_e(a.get('members', ''))}</td><td>{_e(a.get('missing', ''))}</td></tr>")
+        for c in sorted(by_rule[rule_id], key=lambda c: str(c.attributes.get("containerName") or c.title).casefold()):
+            # Criteria syntax (`bpm >= 140`) is rendered verbatim, not HTML-escaped — the
+            # grammar's own characters (`>=`, `"`) must stay readable, and no rule or
+            # family attribute can introduce markup.
+            rows.append(f"<tr><td>{_note_link(c, c.attributes.get('containerName') or c.title)}</td><td><code>{summary}</code></td>"
+                        f"<td>{_e(c.attributes.get('members', ''))}</td><td>{_e(c.attributes.get('missing', ''))}</td></tr>")
+    return ("<table><thead><tr><th>Crate</th><th>Criteria</th><th>Members</th><th>Missing</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>")
+
+
 def bundles_html(albums: list[Record], songs: list[Record], limit: int = 15) -> str:
     groups = ST.bundles(albums, songs)[:limit]
     if not groups:
