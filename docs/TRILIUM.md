@@ -55,11 +55,12 @@ what ETAPI actually does, not what the mocks assume it does:
 - The deletion never cascades past the note and its system children: the sibling songs'
   album, artist, source container, and library container all survive.
 
-It is skipped unless `TINKERTUNE_TEST_ETAPI_URL` is set. The owner runs it against a
-throwaway instance (never the live library) with:
+It is skipped unless all three of `TINKERTUNE_TEST_ETAPI_URL`, `TINKERTUNE_TEST_ETAPI_TOKEN_FILE`,
+and `TINKERTUNE_TEST_PARENT_NOTE` are set. The owner runs it against a throwaway instance
+(never the live library) with:
 
 ```
-TINKERTUNE_TEST_ETAPI_URL=http://localhost:<port>/etapi TINKERTUNE_ETAPI_TOKEN=<token> .venv/bin/pytest tests/conformance/test_trilium_live.py -q
+TINKERTUNE_TEST_ETAPI_URL=http://localhost:<port>/etapi TINKERTUNE_TEST_ETAPI_TOKEN_FILE=<path to a file holding the token> TINKERTUNE_TEST_PARENT_NOTE=<throwaway parent note id> .venv/bin/pytest tests/conformance/test_trilium_live.py -q
 ```
 
 ETAPI has no endpoint listing deleted notes, so the other half of §7.1 — that a deleted
