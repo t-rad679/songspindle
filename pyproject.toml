@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tinkertune"
-version = "0.1.0"
+version = "0.2.0"
 description = "DJ library management on a knowledge-management backend: diff what you love against what you can play, rank the gap, research sources, keep Trilium in sync."
 requires-python = ">=3.12"
 dependencies = ["typer>=0.12", "requests>=2.31", "pyyaml>=6.0"]
