@@ -103,7 +103,7 @@ def fetch_container(paths: StatePaths, adapter: Adapter, ref: ContainerRef, role
         extra[f"adapter_{k}" if k in _RESERVED_META_KEYS else k] = v
     meta = write_snapshot(path, f"{ref.provider.name}:{ref.noun}:{ref.container_id}", [r.to_dict() for r in snap.records], extra_meta=extra)
     status = "unchanged" if before == meta["content_hash"] else ("new" if before is None else "CHANGED")
-    out(f"{ref.provider.name}:{ref.noun} {snap.name!r} → {len(snap.records)} records, {status} ({path.relative_to(paths.root)})")
+    out(f"{ref.provider.name}:{ref.noun} {snap.name!r} → {len(snap.records)} records, {status} ({path.relative_to(paths.state_root)})")
     for k, v in sorted(snap.meta.items()):
         if k == "warnings" or k in _NOISY_META_KEYS:
             continue
@@ -134,7 +134,7 @@ def discover_crates(paths: StatePaths, adapter: Adapter, provider: ContainerRef 
     doc = {"schema": 1, "provider": pcfg.name, "fetched_at": utcnow_iso(),
            "crates": [{"id": c.container_id, "name": c.name, "track_count": c.item_count} for c in crates]}
     atomic_write_text(manifest_path(paths, pcfg.name), json.dumps(doc, indent=2, sort_keys=True) + "\n")
-    out(f"{pcfg.name}: discovered {len(crates)} crate(s) → {manifest_path(paths, pcfg.name).relative_to(paths.root)}")
+    out(f"{pcfg.name}: discovered {len(crates)} crate(s) → {manifest_path(paths, pcfg.name).relative_to(paths.state_root)}")
     return crates
 
 

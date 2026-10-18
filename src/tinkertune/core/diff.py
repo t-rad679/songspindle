@@ -42,7 +42,7 @@ class ContainerSnap:
 def load_container(paths: StatePaths, ref: "ContainerRef", role: str, tag_values: tuple[str, ...] = (), is_pair_source: bool = False) -> ContainerSnap:
     p = paths.snapshot_path(ref.provider.name, ref.noun, ref.container_id)
     if not p.exists():
-        raise UsageError(f"no {role} snapshot for {ref.provider.name}:{ref.noun} {ref.container_id!r} at {p.relative_to(paths.root)}; run `tinkertune fetch` first")
+        raise UsageError(f"no {role} snapshot for {ref.provider.name}:{ref.noun} {ref.container_id!r} at {p.relative_to(paths.state_root)}; run `tinkertune fetch` first")
     meta, recs = read_snapshot(p)
     return ContainerSnap(f"{ref.provider.name}:{ref.container_id}", role, ref.provider.name, ref.noun, ref.container_id,
                          meta.get("container_name") or ref.container_id, meta, recs, meta.get("content_hash", ""), meta.get("fetched_at", ""),

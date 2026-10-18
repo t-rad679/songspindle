@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import pytest
 from tinkertune.providers.snapshot import read_snapshot
 from tests.fixtures.providers import FakeLibrary, FakeSource, _NoSignals
@@ -187,3 +188,43 @@ def test_dry_run_still_refuses_a_signalless_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeLibrary(p, role) if p.adapter == "mixxx" else _NoSignals(p, role))
     code, out, err = run(["fetch", "--signals", "--dry-run"], root)
     assert code == 2 and "declares no signals" in err
+
+
+def _relocate_to_user_level_marker(tmp_path: Path) -> Path:
+    """Move a per-directory fake project to the user-level marker home, so `root`
+    (`$XDG_CONFIG_HOME/tinkertune`) and `state_root` (`$XDG_STATE_HOME/tinkertune`)
+    are separate hierarchies — the owner's real layout. `fake_state` resolves
+    against the marker's own directory, so the whole project survives the move.
+    Returns a cwd that holds no marker of its own, forcing selection step 2."""
+    proj = fake_project(tmp_path)
+    user_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "tinkertune"
+    user_cfg.parent.mkdir(parents=True, exist_ok=True)
+    proj.rename(user_cfg)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    return elsewhere
+
+
+def test_dry_run_relativizes_state_paths_against_state_root_not_root(tmp_path):
+    """Regression. Under a user-level marker, snapshots live under `state_root`
+    while `root` is the config directory — two disjoint trees — so relativizing a
+    snapshot path against `root` raises `ValueError: not in the subpath` and the
+    command dies with `internal error` before printing a plan. Every other test in
+    this file uses the per-directory fixture, which nests `state/` INSIDE the root
+    and so cannot distinguish the two; this one is the only guard on the split."""
+    cwd = _relocate_to_user_level_marker(tmp_path)
+    code, out, err = run(["fetch", "--dry-run"], cwd)
+    assert code == 0, err
+    assert "is not in the subpath of" not in err and "internal error" not in err
+    assert "state/providers/mixxx/snapshots/crate-1.json" in out
+    assert "state/providers/spotify/snapshots" in out
+
+
+def test_real_fetch_relativizes_state_paths_against_state_root_not_root(tmp_path):
+    """The same split, on the write path: `providers.fetch` reports each snapshot it
+    wrote and the discovered-crate manifest, both relative to `state_root`."""
+    cwd = _relocate_to_user_level_marker(tmp_path)
+    code, out, err = run(["fetch"], cwd)
+    assert code == 0, err
+    assert "is not in the subpath of" not in err and "internal error" not in err
+    assert "state/providers/mixxx/snapshots/crate-1.json" in out

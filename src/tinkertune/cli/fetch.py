@@ -18,7 +18,7 @@ def _plan_container(paths, ref, role: str, out) -> str:
     WITHOUT spending it (§7.3)."""
     path = paths.snapshot_path(ref.provider.name, ref.noun, ref.container_id)
     status = "overwrite" if path.exists() else "new"
-    out(f"  {role:<7} {ref.provider.name}:{ref.noun}:{ref.container_id} → {path.relative_to(paths.root)} ({status})")
+    out(f"  {role:<7} {ref.provider.name}:{ref.noun}:{ref.container_id} → {path.relative_to(paths.state_root)} ({status})")
     return ref.provider.name
 
 
@@ -40,12 +40,12 @@ def _dry_run_fetch(s, pair, pool: AdapterPool, roles: list[str], only_signals: b
             pool.get(pair.library, "library")
             name = _plan_container(s.paths, pair.library, "library", out)
             counts[name] = counts.get(name, 0) + 1
-            out(f"  library  {pair.library.provider.name}: would discover every crate and write {manifest_path(s.paths, pair.library.provider.name).relative_to(s.paths.root)}")
+            out(f"  library  {pair.library.provider.name}: would discover every crate and write {manifest_path(s.paths, pair.library.provider.name).relative_to(s.paths.state_root)}")
     if signals or all_:
         adapter = pool.get(pair.source, "source")
         if not adapter.describe().signals:
             raise UsageError(f"adapter {pair.source.provider.adapter!r} declares no signals; nothing to fetch with --signals")
-        out(f"  signals  {pair.source.provider.name} → {s.paths.signals_dir(pair.source.provider.name).relative_to(s.paths.root)}/ (would refresh)")
+        out(f"  signals  {pair.source.provider.name} → {s.paths.signals_dir(pair.source.provider.name).relative_to(s.paths.state_root)}/ (would refresh)")
         counts[pair.source.provider.name] = counts.get(pair.source.provider.name, 0) + 1
     if not counts:
         out("  nothing to do")
