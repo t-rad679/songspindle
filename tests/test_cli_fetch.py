@@ -228,3 +228,95 @@ def test_real_fetch_relativizes_state_paths_against_state_root_not_root(tmp_path
     assert code == 0, err
     assert "is not in the subpath of" not in err and "internal error" not in err
     assert "state/providers/mixxx/snapshots/crate-1.json" in out
+
+
+def _add_second_pair(root: Path) -> None:
+    """A second enabled pair that deliberately SHARES the first pair's source
+    container and uses a different library container (the whole Mixxx library
+    rather than crate 1). Sharing the source is the point: it is what a per-pair
+    fetch pulled twice."""
+    from tinkertune.backends.fake import FakeBackend
+    b = FakeBackend(path=root / "state" / "fake.json")
+    b.open()
+    prov = {r.attributes.get("providerName"): r.note_id for r in b.list("provider")}
+    b.create_config("pair", {"pairId": "whole-library", "enabled": True, "sourceNoun": "playlist",
+                             "sourceContainerId": "3QxQjPKOLDbjtJRUEe7VLi", "libraryNoun": "library",
+                             "libraryContainerId": "*"},
+                    {"sourceProvider": prov["spotify"], "libraryProvider": prov["mixxx"]})
+
+
+def _fetched(out: str, needle: str) -> list[str]:
+    """The fetch-report lines naming `needle` — the ones `fetch_container` prints,
+    not the indented metadata or the snapshot filename inside them. Counting raw
+    substring hits over the whole output is wrong twice over: a container id also
+    appears in its own snapshot path, and 'discovered' also appears in
+    'discovered.json'."""
+    return [ln for ln in out.splitlines() if ln[:1] not in (" ", "") and needle in ln]
+
+
+def test_fetch_defaults_to_every_enabled_pair(tmp_path):
+    """Two enabled pairs and no --pair used to be a refusal ("several enabled
+    pairs"), which forced one invocation per pair and made the Cycle 2 migration
+    runbook's bare `tinkertune fetch` unrunnable. One run must cover both."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch"], root)
+    assert code == 0, err
+    assert "several enabled pairs" not in err
+    assert _fetched(out, "mixxx:crate 'World Bass'") and _fetched(out, "mixxx:library 'Mixxx library'")
+
+
+def test_fetch_dedups_a_source_container_shared_by_two_pairs(tmp_path):
+    """§7.3: the shared playlist is one request, not one per pair."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch", "--role", "source"], root)
+    assert code == 0, err
+    assert len(_fetched(out, "spotify:playlist")) == 1, out
+
+
+def test_fetch_discovers_crates_once_per_provider_across_pairs(tmp_path):
+    """Crate discovery walks every crate the provider has, so two pairs sharing a
+    library provider discover once — not once per pair."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch", "--role", "library"], root)
+    assert code == 0, err
+    assert len(_fetched(out, ": discovered ")) == 1, out
+
+
+def test_narrowing_to_one_pair_fetches_only_that_pair_s_library_container(tmp_path):
+    """`--pair` is accepted on the subcommand, not only on the root command, and
+    still narrows. Asserted on the library container each pair owns: crate 1 for
+    `world-bass`, the whole library for `whole-library`. Crate discovery is NOT a
+    discriminator here — it walks every crate either way."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch", "--pair", "world-bass", "--role", "library"], root)
+    assert code == 0, err
+    assert _fetched(out, "mixxx:crate 'World Bass'") and not _fetched(out, "mixxx:library 'Mixxx library'")
+
+
+def test_narrowing_skips_only_the_narrowed_pair_s_own_crate(tmp_path):
+    """The skip set is per-run, not global: with only `whole-library` selected,
+    crate 1 is nobody's library container this run, so discovery is free to pick
+    it up. Pinning this because the union skip in `_library_targets` is the one
+    place a stale per-pair skip would silently re-fetch."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch", "--pair", "whole-library", "--role", "library"], root)
+    assert code == 0, err
+    assert _fetched(out, "mixxx:library 'Mixxx library'")
+    assert len(_fetched(out, ": discovered ")) == 1, out
+
+
+def test_dry_run_estimate_dedups_across_pairs(tmp_path):
+    """The plan's request estimate is only useful if it matches what the real run
+    would spend, so the dry run dedups on the same keys."""
+    root = fake_project(tmp_path)
+    _add_second_pair(root)
+    code, out, err = run(["fetch", "--dry-run"], root)
+    assert code == 0, err
+    assert out.count("source  spotify:playlist:3QxQjPKOLDbjtJRUEe7VLi") == 1, out
+    assert out.count("would discover every crate") == 1, out
+    assert "spotify ≥1" in out, out
