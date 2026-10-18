@@ -274,6 +274,42 @@ def _details_hash(text: str) -> str:
 def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats]:
     cfg, stats = inp.config, PlanStats()
     current: dict[Ref, "Record"] = {r.ref: r for t in inp.current for r in inp.current[t]}
+    # Partial-run scope (§9.4). `pair` and the container memberships are set-valued
+    # facts that span every pair, but a run only ever computes them for the pairs it
+    # was asked to sync. Rewriting them wholesale from this run's accumulators is
+    # therefore correct only when the run covers every enabled pair. `sync --pair X`
+    # on a multi-pair library would otherwise narrow every note to X alone and drop
+    # the other pairs' membership — on the owner's two-pair library that is ~1200
+    # notes, a silent halving of `pair` and `playableIn` that the next full sync has
+    # to rebuild, and nothing in the report says a scope was lost rather than gained.
+    #
+    # The repair is a merge, NOT a blanket union with whatever the note already says:
+    # a full sync must still be able to REMOVE a membership the owner really did drop
+    # (a track pulled from a crate), and unioning unconditionally would make every
+    # removal impossible — a worse bug than the one being fixed. So this run stays
+    # authoritative for everything inside its own scope, and only facts belonging to
+    # pairs it never looked at are carried over from the stored note.
+    synced_pairs = {d["_meta"]["pair"] for d in inp.diffs}
+    run_containers = {cid for d in inp.diffs for cid in d["_meta"]["containers"]}
+
+    def _merge_pairs(cur: Any, computed: set[str]) -> list[str]:
+        """This run's pair ids, plus any stored id naming a pair it did not sync."""
+        stored = set(cur.attributes.get("pair") or []) if cur is not None else set()
+        return sorted(computed | (stored - synced_pairs))
+
+    def _merge_containers(cur_refs: tuple[Ref, ...], computed: tuple[Ref, ...]) -> tuple[Ref, ...]:
+        """This run's container refs, plus stored refs no in-scope container accounts
+        for. A container this run DID load stays this run's to add or remove.
+
+        Stored order is preserved and new refs appended, rather than putting the
+        computed ones first: `Memberships` compares as tuples, so a pure reordering
+        is an update like any other and would rewrite every note that merely gained a
+        retained ref. With this ordering an unchanged full run returns `cur_refs`
+        exactly, which is what keeps §9.4 ("a second sync over unchanged inputs
+        applies zero operations") true for the membership half."""
+        keep = set(computed) | {r for r in cur_refs if r.identity not in run_containers}
+        ordered = [r for r in cur_refs if r in keep] + [r for r in computed if r not in cur_refs]
+        return tuple(dict.fromkeys(ordered))
     albums_by_norm_name = {normalize_title(r.attributes.get("albumName") or "", ()): r.identity
                            for r in inp.current.get("album", []) if not r.identity.startswith("name:")}
     # Brief defect: without this pass, name-based album adoption (§6.1) only ever sees
@@ -353,6 +389,14 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
             if prev and not c.get("discovered"):
                 attrs["pair"] = sorted(set(prev.attributes["pair"]) | {pair_id})
                 paired = tuple(dict.fromkeys(prev.memberships.paired + paired))
+            if not c.get("discovered"):
+                # `prev` only unions across the diffs of THIS run; the stored note is
+                # what carries a pair this run was not asked about. Guarded by the same
+                # `discovered` contract as above — a discovered container is `pair=[]`
+                # always, so there is nothing to retain and retaining would leak scope.
+                attrs["pair"] = _merge_pairs(cur_rec, set(attrs["pair"]))
+                if cur_rec is not None:
+                    paired = _merge_containers(cur_rec.memberships.paired, paired)
             desired[ref] = Desired(ref, c["name"], f"<h1>{c['name']}</h1><p>{c['provider']} {c['noun']} {c['container_id']}. This note's body is yours.</p>",
                                    attrs, Memberships(paired=paired, generated_by=gen_by))
 
@@ -546,14 +590,21 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
                 real_ref = old_ref
         cur = current.get(real_ref)
         score = e.get("score")
-        wanted, playable = bool(acc["wanted"]), bool(acc["playable"])
+        # Merged before `direction` is derived, not after: a song that is library-only
+        # in the pair being synced but source-only in a pair that is not would other-
+        # wise be labelled `library_only` while still carrying a retained `wantedIn`.
+        wanted_in = _merge_containers(cur.memberships.wanted_in if cur else (),
+                                      tuple(Ref("source_container", c) for c in acc["wanted"]))
+        playable_in = _merge_containers(cur.memberships.playable_in if cur else (),
+                                        tuple(Ref("library_container", c) for c in acc["playable"]))
+        wanted, playable = bool(wanted_in), bool(playable_in)
         direction = "both" if wanted and playable else ("source_only" if wanted else "library_only")
         tags = sorted(acc["tags"] | ({INVALID_TAG} if ref.identity in inp.validate_flagged else set()))
         alb = e.get("album") or {}
         attrs: dict[str, Any] = {
             "identity": ref.identity, "isrc": e["isrc"], "title": e["title"], "artistNames": [a["name"] for a in e["artists"] if a.get("name")],
             "albumName": alb.get("name"), "releaseDate": alb.get("release_date"), "durationMs": e["duration_ms"], "normKey": e["norm_key"],
-            "bpm": e.get("bpm"), "key": e.get("key"), "direction": direction, "pair": sorted(acc["pairs"]), "addedAt": e.get("added_at"),
+            "bpm": e.get("bpm"), "key": e.get("key"), "direction": direction, "pair": _merge_pairs(cur, set(acc["pairs"])), "addedAt": e.get("added_at"),
             "containerPosition": e.get("position"), "score": score["score"] if score else None, "tier": score["tier"] if score else None,
             "scoreBasis": _json.dumps(score["score_basis"], sort_keys=True, separators=(",", ":")) if score else None,
             "scoredAt": None, "snapshotHash": acc["hash"], "tag": tags,
@@ -587,10 +638,9 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
             for part in [art["name"]] if art.get("provider_artist_id") else _split_artists(art["name"]):
                 artist_refs.append(Ref("artist", artist_identity(e["provider"], art.get("provider_artist_id"), part)))
         mem = Memberships(album=album_ref, artists=tuple(dict.fromkeys(artist_refs)),
-                          wanted_in=tuple(Ref("source_container", c) for c in acc["wanted"]),
-                          playable_in=tuple(Ref("library_container", c) for c in acc["playable"]))
+                          wanted_in=wanted_in, playable_in=playable_in)
         links = inp.links.get(real_ref.identity, [])
-        details = sync_details_html({**e, "direction": direction, "wanted_in": acc["wanted"], "tags": tags}, links, ref.identity in inp.validate_flagged)
+        details = sync_details_html({**e, "direction": direction, "wanted_in": [r.identity for r in wanted_in], "tags": tags}, links, ref.identity in inp.validate_flagged)
         if cur is None:
             attrs = {**attrs, "status": "playable" if playable else "missing", "exclude": False}
             children = (SystemChild("Sync details", details, "text/html"), SystemChild("Links", _json.dumps({"links": []}), "application/json"))

@@ -505,3 +505,69 @@ def test_build_plan_keeps_apply_owned_container_metadata(plan_inputs):
     assert dz.memberships.generated_by == rule
     touching = [o for o in ops2 if isinstance(o, (SetSystemAttributes, SetMemberships)) and o.ref == lib_ref]
     assert touching == [], "unchanged apply-owned metadata must not produce an op"
+
+
+def _second_pair(doc, pair_id="world-bass-2", library="mixxx:crate:9"):
+    """The same diff under a second pair id with its OWN library container, so the
+    two pairs genuinely disagree about `pair` and `playableIn`."""
+    d = json.loads(json.dumps(doc))
+    d["_meta"]["pair"] = pair_id
+    old = d["_meta"]["library"]
+    d["_meta"]["library"] = library
+    d["_meta"]["containers"][library] = d["_meta"]["containers"].pop(old)
+    d["_meta"]["containers"][library]["container_id"] = library.rsplit(":", 1)[-1]
+    for e in d["songs"]:
+        e["playable_in"] = [library if c == old else c for c in e["playable_in"]]
+    return d, old, library
+
+
+def test_a_one_pair_sync_does_not_strip_another_pair_s_pair_or_playable_in(world, tmp_path):
+    """§9.4. `pair` and `playableIn` span every pair, but a run computes them only for
+    the pairs it was asked to sync, so rewriting them wholesale from this run's
+    accumulators narrows every note to that one pair. On the owner's two-pair library
+    that was ~1200 notes silently losing half their scope, with the next full sync
+    left to rebuild it. Confirmed failing before the merge (373 `pair` and 265
+    `playableIn` operations on a one-pair dry run of the real library)."""
+    root, b, doc = world
+    doc2, lib1, lib2 = _second_pair(doc)
+    inputs, idx = _inputs(tmp_path, b, [doc, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+
+    both = [s for s in b.list("song") if set(s.attributes.get("pair") or []) == {"world-bass", "world-bass-2"}]
+    assert both, "setup: a song must belong to both pairs"
+    playable = [s for s in both if {r.identity for r in s.memberships.playable_in} == {lib1, lib2}]
+    assert playable, "setup: a song must be playable in both pairs' library containers"
+
+    # Sync ONE pair. The other pair's scope is out of this run's reach and must survive.
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, _, _ = P.build_plan(inputs2)
+    narrowed = [op for op in ops2 if isinstance(op, P.SetSystemAttributes) and op.ref.type == "song"
+                and "world-bass-2" not in (op.attributes.get("pair") or [])]
+    assert not narrowed, f"a one-pair sync narrowed `pair` on {len(narrowed)} song(s)"
+    dropped = [op for op in ops2 if isinstance(op, P.SetMemberships) and op.ref.type == "song"
+               and lib2 not in {r.identity for r in op.memberships.playable_in}]
+    assert not dropped, f"a one-pair sync dropped the other pair's playableIn on {len(dropped)} song(s)"
+
+
+def test_a_sync_still_removes_a_membership_its_own_library_really_dropped(world, tmp_path):
+    """The guard against over-correcting the above: the merge retains only containers
+    OUT OF SCOPE for this run. A container the run did load stays its to remove, or a
+    track pulled from a crate would keep its membership for ever — a worse failure
+    than the narrowing this fixes, because nothing would ever repair it."""
+    root, b, doc = world
+    doc2, lib1, lib2 = _second_pair(doc)
+    inputs, idx = _inputs(tmp_path, b, [doc, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+
+    victim = next(s for s in b.list("song") if lib2 in {r.identity for r in s.memberships.playable_in})
+    pulled = json.loads(json.dumps(doc2))
+    for e in pulled["songs"]:
+        if e["identity"] == victim.identity:
+            e["playable_in"] = [c for c in e["playable_in"] if c != lib2]
+    inputs2, _ = _inputs(tmp_path, b, [doc, pulled])
+    ops2, _, _ = P.build_plan(inputs2)
+    removals = [op for op in ops2 if isinstance(op, P.SetMemberships) and op.ref == victim.ref
+                and lib2 not in {r.identity for r in op.memberships.playable_in}]
+    assert removals, "a full sync must still remove a membership the library dropped"
