@@ -10,7 +10,7 @@ Two of these are spec corrections, not mere implementation choices — **D7** an
 below. The repository never writes to Trilium notes directly; the owner (or Claude with the
 Trilium MCP) mirrors those two corrections into the Trilium note *Specs → Cycle 2 → Iteration 2*.
 
-A second section below, "Controller rulings during execution (R1–R24)", records the deviations
+A second section below, "Controller rulings during execution (R1–R25)", records the deviations
 the controller ruled on while the plan was built — five of those also need the same Trilium
 mirror and are marked.
 
@@ -163,7 +163,7 @@ Serves `core/guards.py`. Before pruning (and before crate planning, wired into `
 Serves spec §5.7/§7.2. A blocking expansion problem (collision, ceiling, over-length, syntax) makes
 container claims undecidable, so `prune` refuses (exit 8) until the rules are fixed.
 
-## Controller rulings during execution (R1–R24)
+## Controller rulings during execution (R1–R25)
 
 These are plan deviations the controller ruled on mid-execution — not choices the plan itself
 made, but corrections to the plan's own code or tests discovered while building against it. The
@@ -418,6 +418,30 @@ for a running Mixxx (none does; no skill or doc claims 9 for it) would need upda
 mirror needed: this brings the implementation into line with the spec as written, rather than
 deviating from it.**
 
+### R25 — `pair` and the container memberships are per-note facts a partial sync must preserve, not per-run facts it may rewrite — implementation-side, no spec change
+
+`build_plan` wrote a song's `pair` from `sorted(acc["pairs"])` and its `wantedIn`/`playableIn`
+from `acc["wanted"]`/`acc["playable"]`, all accumulated over the diffs **of the current run**.
+That is only correct for a run covering every enabled pair. With `--pair` reaching `sync` (and
+`fetch`), a one-pair run on the owner's two-pair library narrowed every note to that pair alone:
+373 `pair` and 265 `playableIn` operations out of 1361, halving the scope of ~1200 notes. Nothing
+in the report distinguished scope lost from scope gained, and only the next full sync rebuilt it.
+Ruling: the attribute means *every pair this note belongs to*, so a run is authoritative only
+inside its own scope and retains facts belonging to pairs it did not load (`_merge_pairs`,
+`_merge_containers`). Deliberately **not** a union with the stored value: a full sync must still
+remove a membership the owner really dropped — a track pulled from a crate — and an unconditional
+union makes every removal impossible, which is strictly worse because nothing would ever repair
+it. A container the run DID load stays its to add or remove, which is what keeps removal working
+and §9.4 ("a second sync over unchanged inputs applies zero operations") true. Two consequences
+found the hard way: `Memberships` compares as tuples, so the merge preserves stored order and
+appends — putting computed refs first churned 259 notes on reordering alone; and `direction` is
+derived after the merge, or a song reads `library_only` while carrying a retained `wantedIn`.
+Discovered containers are excluded, keeping R15's and §6.1's `pair=[]` contract. Costs if wrong:
+a note that genuinely leaves a pair keeps that pair in `pair` until a run covering it sees the
+change — recoverable by one full sync, where the previous behaviour's loss was not. **No spec
+mirror: §9.4's idempotency requirement is what this restores; the wholesale rewrite was the
+deviation.** See M14 for the part this does not fix.
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
@@ -427,9 +451,15 @@ section for the rationale; nothing here depends on it, flagged for visibility on
 
 ## Deferred to Cycle 3
 
-Three findings from the final whole-branch review are real but out of scope for the one fix wave;
-each is correct as it stands today. Recorded here so the next cycle can pick them up without
-re-deriving them.
+M9, M10 and M13 are findings from the final whole-branch review: real, out of scope for the one
+fix wave, and correct as they stand today. Recorded here so the next cycle can pick them up
+without re-deriving them.
+
+M14 is different on both counts — it was found afterwards, against the owner's live library rather
+than the review, and it is **not** correct as it stands: a partial sync writes aggregate values it
+has no way to compute. It is deferred because the repair is a semantics decision rather than a
+bug with one right answer, not because it is harmless. Until it is settled, prefer a full `sync`
+over `sync --pair` on a multi-pair library.
 
 - **M9 — the criteria universe is walked twice per crate, and tag sets are rebuilt per predicate.**
   `core/crates.py:216` (`C.evaluate_criteria` per song) and `:228` (`C.count_unknown` over the same
@@ -451,3 +481,16 @@ re-deriving them.
   container keeps its place in the rule's relation between the apply that stranded it and the
   prune that deletes it. Consistent with `validate`'s `generated-crate-link` check (which is what
   would otherwise fire), so nothing is reported wrong; mentioned for the record.
+- **M14 — a partial sync still writes library-wide aggregates it cannot compute.** R25 fixes the
+  set-valued facts (`pair`, `wantedIn`, `playableIn`), which merge cleanly. The rest of a one-pair
+  run's 805 remaining operations cannot: `core/plan.py`'s album roll-up (`knownTracks`,
+  `queuedTracks`, `playableTracks`) and artist `queuedCount` are counted over the songs in scope,
+  and a song's `score`/`scoredAt`/`tier` and library row fields (`durationMs`, `mixxxPath`,
+  `mixxxTrackId`, `bpm`, `key`) come from the containers in scope — the owner's two pairs see 6
+  source containers vs 1, and a 280-row crate vs a 578-row library, so each run computes a
+  different and individually defensible answer. A count taken over half the library is not a
+  partial fact that can be merged; it is wrong. Two candidate fixes, neither obviously right: have
+  a partial run skip the attributes it cannot fully compute, or have `sync --pair` refuse outright
+  when more than one pair is enabled (the narrower, more honest option — `fetch` now defaults to
+  all pairs precisely so the flag is rarely wanted). Deferred because it is a semantics decision
+  about what `--pair` means for derived values, not a bug with one correct repair.
