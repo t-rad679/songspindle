@@ -80,3 +80,65 @@ def test_from_records_reads_the_triple_and_snapshot_hash():
     r = ContainerResolver.from_records(RECORDS)
     wb = r.resolve("crate/world-bass", quoted=False)[0]
     assert (wb.provider, wb.noun, wb.container_id) == ("mixxx", "crate", "1")
+
+
+def _twin(key: str, cid: str, *, snap: bool, gb: str | None = None) -> Named:
+    return Named(key, "crate", ("World Bass",), gb, "mixxx", cid, snap)
+
+
+def test_twins_collapse_to_the_member_holding_the_snapshot():
+    # R29: the survivor is chosen by evidence of state, never by notation. The husk is
+    # the member whose notation is already canonical, so a notation rule would keep the
+    # empty note *because it looked right* and delete the one with the tracks.
+    r = ContainerResolver([_twin("mixxx:crate:1", "1", snap=False), _twin("mixxx:1", "1", snap=True)])
+    assert len(r) == 1
+    hits = r.resolve("world-bass", quoted=False)
+    assert [h.key for h in hits] == ["mixxx:1"]
+    assert hits[0].identities == ("mixxx:1", "mixxx:crate:1")
+
+
+def test_a_group_with_no_snapshot_fails_closed():
+    # Nothing to choose by, so every member survives and the caller's ambiguity
+    # refusal still fires. Dedupe applies only where it is provably a notation
+    # difference, never as a guess.
+    r = ContainerResolver([_twin("mixxx:crate:1", "1", snap=False), _twin("mixxx:1", "1", snap=False)])
+    assert len(r) == 2
+    assert sorted(h.key for h in r.resolve("world-bass", quoted=False)) == ["mixxx:1", "mixxx:crate:1"]
+
+
+def test_a_group_with_two_snapshots_fails_closed():
+    r = ContainerResolver([_twin("mixxx:crate:1", "1", snap=True), _twin("mixxx:1", "1", snap=True)])
+    assert len(r) == 2
+
+
+def test_different_nouns_are_different_containers():
+    # The equivalence key is the whole triple, so a crate and a playlist with the same
+    # integer id never collapse into one another.
+    crate = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True)
+    playlist = Named("mixxx:playlist:1", "playlist", ("World Bass",), None, "mixxx", "1", True)
+    assert len(ContainerResolver([crate, playlist])) == 2
+
+
+def test_an_incomplete_triple_is_never_a_dedupe_candidate():
+    # THE landmine: generated crates from `core/crates.py` have no provider and no
+    # container id. Without this rule they all group under ("", "crate", "") and
+    # collapse into a single entry, silently dropping every crate but one.
+    gens = [Named(f"Reds {i}", "crate", ("World Bass", f"Reds {i}"), "world-bass-colors") for i in range(4)]
+    assert len(ContainerResolver(gens)) == 4
+
+
+def test_the_survivor_inherits_generated_by_from_the_group():
+    # The husks hold the stranded `generatedBy` relations; the survivors have none.
+    # Without inheritance the survivor's `generated` goes True -> False and the refusal
+    # at criteria.py:338 silently stops protecting those crates.
+    r = ContainerResolver([_twin("mixxx:crate:9", "9", snap=False, gb="world-bass-colors"),
+                           _twin("mixxx:9", "9", snap=True)])
+    survivor = r.entries[0]
+    assert survivor.key == "mixxx:9"
+    assert survivor.generated_by == "world-bass-colors" and survivor.generated
+
+
+def test_a_survivor_with_its_own_rule_keeps_it():
+    r = ContainerResolver([_twin("mixxx:crate:9", "9", snap=False, gb="old-rule"),
+                           _twin("mixxx:9", "9", snap=True, gb="live-rule")])
+    assert r.entries[0].generated_by == "live-rule"

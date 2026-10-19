@@ -5,7 +5,8 @@ resolver, so `--crate` keeps working unchanged when nested crates land upstream.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 
 from tinkertune.core.records import Record
 
@@ -57,9 +58,60 @@ class Named:
         return (self.key, *self.aliases)
 
 
+def _collapse(entries: list[Named]) -> list[Named]:
+    """R29: collapse entries that denote the same container.
+
+    A container IS `(provider, noun, container_id)`; the identity string merely renders
+    it. Two notes carrying one triple are one container under two notations, and treating
+    that as a genuine ambiguity is what made the superseded-identity duplicates
+    unrepairable (retired M15): the printed remedy "prefix the noun" matched both twins.
+
+    Survivor selection is by EVIDENCE (`has_snapshot`), never by notation, and the
+    distinction is load-bearing. Canonical notation includes the noun, so the stale husk
+    is the member that already looks canonical — a notation rule would keep the empty note
+    and discard the one holding the tracks.
+
+    Collapsing happens here rather than in `resolve()` so both construction paths get it,
+    `__len__` reports containers rather than notes, and no query repeats the work.
+    """
+    groups: dict[tuple[str, str, str], list[Named]] = defaultdict(list)
+    out: list[Named] = []
+    for n in entries:
+        if n.provider and n.container_id:
+            groups[(n.provider, n.noun, n.container_id)].append(n)
+        else:
+            # An entry without a complete triple is not a dedupe candidate. This is not a
+            # special case for generated crates; it is the rule. Without it every
+            # not-yet-applied crate from `core/crates.py` groups under ("", "crate", "")
+            # and collapses into one entry.
+            out.append(n)
+    for members in groups.values():
+        if len(members) == 1:
+            out.append(members[0])
+            continue
+        with_snapshot = [m for m in members if m.has_snapshot]
+        if len(with_snapshot) != 1:
+            # Fail closed: nothing to choose by, or two equally-good claims. Every member
+            # survives, the caller's ambiguity refusal still fires, and `validate`'s
+            # `container-identity-conflict` reports why.
+            out.extend(members)
+            continue
+        survivor = with_snapshot[0]
+        superseded = [m for m in members if m is not survivor]
+        out.append(replace(survivor,
+                           aliases=survivor.aliases + tuple(sorted(m.key for m in superseded)),
+                           # Generated-ness is a property of the container, not of the
+                           # note: the husk is where a stranded `generatedBy` relation
+                           # lives. Inheriting it keeps `criteria.py`'s generated-container
+                           # refusal protecting the container until `crates apply --adopt`
+                           # puts the relation back on the survivor.
+                           generated_by=survivor.generated_by or next((m.generated_by for m in superseded if m.generated_by), None)))
+    return out
+
+
 class ContainerResolver:
     def __init__(self, entries: list[Named]):
-        self.entries = sorted(entries, key=lambda n: n.key)
+        self.entries = sorted(_collapse(entries), key=lambda n: n.key)
 
     @classmethod
     def from_records(cls, records: list[Record]) -> "ContainerResolver":
