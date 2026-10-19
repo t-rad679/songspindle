@@ -320,3 +320,25 @@ def test_hand_added_cover_path_survives_sync_while_a_real_provider_id_is_rewritt
         "a hand-added label sharing the provider-id SHAPE with no configured adapter must survive a sync untouched"
     )
     assert raw_note.label_values("myPath") == ["/home/it/notes.txt"]
+
+
+def test_stale_snapshot_guard_applies_to_sync(project):
+    """§2.4 applied to the command that actually writes. `prune` and `crates` already
+    refused over a snapshot older than the library provider's store; `sync` did not, so
+    the one command that rewrites every song note from a snapshot was the one command
+    that would happily rewrite it from yesterday's. Ported from the main-branch
+    implementation, which guards `core/sync.py` where cycle-2 guarded only the planners."""
+    code, out, err = run(["sync"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    assert code == 9, err
+    assert "fetch" in err, "name the way out"
+    code, out, err = run(["sync", "--allow-stale-snapshot"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    assert code == 0, err
+    assert "stale" in out, "proceeding over a stale snapshot is announced, not silent"
+
+
+def test_a_stale_snapshot_blocks_sync_before_anything_is_written(project):
+    """The guard runs in `compute_diffs`, i.e. before `build_plan` — so a refusal leaves
+    the backend exactly as it was rather than half-applied."""
+    before = _backend(project).path.read_text()
+    assert run(["sync"], project, env={"TINKERTUNE_TEST_STALE": "1"})[0] == 9
+    assert _backend(project).path.read_text() == before, "a refused sync writes nothing"

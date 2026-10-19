@@ -40,6 +40,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,14 @@ class TimingLibrary(Adapter):
             env={**os.environ, "MIXXXLIB_FAKE_DIR": str(FIX)},
         )
         return a._fetch_container(noun, cid)
+
+    def source_mtime(self):
+        # `Adapter.source_mtime` defaults to None, which §2.4's guard reads as "the store's
+        # mtime could not be determined" and therefore treats as stale — the deliberately
+        # fail-closed answer for an unmounted volume. This fixture's store is the committed
+        # mixxxlib envelope, which is never newer than a snapshot the test just fetched, so
+        # it answers the same way `tests/fixtures/providers.py` does.
+        return datetime(2000, 1, 1, tzinfo=timezone.utc)
 
     def fetch_signals(self, skip=frozenset()):
         return {}

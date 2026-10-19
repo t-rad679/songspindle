@@ -11,6 +11,7 @@ from tinkertune.core import diff as D
 from tinkertune.core import validate as VAL
 from tinkertune.core.bindings import BindingSet
 from tinkertune.core.guards import refuse_if_library_root_unavailable as _refuse_if_library_root_unavailable
+from tinkertune.core.guards import refuse_if_snapshot_stale
 from tinkertune.core.plan import IndexObserver, PlanInputs, PlanReport, SetSystemNote, build_plan, summary
 from tinkertune.core.records import LIBRARY_REF
 from tinkertune.core.render import bundles_html, burn_down_html, crates_html, last_sync_html, next_up_html, validation_html
@@ -33,7 +34,8 @@ def owner_state(records: list) -> dict[str, dict[str, Any]]:
     return {r.identity: {"exclude": r.attributes.get("exclude") is True, "status": r.attributes.get("status")} for r in records}
 
 
-def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current_songs: list) -> list[dict[str, Any]]:
+def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current_songs: list,
+                  allow_stale_snapshot: bool = False, notices: list[str] | None = None) -> list[dict[str, Any]]:
     diffs = []
     containers = session.backend.list("source_container")
     for pair in pairs:
@@ -59,7 +61,19 @@ def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current
             _refuse_if_library_root_unavailable(snap)
         signals, hashes = D.load_signals(session.paths, pair.source.provider.name)
         src_caps = load_adapter(pair.source.provider, "source").describe()
-        lib_caps = load_adapter(pair.library.provider, "library").describe()
+        lib_adapter = load_adapter(pair.library.provider, "library")
+        lib_caps = lib_adapter.describe()
+        # §2.4, applied to the command that actually writes. `cli/prune.py` and
+        # `cli/crates.py` already refused to PLAN over a snapshot older than the library
+        # provider's store; `sync` is the command that rewrites every song note from that
+        # snapshot, so it was the one command that would happily rewrite today's library
+        # from yesterday's crates. The guard goes here rather than in `run_sync` so it
+        # fires before `build_plan` — a refusal therefore leaves the backend untouched.
+        # The library snapshot alone is checked: a source snapshot has no local store to
+        # be older than, which is why `source_mtime()` is the library adapter's.
+        notice = refuse_if_snapshot_stale(library, lib_adapter.source_mtime(), allow_stale_snapshot)
+        if notice is not None and notices is not None:
+            notices.append(notice)
         previous = D.read_diff(session.paths, pair.pair_id) if freeze_scores else None
         diffs.append(D.compute_pair_diff(pair.pair_id, wanted, library, signals, hashes, src_caps, lib_caps,
                                          BindingSet.from_config(session.config.bindings), owner_state(current_songs), previous, date.today(),
@@ -67,12 +81,16 @@ def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current
     return diffs
 
 
-def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: bool, out: Callable[[str], None], skip_validate: bool = False) -> SyncOutcome:
+def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: bool, out: Callable[[str], None],
+             skip_validate: bool = False, allow_stale_snapshot: bool = False) -> SyncOutcome:
     pairs = [resolve_pair(session.config, p) for p in pair_ids] if pair_ids else session.config.enabled_pairs()
     if not pairs:
         resolve_pair(session.config, None)            # raises the usage error with the hint
     current = {t: session.backend.list(t) for t in CONTENT_TYPES}
-    diffs = compute_diffs(session, pairs, freeze_scores, current["song"])
+    notices: list[str] = []
+    diffs = compute_diffs(session, pairs, freeze_scores, current["song"], allow_stale_snapshot, notices)
+    for notice in notices:
+        out(notice)
     links = {s.identity: session.backend.read_links(s).links for s in current["song"] if s.system_children.get("Links")}
     flagged = VAL.load_flagged(session.paths)
     today = date.today().isoformat()
