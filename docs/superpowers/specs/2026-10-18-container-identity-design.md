@@ -83,9 +83,12 @@ merely picking consistently.
 
 `f"{provider}:{noun}:{container_id}"`, defined in exactly one place:
 `core/records.py:container_identity()`, which gains the `noun` parameter and stops being dead
-code. Implementation found five call sites, not one: `core/diff.py`, `core/validate.py`, two in
-`core/crates.py`, and `core/snapshots.py` — each builds a container identity instead of
-constructing the string inline. `core/plan.py:344` needs no change: its `"identity": cid` passes
+code. Implementation found far more than the one call site this section originally named:
+eight call expressions across five modules as of this change — `core/diff.py`,
+`core/snapshots.py`, `core/reidentify.py`, three in `core/crates.py`, and two in
+`core/validate.py` — each builds a container identity instead of constructing the string
+inline. That count is a snapshot, not an invariant; treat it as a floor, not a ceiling, the
+next time a module needs one. `core/plan.py:344` needs no change: its `"identity": cid` passes
 through the value the caller computed.
 
 Two independent definitions of the notation is how M15 happened, so the single definition is a
