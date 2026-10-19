@@ -83,8 +83,10 @@ merely picking consistently.
 
 `f"{provider}:{noun}:{container_id}"`, defined in exactly one place:
 `core/records.py:container_identity()`, which gains the `noun` parameter and stops being dead
-code. `core/diff.py:47` calls it instead of building the string inline. `core/plan.py:344` needs
-no change: its `"identity": cid` passes through the value `diff.py` computed.
+code. Implementation found five call sites, not one: `core/diff.py`, `core/validate.py`, two in
+`core/crates.py`, and `core/snapshots.py` — each builds a container identity instead of
+constructing the string inline. `core/plan.py:344` needs no change: its `"identity": cid` passes
+through the value the caller computed.
 
 Two independent definitions of the notation is how M15 happened, so the single definition is a
 requirement and not a tidiness preference.
@@ -310,21 +312,25 @@ circular.
 
 | # | step | why it cannot move |
 |---|---|---|
-| 1 | deploy resolver + findings | `prune` cannot plan until ambiguity collapses |
+| 0 | deploy resolver + findings | `prune` cannot plan until the ambiguity collapses |
+| 1 | **owner edits the *World Bass Colors* crate rule's `criteria`** to `in:crate/World Bass` | `prune plan` and `crates plan` both refuse on `in:"World Bass"`'s cross-noun ambiguity until this lands; pre-existing owner config, not caused by this design, but nothing past it is reachable without it |
 | 2 | `validate` | precondition: 39 drift, 32 superseded, **0** conflict, **0** duplicate-identity |
-| 3 | `prune plan`, **reviewed with the owner before step 4** | 424 notes; the list gets human eyes |
-| 4 | `prune apply --all --plan ...` | frees the `mixxx:crate:N` strings the husks squat on |
-| 5 | `reidentify plan` | only now are all 39 eligible and 0 blocked |
-| 6 | `reidentify apply --all --plan ...` | rewrites 39 labels, rebuilds the index |
-| 7 | `crates apply --adopt-all` | relinks the rule's 31 relations, which died with the husks |
-| 8 | `fetch`, `validate`, `sync --dry-run` | the done-check |
+| 3 | *(recommended)* run the live conformance suite once, against a throwaway Trilium | first real exercise of `ReIdentify`'s write path, which a past bug in exactly this kind of path is what created the 32 duplicate pairs; a precaution, not a gate |
+| 4 | `prune plan` | exit 0 only once step 1 is done; 424 notes (392 songs + 32 husks) |
+| 5 | **STOP — reviewed with the owner before step 6** | human eyes on the plan before any deletion |
+| 6 | `prune apply --all --plan ...` | frees the `mixxx:crate:N` strings the husks squat on |
+| 7 | `reidentify plan` | only now are all 39 eligible and 0 blocked |
+| 8 | `reidentify apply --all --plan ...` | rewrites 39 labels, rebuilds the index |
+| 9 | `crates apply --adopt-all` | relinks the rule's 31 relations, which died with the husks |
+| 10 | `fetch`, `validate`, `sync --dry-run` | the done-check |
 
 `validate` at step 2 exits **4**, and that is the expected result rather than a reason to
 stop: `container-identity-drift` is `finding` severity, so 39 of them set the exit code. The
-precondition is the finding *counts* in the table, not a zero exit. Only steps 3 and 8 gate on
-an exit code.
+precondition is the finding *counts* in the table, not a zero exit. Only steps 4 and 10 gate on
+an exit code (step 4 on the `in:` ambiguity refusing with exit 8 until step 1 is done; step 10 on
+`sync --dry-run` reporting zero operations).
 
-Step 4 must precede step 7 for a second reason worth recording: the 392 legacy song notes point
+Step 6 must precede step 9 for a second reason worth recording: the 392 legacy song notes point
 at canonical containers, so they already match `in:` criteria today and are already in the
 `crates` membership universe (`core/crates.py:166`). Crate contents are currently inflated by
 duplicate songs. Pruning before applying crates is therefore required, not merely tidy.

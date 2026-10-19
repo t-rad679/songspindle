@@ -1,0 +1,340 @@
+# Container identity migration (R29 / R30)
+
+This is the runbook for the container half of the identity work described in
+[`docs/superpowers/specs/2026-10-18-container-identity-design.md`](superpowers/specs/2026-10-18-container-identity-design.md),
+rulings **R29** (a container's identity is the triple `(provider, noun, container_id)`, rendered
+as `provider:noun:container_id`) and **R30** (`tinkertune reidentify plan|apply` is the only
+sanctioned way to rewrite an existing note's identity label).
+
+It is separate from [`docs/MIGRATION-2026-10-cycle-2.md`](MIGRATION-2026-10-cycle-2.md), which
+covers the **song** identity rungs (the `key:` notation). The two migrations have different
+preconditions, different done-checks, and touch different notes. **Run this one after the
+song-identity steps in the cycle-2 runbook are finished** — this runbook assumes that document's
+migration is done and does not re-check it.
+
+Run every command from inside the library's working directory (the user-level marker makes
+`tinkertune` itself location-independent, but the `reports/` files land in whatever directory
+you're standing in when you run it — pick one directory and stay in it for this whole runbook).
+
+## Before you start: what this fixes
+
+`b11a4a2` changed container identity from `provider:noun:container_id` to `provider:container_id`
+(D1). Nothing could rewrite an existing note's identity string, so the next `sync` computed an
+identity no note carried, found nothing, and created a second note beside each existing one. The
+live library currently holds, measured directly rather than estimated:
+
+- **32 pairs of Mixxx crate notes** for the same crate under two notations: a stale **husk**
+  (`mixxx:crate:N`, no `snapshotHash`, holds the rule's `generatedBy` relation) and the **live
+  note** (`mixxx:N`, real track counts, `snapshotHash` present).
+- **392 duplicate song notes** under a superseded identity rung (handled by the cycle-2 runbook,
+  not this one — but see the note on crate contents in step 9 below).
+- **6 Spotify playlist notes and 1 Mixxx library container note** still on the old notation, with
+  no squatter yet.
+
+R29 fixes the *resolver* so it stops assuming a stored identity is canonical (it now groups
+containers by the triple and picks the survivor by evidence of fetched state, never by
+notation). R30 adds the only write path that may change an `identity` label once one exists.
+Neither one retroactively fixes the notes already on disk — that's what the steps below do.
+
+---
+
+## Step 0 — deploy this branch
+
+Land the resolver, the four new `validate` findings, and `tinkertune reidentify`. Nothing below
+works without them: `prune` cannot plan while the ambiguity in step 1 is live, and `reidentify`
+doesn't exist until this step lands.
+
+```
+cd ~/src/tinkertune && git switch main && git pull
+.venv/bin/pip install -e '.[dev]' && .venv/bin/pytest          # must be green
+```
+
+## Step 1 — owner action: fix the ambiguous crate rule
+
+**This step is not caused by this migration — it's pre-existing owner configuration — but
+nothing past it works until it's done, so it comes first.**
+
+The crate rule *World Bass Colors* (Trilium: `TINKERTUNE → Crate Rules → World Bass Colors`,
+`ruleId` `world-bass-colors`) has `criteria` set to exactly:
+
+```
+in:"World Bass"
+```
+
+Two containers genuinely carry that name: a Mixxx crate (`mixxx:1`) and a Spotify playlist
+(`spotify:2F82u6VRMgzPaiXdoneztD`). That makes the reference ambiguous, and both `prune plan` and
+`crates plan` refuse rather than guess which one the rule means. Confirmed live:
+
+```
+$ tinkertune prune plan
+tinkertune: criteria reference error: in:"World Bass" is ambiguous: crate mixxx:1, playlist
+spotify:2F82u6VRMgzPaiXdoneztD; prefix the noun (crate/, playlist/, library/) or quote the
+full path
+(exit 8)
+
+$ tinkertune crates plan --pair worldbass
+tinkertune: criteria reference error: in:"World Bass" is ambiguous: ...
+(exit 2)
+```
+
+**The fix:** in Trilium, change that rule's `criteria` attribute to:
+
+```
+in:crate/World Bass
+```
+
+This is the owner's edit to make, by hand, in Trilium — nothing in this runbook or the tool
+touches that note. **Worth noting why this remedy only works now:** before this migration's
+resolver change landed, `crate/World Bass` matched *both* twins (the live `mixxx:1` crate note
+*and* the stale `mixxx:crate:1` husk, because the old resolver treated them as two unrelated
+containers) and still returned 2 hits — so the exact remedy the tool prints dead-ended. That
+circularity was the core of the bug this design closes. With the resolver change in step 0, the
+two Mixxx-crate notations now collapse into one equivalence group before `in:` ever sees them, so
+`crate/World Bass` resolves to exactly 1 and the remedy actually works.
+
+Nothing past this point can be verified end-to-end until this edit is made. Everything else in
+this runbook that depends on it says so.
+
+## Step 2 — `tinkertune validate`
+
+```
+$ tinkertune validate
+```
+
+**Expect exit 4. That is correct, not a failure to fix before continuing.** `validate` exits
+non-zero whenever any `finding`-severity issue exists, and `container-identity-drift` is a
+`finding`. The precondition this step checks is the **counts**, not the exit code:
+
+| code | severity | expected count now |
+|---|---|---|
+| `container-identity-drift` | finding | **39** |
+| `superseded-container` | warning | **32** |
+| `container-identity-conflict` | finding | **0** |
+| `duplicate-identity` | finding | **0** |
+
+Measured against the live library at the time this runbook was written: 39 / 32 / 0 / 0, exit 4.
+If your counts differ, stop and find out why before continuing — but **do not treat the exit code
+itself as a stop condition.** Only steps 4 and 10 below gate on an exit code.
+
+> **Why this won't be zero at the end either, exactly:** after the full migration these four
+> codes should all read 0 — that's one of the two done-checks in step 10 — but a non-zero exit
+> from `validate` at that point could still come from unrelated pre-existing findings (adoption
+> candidates, song-side drift the cycle-2 runbook handles, etc). Check the four *codes*, not the
+> program's exit status, at every step that mentions `validate`.
+
+## Step 3 — *(recommended, not required)* run the live conformance suite once
+
+`ReIdentify`'s real write path — the first operation in this codebase that can change an
+`identity` label — has never executed against a real Trilium. `tests/conformance/test_trilium_live.py`
+is skipped project-wide whenever `TINKERTUNE_TEST_ETAPI_URL` is unset, so the operation is
+covered only against the fake backend in the test suite. R30 exists *because* a past bug in the
+real label-write path is what created the 32 duplicate pairs this migration is now cleaning up —
+so before pointing `reidentify apply` at the real library, it's worth exercising the real write
+path once, including `check_reidentify_rewrites_label_and_refuses_conflicts`
+(`tests/conformance/suite.py:803`), which checks the rewrite happens and that a conflicting
+target is refused.
+
+```
+TINKERTUNE_TEST_ETAPI_URL=<url of a THROWAWAY Trilium instance> .venv/bin/pytest tests/conformance/test_trilium_live.py
+```
+
+**This must point at a throwaway Trilium instance you can afford to have mutated and thrown
+away — never at the owner's real library.** This step is a precaution, not a gate: nothing later
+in this runbook checks whether it ran, and the owner may decline it. It exists only to buy
+confidence before step 8's `reidentify apply` touches real notes for the first time.
+
+## ⚠ Do not reach for `sync` as a remedy during this window
+
+**This box is placed here, before any step where the instinct to run `sync` might come up, on
+purpose.** `tinkertune sync --dry-run` exits 0 right now — a clean exit can look like "nothing's
+wrong, carry on" — but it is not safe to run `sync` for real at any point before step 8
+(`reidentify apply`) has finished. Confirmed live:
+
+```
+$ tinkertune sync --dry-run
+...
+  Operations: CREATE   source_container spotify:playlist:1O4uHEeOMihiLJAhoOLxDJ  'Green World Bass'
+  Operations: CREATE   source_container spotify:playlist:2F82u6VRMgzPaiXdoneztD  'World Bass'
+  Operations: CREATE   source_container spotify:playlist:3lezW7pZdEYC0boSIYOvkd  'Red World Bass'
+  Operations: CREATE   source_container spotify:playlist:3tMvrEJWTAKHosdgwWajd6  'White World Bass'
+  Operations: CREATE   source_container spotify:playlist:62LG3Ow30sMDlcZdFdAUcg  'Black World Bass'
+  Operations: CREATE   source_container spotify:playlist:6KGEgefHlBvafoPKkxlKav  'Blue World Bass'
+  Operations: CREATE   library_container mixxx:library:*  'Mixxx library'
+(exit 0)
+```
+
+Those seven `CREATE` lines are brand-new duplicate container notes — the same M15 bug this whole
+migration exists to close, happening again. The 6 Spotify playlists and the Mixxx library
+container still carry the *old* notation on disk, and nothing yet holds the canonical string for
+them, so `sync` reads that as "these containers don't exist yet" and offers to create them fresh.
+**Running `sync` for real anywhere before step 8 is done would manufacture exactly the twins this
+migration is trying to delete.**
+
+This instinct is natural, and it used to be actively encouraged: an earlier version of one of the
+tool's guard messages printed "run `tinkertune sync` first" as its suggested remedy for a related
+problem. That guard was fixed as part of this work, but if you've seen that message before, or if
+`sync --dry-run`'s clean exit looks like a green light, this is the box warning you off it.
+
+## Step 4 — `tinkertune prune plan`
+
+```
+$ tinkertune prune plan
+```
+
+**Expect exit 0, once step 1 is done.** Before step 1's rule fix, this refuses with the same
+`in:"World Bass"` ambiguity shown above (exit 8) — I verified this refusal directly and could not
+verify the success path without editing the owner's rule myself, which is out of scope for this
+runbook to do.
+
+**If this still refuses after step 1 is done, stop and report the refusal verbatim** rather than
+guessing at a further fix — a continuing ambiguity after the rule edit would mean something about
+step 1 didn't take effect the way this runbook expects.
+
+Once it succeeds, expect the plan to list **392 song notes plus 32 container notes (the husks)**
+— 424 notes total — and to write `reports/<date>-prune-plan.md` and `.json`.
+
+## Step 5 — STOP: review the plan with the owner
+
+**Read `reports/<date>-prune-plan.md` before running anything in step 6.** It lists ~424 notes
+headed for deletion — 392 duplicate song notes and all 32 Mixxx-crate husks. This is a human
+checkpoint, not a formality: it's the only point in this migration where a person looks at the
+actual list of notes before any of them are gone. Confirm the husks are the stale
+`mixxx:crate:N` notes (no `snapshotHash`, zero track count) and not their live `mixxx:N`
+counterparts, and confirm nothing in the "Protected (immune)" section (owner-zone markers) is
+something you expected to lose.
+
+## Step 6 — `tinkertune prune apply --all --plan reports/<date>-prune-plan.json --yes`
+
+```
+tinkertune prune apply --all --plan reports/<date>-prune-plan.json --yes
+```
+
+Use the exact plan file `prune plan` wrote in step 4 — `apply --all` binds to it by digest and
+refuses if anything drifted since. This deletes the 392 duplicate songs and the 32 husks,
+**freeing the `mixxx:crate:N` identity strings they were squatting on.** That's the whole reason
+this step has to happen before re-identifying anything: `identity` is unique per note, so the 32
+live Mixxx-crate notes cannot be rewritten to `mixxx:crate:N` while a husk still holds that
+string.
+
+A pre-delete dump of every deleted note's attributes and body is written to
+`reports/<date>-prune-report.md` *before* anything is actually deleted, so nothing here depends
+on Trilium's own undo/retention window.
+
+**Also record why this must precede step 9 (`crates apply --adopt-all`), not just step 7-8:** the
+392 duplicate song notes point at canonical container identities, so they already match `in:`
+criteria and are already counted in the `crates` membership universe
+(`core/crates.py:166`) — meaning crate contents are *currently* inflated by duplicate songs.
+Pruning them first is required for the right crate membership counts, not merely tidy ordering.
+
+## Step 7 — `tinkertune reidentify plan`
+
+```
+$ tinkertune reidentify plan
+```
+
+Before step 6, this reports **7 eligible, 32 blocked** (confirmed live, exit 0) — the 32 blocked
+candidates are exactly the 32 Mixxx crates whose target identity (`mixxx:crate:N`) is still held
+by a husk. After step 6 frees those strings, expect **39 eligible, 0 blocked**. This writes
+`reports/<date>-reidentify-plan.md` and `.json`; like `prune plan`, it takes no lock and writes no
+notes.
+
+**If anything is still blocked here, stop — do not proceed to step 8.** `reidentify apply --all`
+refuses outright while even one candidate is blocked (see step 8), so a non-zero blocked count
+here means step 6 didn't fully clear the squatters, not that you can work around it by applying
+the eligible subset early.
+
+## Step 8 — `tinkertune reidentify apply --all --plan reports/<date>-reidentify-plan.json --yes`
+
+```
+tinkertune reidentify apply --all --plan reports/<date>-reidentify-plan.json --yes
+```
+
+Rewrites all 39 identity labels (the 32 freed Mixxx crates, the 6 Spotify playlists, and the
+Mixxx library container) from the old notation to the canonical `provider:noun:container_id`
+form, then rebuilds the local index inside the same lock — the index is keyed by identity, so a
+rewritten label with a stale index entry is exactly how the next `sync` would create a fresh
+twin.
+
+**Why `apply --all` cannot be run before step 6, as a design choice rather than a limitation:**
+it refuses the *entire* run while *any* candidate is blocked, not just the blocked ones — the 7
+originally-eligible candidates could not have been re-identified early even if you wanted to.
+That's deliberate: it's what forces `prune` to run before re-notation, so the correct order is
+enforced by the tool itself rather than merely documented here and trusted.
+
+This step is reversible in the narrow sense the design doc states: no note is created or deleted
+and exactly one label changes per note, so the inverse of any `reidentify` run is another
+`reidentify` run. It is not reversible in the sense of "redoes the prune" — step 6's deletions
+are not undone by anything in this step.
+
+## Step 9 — `tinkertune crates apply --adopt-all`
+
+```
+tinkertune crates apply --adopt-all --pair worldbass --yes
+```
+
+(Pass `--pair` explicitly if more than one pair is enabled — `crates plan`/`apply` need it to
+pick one when there's more than one candidate.)
+
+Relinks the *World Bass Colors* rule's 31 `generatedCrate` relations. Those relations lived on
+the husk notes (the resolver's survivor-selection in step 0 made the husk, not the live note, the
+one carrying `generatedBy` before this ran) and died with them in step 6. `--adopt-all` takes
+over the 31 now-un-owned crates and re-establishes the relations on the surviving, correctly
+re-identified notes.
+
+This step cannot move earlier than step 6/8 for the reason already noted in step 6: until the
+duplicate songs are pruned, crate membership counts are inflated, and until containers are
+re-identified, `in:` criteria resolve against the wrong notes.
+
+## Step 10 — the done-check
+
+```
+tinkertune fetch
+tinkertune validate
+tinkertune sync --dry-run
+```
+
+**Done is two independent checks, and both must pass:**
+
+1. **The four `validate` codes from step 2 all read 0:** `container-identity-drift`,
+   `superseded-container`, `container-identity-conflict`, `duplicate-identity`. (`validate`'s
+   exit code may still be non-zero from unrelated findings — check the codes, not the exit
+   status, same as step 2.)
+2. **`tinkertune sync --dry-run` reports zero operations.** Per spec §9.4, "a second sync over
+   unchanged inputs applies zero operations." **This is the stronger of the two checks.** Any
+   `CREATE` in the output means the stored notation and the canonical renderer still disagree
+   somewhere, and the very next real `sync` would manufacture a fresh set of duplicate notes —
+   this tests the actual failure mode the migration exists to close (see the warning box above
+   step 4), not a proxy for it. Don't treat a clean `validate` alone as "done" without also
+   confirming this.
+
+If either check fails, something in steps 6–9 didn't complete the way this runbook expects —
+re-run `reidentify plan` and `prune plan` and compare their counts against steps 4 and 7 before
+retrying anything.
+
+---
+
+## Quick reference: command order
+
+| # | step | gates on |
+|---|---|---|
+| 0 | deploy this branch | — |
+| 1 | owner edits the *World Bass Colors* rule's `criteria` | blocks 4, 9 |
+| 2 | `tinkertune validate` | counts only (39/32/0/0); exit 4 is expected |
+| 3 | *(recommended)* live conformance suite, throwaway Trilium | — |
+| 4 | `tinkertune prune plan` | step 1 |
+| 5 | **STOP** — owner reviews `reports/<date>-prune-plan.md` | step 4 |
+| 6 | `tinkertune prune apply --all --plan ... --yes` | step 5 sign-off |
+| 7 | `tinkertune reidentify plan` | step 6 (0 blocked expected) |
+| 8 | `tinkertune reidentify apply --all --plan ... --yes` | step 7 (0 blocked) |
+| 9 | `tinkertune crates apply --adopt-all` | steps 6 and 8 |
+| 10 | `fetch` / `validate` / `sync --dry-run` | the done-check |
+
+**Do not run `tinkertune sync` for real (without `--dry-run`) at any point before step 8 is
+complete** — see the warning box above step 4.
+
+## See also
+
+- Design doc: [`docs/superpowers/specs/2026-10-18-container-identity-design.md`](superpowers/specs/2026-10-18-container-identity-design.md)
+- Ruling R29 (the triple, canonical rendering, survivor selection): design doc §7
+- Ruling R30 (`reidentify` is the only writer of `identity`): design doc §7
+- Song-identity migration (run first): [`docs/MIGRATION-2026-10-cycle-2.md`](MIGRATION-2026-10-cycle-2.md)

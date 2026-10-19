@@ -1,5 +1,10 @@
 # Cycle 2 roll-out and identity migration (spec §7.5)
 
+> **This document covers song identity only.** The container half of the same identity work
+> (R29/R30) has its own runbook, [`docs/MIGRATION-2026-10-container-identity.md`](MIGRATION-2026-10-container-identity.md),
+> with different preconditions and a different done-check. Run it **after** this document's
+> steps are finished, not interleaved with them.
+
 Run from any directory (the user-level marker is active). Every step prints what it did;
 stop at the first surprise and read the report it names.
 
