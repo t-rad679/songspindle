@@ -18,6 +18,11 @@ mirror and are marked.
 
 ### D1 — Container identity stays `<provider>:<containerId>`; the segment tuple is the claim key
 
+> **Superseded in part (2026-10-18).** R29 in `2026-10-18-container-identity-design.md` replaces the
+> `<provider>:<containerId>` notation with `<provider>:<noun>:<containerId>`, because dropping
+> the noun lets a Mixxx crate and a Mixxx playlist with the same integer id claim one identity.
+> The second clause below — the segment tuple is the claim key — stands unchanged.
+
 Serves spec §3.2, §5.7, §6.1, §6.2/§6.3. Cycle 1 §6.1 keys every container note on `provider` +
 `containerId`, and `find()` in both backends resolves containers that way. §3.2's "the container's
 identity is this segment tuple" is realised as: a generated container note carries `segments`
@@ -164,6 +169,9 @@ Serves spec §5.7/§7.2. A blocking expansion problem (collision, ceiling, over-
 container claims undecidable, so `prune` refuses (exit 8) until the rules are fixed.
 
 ## Controller rulings during execution (R1–R28)
+
+**R29 and R30 are not here.** They were ruled after Cycle 2 closed and live in
+`2026-10-18-container-identity-design.md` §7, with the design that motivates them.
 
 These are plan deviations the controller ruled on mid-execution — not choices the plan itself
 made, but corrections to the plan's own code or tests discovered while building against it. The
@@ -509,31 +517,17 @@ has no way to compute. It is deferred because the repair is a semantics decision
 bug with one right answer, not because it is harmless. Until it is settled, prefer a full `sync`
 over `sync --pair` on a multi-pair library.
 
-M15 is the same kind of item as M14 — found against the live library, not correct as it stands,
-and currently **blocking** the identity migration that the duplicate notes require. It is written
-up below with the evidence, because the next person to hit it will hit it as an exit 8 with a
-remedy that cannot work.
+M15 was this kind of item — found against the live library and blocking the identity migration
+the duplicate notes require. It has since been designed out rather than deferred; the bullet
+below is a pointer to where.
 
-- **M15 — a superseded container identity makes `in:` ambiguous against its own successor, and
-  the suggested remedies cannot resolve it.** The live library holds 62 `library_container` notes
-  identified `mixxx:crate:N` and 47 identified `mixxx:N` — the container-level half of the same
-  identity change that produced 392 duplicate song notes. `prune plan` therefore refuses with
-  exit 8: `in:"World Bass" is ambiguous: crate mixxx:1, crate mixxx:crate:1, playlist
-  spotify:2F82…`. Three things make this worse than an ordinary ambiguity. (1) It is not a real
-  ambiguity: `mixxx:1` and `mixxx:crate:1` are the *same Mixxx crate* under two identity
-  notations, one of them superseded. (2) Neither remedy the message prints can resolve it —
-  prefixing the noun (`crate/World Bass`) still matches both, and there is no path that
-  distinguishes them. (3) It is circular: R4 refuses because an unresolvable `in:` makes rule
-  claims undecidable, but the duplicates causing it are exactly what `prune` exists to remove,
-  so the only command that can clear the condition is the command the condition blocks. The
-  information needed is already present — `validate` reports `identity-drift` for the song half
-  and `prune` has a `superseded-identity` reason — so the likely repair is for container
-  reference resolution to collapse candidates that denote the same provider container
-  (`provider`, `noun`, `container_id`) before judging ambiguity, with the superseded notation
-  losing. That is a semantics decision about identity equivalence, not a one-line fix, which is
-  why it is recorded rather than patched. Related: the error text repeats the same sentence once
-  per generated crate (31 times here) instead of deduplicating the way M6 taught
-  `criteria-reference` to.
+- **M15 — RETIRED 2026-10-18, superseded by `2026-10-18-container-identity-design.md`.** A superseded container
+  identity made `in:` ambiguous against its own successor, with no printed remedy that could
+  resolve it, and circularly blocked the `prune` run that would have cleared it. All three parts
+  are closed by that design: the false ambiguity (its §3.2 collapses candidates on the
+  `(provider, noun, container_id)` triple), the circularity (its §6 fixes the step order), and the
+  error printing one sentence 31 times. See rulings **R29** and **R30** there. Kept here as a
+  pointer because the next person to meet an exit 8 from `prune plan` will look for M15 first.
 
 - **M9 — the criteria universe is walked twice per crate, and tag sets are rebuilt per predicate.**
   `core/crates.py:216` (`C.evaluate_criteria` per song) and `:228` (`C.count_unknown` over the same
