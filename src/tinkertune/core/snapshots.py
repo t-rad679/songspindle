@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tinkertune.config.records import ContainerRef, LibraryConfig, wanted_containers
 from tinkertune.core.diff import ContainerSnap, load_container
-from tinkertune.core.records import Record
+from tinkertune.core.records import Record, container_identity
 from tinkertune.errors import UsageError
 from tinkertune.providers.fetch import read_manifest
 from tinkertune.state.paths import StatePaths
@@ -17,7 +17,11 @@ def load_all_snapshots(paths: StatePaths, config: LibraryConfig, source_containe
     manifest_ids: frozenset[str] | None = None
 
     def take(ref: ContainerRef, role: str, tags=(), is_pair_source=False) -> None:
-        ident = f"{ref.provider.name}:{ref.container_id}"
+        # R29: the notation has exactly one definition, so this dedup/missing key must be
+        # noun-ful too, even though no provider in the current configuration serves both a
+        # source and a library role (`roles` on `ProviderConfig` is per-provider) — a
+        # provider that did would otherwise collide here.
+        ident = container_identity(ref.provider.name, ref.noun, ref.container_id)
         if ident in seen:
             return
         # Final review M3: mark the identity seen BEFORE the load, so a container two pairs
