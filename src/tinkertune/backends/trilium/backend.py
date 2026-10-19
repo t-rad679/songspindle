@@ -13,8 +13,8 @@ from tinkertune.config.titles import config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
 from tinkertune.core.links import normalize_url
-from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, RejectLink, SetMemberships,
-                                  SetStatus, SetSystemAttributes, SetSystemNote, SetView)
+from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
+                                  SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError, UsageError
 
@@ -622,6 +622,8 @@ class TriliumBackend(StorageBackend):
                 r = self._link(op, known, created_in_dry, dry)
             elif isinstance(op, Delete):
                 r = self._delete(op, known, created_in_dry, dry)
+            elif isinstance(op, ReIdentify):
+                r = self._reidentify(op, known, created_in_dry, dry)
             elif isinstance(op, SetView):
                 # Fix round 1: a silently-ignored write op is the worst shape for this
                 # interface — `SetView` is vestigial (no plan-building code emits one;
@@ -1058,6 +1060,27 @@ class TriliumBackend(StorageBackend):
         if self._children is not None:
             self._children.pop(nid, None)
         return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) removed")
+
+    def _reidentify(self, op: ReIdentify, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+        """R30: rewrite the `identity` label in place. See `ReIdentify`'s docstring for
+        why this is the only operation allowed to, and `schema.py`'s note on the label."""
+        nid = self._resolve(op.ref, known, frozenset(created_in_dry))
+        note = None if nid is None or self._is_dry_placeholder(nid) else self._get_note_or_none(nid)
+        if note is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        if op.new_identity == op.ref.identity:
+            return OpResult(op, "unchanged", nid, "identity already reads the target")
+        other = self.find(op.ref.type, op.new_identity)
+        if other is not None and other.note_id != nid:
+            return OpResult(op, "refused", nid, f"{op.new_identity} is already held by note {other.note_id}; prune it first")
+        if dry:
+            return OpResult(op, "updated", nid, f"{op.ref.identity} -> {op.new_identity}")
+        self._set_label(note, V.IDENTITY_LABEL, [op.new_identity])
+        # `self._identity` is keyed by note id (see `_identity_of`/`_create`/`_delete`),
+        # so the rewritten label has to move with it or a cached lookup would keep
+        # answering with the identity this note no longer carries.
+        self._identity[nid] = (op.ref.type, op.new_identity)
+        return OpResult(op, "updated", nid, f"{op.ref.identity} -> {op.new_identity}")
 
     # ── lock ──
     def _lock_label(self) -> tuple[dict | None, LockInfo | None]:

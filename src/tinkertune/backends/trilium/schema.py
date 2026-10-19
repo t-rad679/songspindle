@@ -22,8 +22,9 @@ TEMPLATE_TITLES = T.TITLES
 # by checking label *ownership* in Python; `searchString` is Trilium-native content
 # this module owns instead, so the same ownership distinction has to be expressed in
 # Trilium's own query language, which has no ownership operator. The fix: match on
-# `#identity` instead, a label only `_create()` ever writes (`V.IDENTITY_LABEL`,
-# never part of `template_attributes()`), so no template-definition note can ever
+# `#identity` instead, a label only `_create()` and `ReIdentify` (R30, the sole
+# sanctioned exception) ever write (`V.IDENTITY_LABEL`, never part of
+# `template_attributes()`), so no template-definition note can ever
 # carry it, owned or inherited — a positive-presence test rather than a negative
 # existence test that depends on inheritance semantics at all.
 # It also gained an ancestor constraint (`note.ancestors.noteId = '{library_id}'`,

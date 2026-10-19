@@ -89,10 +89,28 @@ class Delete:
     reason: str = ""
 
 
-Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, SetView, Delete]
+@dataclass(frozen=True)
+class ReIdentify:
+    """Zone `identity` (R30): rewrite a note's `identity` label in place.
+
+    The ONLY operation permitted to change an identity, and the only reason it exists:
+    `identity` was a label only `_create()` ever wrote, so when the notation for a type
+    changed, the next sync computed an identity no note carried, found nothing, and
+    created a second note beside each existing one.
+
+    Creates and deletes nothing, and touches exactly one label, so the inverse of any
+    run is another run. Refuses when another note already holds `new_identity` — the
+    superseded note must be pruned first, which is why prune precedes re-notation.
+    """
+    ref: Ref
+    new_identity: str
+
+
+Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, SetView, Delete, ReIdentify]
 
 ZONES = {Create: "creation", SetSystemAttributes: "system", SetMemberships: "system", SetSystemNote: "system note",
-         SetStatus: "transition", AppendLink: "links", RejectLink: "links", SetView: "views", Delete: "deletion"}
+         SetStatus: "transition", AppendLink: "links", RejectLink: "links", SetView: "views", Delete: "deletion",
+         ReIdentify: "identity"}
 
 ACTIONS = ("created", "updated", "unchanged", "refused", "existing", "deleted")
 

@@ -14,8 +14,8 @@ from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, 
 from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, RejectLink, SetMemberships,
-                                  SetStatus, SetSystemAttributes, SetSystemNote, SetView)
+from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
+                                  SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.errors import LockedError, NoLibraryError, UsageError
 
@@ -392,6 +392,8 @@ class FakeBackend(StorageBackend):
                 r = self._reject_link(op, known)
             elif isinstance(op, Delete):
                 r = self._delete(op, known)
+            elif isinstance(op, ReIdentify):
+                r = self._reidentify(op, known, dry)
             elif isinstance(op, SetView):
                 # Fix round 1 (Task 11): `SetView` is vestigial — no plan-building code
                 # emits one — but a backend that silently ignored it if something did
@@ -747,6 +749,24 @@ class FakeBackend(StorageBackend):
             self._forget(cid)
         self._forget(nid)
         return OpResult(op, "deleted", nid, f"{len(system_kids)} system child note(s) removed")
+
+    def _reidentify(self, op: ReIdentify, known: dict[Ref, str], dry: bool) -> OpResult:
+        nid = self._resolve(op.ref, known)
+        if nid is None:
+            return OpResult(op, "refused", None, f"no {op.ref.type} with identity {op.ref.identity}")
+        if op.new_identity == op.ref.identity:
+            return OpResult(op, "unchanged", nid, "identity already reads the target")
+        holder = self._identity_index.get((op.ref.type, op.new_identity))
+        if holder is not None and holder != nid:
+            return OpResult(op, "refused", nid, f"{op.new_identity} is already held by note {holder}; prune it first")
+        if dry:
+            return OpResult(op, "updated", nid, f"{op.ref.identity} -> {op.new_identity}")
+        n = self.notes[nid]
+        self._set_label(n, V.IDENTITY_LABEL, op.new_identity)
+        # The identity index is this backend's `find()`, so it has to move with the label.
+        self._identity_index.pop((op.ref.type, op.ref.identity), None)
+        self._identity_index[(op.ref.type, op.new_identity)] = nid
+        return OpResult(op, "updated", nid, f"{op.ref.identity} -> {op.new_identity}")
 
     # ── interface: setup / views / lock / config ──
     def setup(self, spec: LibrarySpec) -> Library:
