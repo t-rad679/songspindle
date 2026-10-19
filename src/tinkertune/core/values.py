@@ -103,6 +103,10 @@ SCHEMA: dict[str, tuple[AttrDef, ...]] = {
     "tag_mapping": (AttrDef("tagValue", T, O), AttrDef("enabled", B, O)),
     "crate_rule": (
         AttrDef("crateName", T, O), AttrDef("criteria", T, O), AttrDef("matchMode", T, O), AttrDef("enabled", B, O),
+        # A rule identifies itself with `ruleId` and names itself with `ruleName`; see
+        # CONFIG_KEYS below for why those are two attributes and not one. `ruleMode` and
+        # `familyMode` are the mode spellings of `family` and `matchMode`.
+        AttrDef("ruleId", T, O), AttrDef("ruleName", T, O), AttrDef("ruleMode", T, O), AttrDef("familyMode", T, O),
         AttrDef("family", T, O), AttrDef("tagPrefix", T, O), AttrDef("minSize", N, O), AttrDef("maxSize", N, O),
         AttrDef("namePattern", T, O, multi=True), AttrDef("tagSeparator", T, O), AttrDef("pathSeparator", T, O),
         AttrDef("members", N, S), AttrDef("missing", N, S),
@@ -166,7 +170,14 @@ CONTAINER_TYPES = ("source_container", "library_container")
 # Out-of-band fix `FQXWvRNK3ZMr`: the natural key of each configuration type. A `~name`
 # entry is a relation (its target note id is the key part); everything else is a label.
 # `config_identity` joins the parts with `|`; `config/records.py` already keys on these.
-CONFIG_KEYS: dict[str, tuple[str, ...]] = {"provider": ("providerName",), "pair": ("pairId",), "crate_rule": ("crateName",),
+# A nested tuple is an ALTERNATION: the first part that is present wins, and the key is
+# missing only when every alternative is. A crate rule's identity is `ruleId` when set,
+# else `crateName` — the two are not synonyms. A family rule generates MANY crates, so
+# "the crate name" is not a property of the rule at all: `namePattern` names the crates
+# it generates and `ruleId` names the rule that generated them. `crateName` stays the
+# one-field shorthand for a simple rule, where rule and crate really are one to one.
+CONFIG_KEYS: dict[str, tuple[str | tuple[str, ...], ...]] = {"provider": ("providerName",), "pair": ("pairId",),
+                                           "crate_rule": (("ruleId", "crateName"),),
                                            "binding": ("sourceItemId",), "tag_mapping": ("~container", "tagValue")}
 
 
@@ -175,11 +186,16 @@ def config_identity(type_: str, attributes: Mapping[str, Any], relations: Mappin
     note the owner is still writing; callers fall back to the title for display)."""
     parts: list[str] = []
     for key in CONFIG_KEYS[type_]:
-        if key.startswith("~"):
-            targets = relations.get(key[1:], ())
-            value = targets[0] if targets else None
-        else:
-            value = attributes.get(key)
+        value = None
+        for alt in ((key,) if isinstance(key, str) else key):
+            if alt.startswith("~"):
+                targets = relations.get(alt[1:], ())
+                candidate = targets[0] if targets else None
+            else:
+                candidate = attributes.get(alt)
+            if candidate not in (None, ""):
+                value = candidate
+                break
         if value in (None, ""):
             return None
         parts.append(str(value))

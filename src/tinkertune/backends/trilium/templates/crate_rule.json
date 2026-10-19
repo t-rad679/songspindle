@@ -36,6 +36,26 @@
   ],
   [
    "label",
+   "label:ruleId",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:ruleName",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:ruleMode",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:familyMode",
+   "promoted,single,text"
+  ],
+  [
+   "label",
    "label:family",
    "promoted,single,text"
   ],

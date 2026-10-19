@@ -18,7 +18,8 @@ PAIR = {"pairId": "worldbass", "enabled": True, "sourceNoun": "playlist", "sourc
 
 
 def test_config_identity_is_the_natural_key():
-    assert V.CONFIG_KEYS == {"provider": ("providerName",), "pair": ("pairId",), "crate_rule": ("crateName",),
+    # A nested tuple is an alternation (first present part wins), not a composite key.
+    assert V.CONFIG_KEYS == {"provider": ("providerName",), "pair": ("pairId",), "crate_rule": (("ruleId", "crateName"),),
                              "binding": ("sourceItemId",), "tag_mapping": ("~container", "tagValue")}
     assert V.config_identity("provider", SPOTIFY, {}) == "spotify"
     assert V.config_identity("tag_mapping", {"tagValue": "color/white"}, {"container": ("c1",)}) == "c1|color/white"
@@ -105,3 +106,15 @@ def test_validate_reports_title_drift_and_setup_add_provider_writes_a_readable_t
     code, out, err = run(["setup", "--refresh-views"], root)
     assert code == 0 and f"config:{p.note_id}" in out
     assert run(["validate", "--json"], root)[0] == 0
+
+
+def test_a_crate_rule_is_identified_by_ruleid_or_cratename_and_titled_by_its_name():
+    """The identity and the name are two different things (`values.CONFIG_KEYS`): a family
+    rule generates many crates, so `crateName` cannot be the rule's identity in general."""
+    assert V.config_identity("crate_rule", {"ruleId": "world-bass-colors"}, {}) == "world-bass-colors"
+    assert V.config_identity("crate_rule", {"crateName": "Fast"}, {}) == "Fast", "the simple-rule shorthand still keys"
+    assert V.config_identity("crate_rule", {"ruleId": "r", "crateName": "Fast"}, {}) == "r", "ruleId wins"
+    assert V.config_identity("crate_rule", {"ruleName": "World Bass Colors"}, {}) is None, "a name is not an identity"
+    assert config_title("crate_rule", {"ruleId": "world-bass-colors", "ruleName": "World Bass Colors"}, {}) == "World Bass Colors"
+    assert config_title("crate_rule", {"ruleId": "wbc", "ruleName": "Ignored", "crateName": "Fast"}, {}) == "Fast"
+    assert config_title("crate_rule", {"ruleId": "world-bass-colors"}, {}) == "World-bass-colors", "no name given, fall back to the slug"

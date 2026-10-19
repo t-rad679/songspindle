@@ -26,7 +26,9 @@ def config_title(type_: str, attributes: Mapping[str, Any], names: Mapping[str, 
     if type_ == "tag_mapping":
         return f"{names.get('container', '?')} → {a.get('tagValue') or ''}"
     if type_ == "crate_rule":
-        return _cap(a["crateName"])
+        # The title is a name, so it takes the names in specificity order and falls back
+        # to the identity slug only when the owner gave the rule no name at all.
+        return _cap(a.get("crateName") or a.get("ruleName") or a["ruleId"])
     if type_ == "binding":
         return f"{a.get('kind') or 'match'}: {a['sourceItemId']}"
     raise ValueError(f"{type_!r} is not a configuration type")

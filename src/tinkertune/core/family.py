@@ -19,6 +19,8 @@ DEFAULT_PATH_SEPARATOR = " - "
 DEFAULT_MATCH_MODE = "union"
 MATCH_MODES = ("union", "intersection")
 FAMILIES = ("combinations",)
+# `ruleMode` is the mode spelling of `family`: "family" means the one family in FAMILIES.
+RULE_MODES = ("single", "family")
 _WORDS = ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve")
 
 
@@ -27,8 +29,9 @@ class RuleSpec:
     identity: str
     note_id: str | None
     title: str
+    display_name: str
     enabled: bool
-    has_crate_name: bool
+    has_identity: bool
     criteria: str | None
     family: str | None
     tag_prefix: str | None
@@ -38,6 +41,8 @@ class RuleSpec:
     tag_separator: str
     path_separator: str
     match_mode: str | None
+    rule_mode: str | None
+    family_mode: str | None
     unreadable: tuple[str, ...]
 
 
@@ -47,21 +52,40 @@ def _int(value) -> int | None:
 
 def rule_spec(record: Record) -> RuleSpec:
     a = record.attributes
-    name = a.get("crateName")
-    has_name = isinstance(name, str) and bool(name.strip())
-    identity = name.strip() if has_name else record.title
-    family = a.get("family") or None
+
+    def text(key: str) -> str | None:
+        value = a.get(key)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    rule_id, crate_name, rule_name = text("ruleId"), text("crateName"), text("ruleName")
+    # Identity is not the name (see `values.CONFIG_KEYS["crate_rule"]`). `ruleId`
+    # identifies the RULE; `crateName`/`ruleName` are text a human reads. A family rule
+    # generates many crates, so only `namePattern` can name those — which is exactly why
+    # the rule needs an identity of its own, and why either attribute satisfies the
+    # identity requirement. `crateName` is the more specific of the two names (it names a
+    # crate, not a rule), so it wins as the display name when both are present.
+    identity = rule_id or crate_name or record.title
+    display_name = crate_name or rule_name or record.title
+    # `ruleMode: family` is the mode spelling of `family: combinations`: there is exactly
+    # one family (`FAMILIES`), so naming the mode and naming the family say the same
+    # thing. An unrecognised `ruleMode` is deliberately NOT treated as simple — it still
+    # reads as a family rule so `_schema_problems` reports `bad-rulemode`, rather than
+    # quietly generating the one crate a misspelled mode would otherwise produce.
+    rule_mode = text("ruleMode")
+    family = text("family") or ("combinations" if rule_mode else None)
     # Final review M4: a bare-string `namePattern` is one segment, not one segment per
     # character — a single-valued multi-value attribute reads back as a plain string.
     raw = a.get("namePattern") or ()
-    pattern = tuple(str(p) for p in ((raw,) if isinstance(raw, str) else raw)) or ((identity, "{tags}") if family else (identity,))
+    pattern = tuple(str(p) for p in ((raw,) if isinstance(raw, str) else raw)) or ((display_name, "{tags}") if family else (display_name,))
     enabled = False if "enabled" in record.unreadable else bool(a.get("enabled", False))
-    return RuleSpec(identity=identity, note_id=record.note_id, title=record.title, enabled=enabled, has_crate_name=has_name,
+    return RuleSpec(identity=identity, note_id=record.note_id, title=record.title, display_name=display_name,
+                    enabled=enabled, has_identity=bool(rule_id or crate_name),
                     criteria=(a.get("criteria") or None), family=family, tag_prefix=(a.get("tagPrefix") or None),
                     min_size=_int(a.get("minSize")) or 1, max_size=_int(a.get("maxSize")), name_pattern=pattern,
                     tag_separator=a.get("tagSeparator") if isinstance(a.get("tagSeparator"), str) and a.get("tagSeparator") else DEFAULT_TAG_SEPARATOR,
                     path_separator=a.get("pathSeparator") if isinstance(a.get("pathSeparator"), str) and a.get("pathSeparator") else DEFAULT_PATH_SEPARATOR,
-                    match_mode=(a.get("matchMode") or None), unreadable=tuple(record.unreadable))
+                    match_mode=(text("matchMode") or text("familyMode")), rule_mode=rule_mode,
+                    family_mode=text("familyMode"), unreadable=tuple(record.unreadable))
 
 
 def rule_specs(records: Iterable[Record]) -> list[RuleSpec]:
@@ -159,16 +183,27 @@ def rewrite_match_mode(base: C.Node | None, combo: tuple[str, ...], all_tags: tu
 def _schema_problems(spec: RuleSpec, tags: tuple[str, ...]) -> tuple[list[ExpansionProblem], C.Node | None]:
     probs: list[ExpansionProblem] = []
     base: C.Node | None = None
-    if not spec.has_crate_name:
-        probs.append(ExpansionProblem("missing-cratename", "finding", spec.identity,
-                                      f"crate rule note {spec.title!r} ({spec.note_id}) has no crateName; crateName is the rule's identity and the generated crate's name",
-                                      ("set crateName on the rule note",)))
+    if not spec.has_identity:
+        probs.append(ExpansionProblem("missing-identity", "finding", spec.identity,
+                                      f"crate rule note {spec.title!r} ({spec.note_id}) has no ruleId and no crateName; a rule needs an identity "
+                                      f"of its own, because namePattern — not the rule — names the crates a family rule generates",
+                                      ("set ruleId on the rule note (a slug, e.g. world-bass-colors)",
+                                       "or set crateName, the one-field shorthand for a simple rule that generates a single crate")))
     if spec.criteria:
         try:
             base = C.parse(spec.criteria)
         except C.CriteriaError as exc:
             probs.append(ExpansionProblem("criteria-syntax", "finding", spec.identity, f"rule {spec.identity!r}: criteria {spec.criteria!r}: {exc}",
                                           ("fix the criteria expression at the column named",)))
+    if spec.rule_mode is not None and spec.rule_mode not in RULE_MODES:
+        probs.append(ExpansionProblem("bad-rulemode", "finding", spec.identity,
+                                      f"rule {spec.identity!r}: ruleMode {spec.rule_mode!r} is not one of {', '.join(RULE_MODES)}",
+                                      (f"set ruleMode to one of {', '.join(RULE_MODES)}, or drop it and set family instead",)))
+    if spec.match_mode is not None and spec.family_mode is not None and spec.match_mode != spec.family_mode:
+        probs.append(ExpansionProblem("matchmode-conflict", "warning", spec.identity,
+                                      f"rule {spec.identity!r}: matchMode {spec.match_mode!r} and familyMode {spec.family_mode!r} disagree; "
+                                      f"matchMode is the cycle-2 spelling and wins, so familyMode is ignored",
+                                      ("drop familyMode, keeping matchMode",)))
     if spec.family:
         if spec.family not in FAMILIES:
             probs.append(ExpansionProblem("bad-family", "finding", spec.identity, f"rule {spec.identity!r}: family {spec.family!r} is not one of {', '.join(FAMILIES)}"))
@@ -200,7 +235,11 @@ def expand_rule(spec: RuleSpec, tags: tuple[str, ...], allow_large_expansion: bo
     if any(p.severity == "finding" for p in probs):
         return [], probs
     if not spec.family:
-        return [GeneratedCrate(spec.identity, (spec.identity,), spec.identity, base, (), 0)], probs
+        # The one crate is named by `name_pattern` (which defaults to the display name),
+        # NOT by `spec.identity`: under a `ruleId` rule the identity is a slug, and using
+        # it here would name the real crate in the owner's library `world-bass-colors`.
+        segs = spec.name_pattern
+        return [GeneratedCrate(spec.identity, segs, flat_name(segs, spec.path_separator), base, (), 0)], probs
     if not tags:
         return [], probs
     assert spec.max_size is not None and spec.tag_prefix is not None

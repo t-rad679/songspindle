@@ -59,7 +59,7 @@ def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_e
         plan = K.plan_crates(inputs)
     except K.ScopeError as exc:
         raise UsageError(f"no rule or crate matches: {', '.join(exc.unmatched)}",
-                         choices=("--rule takes a crateName", "--crate takes a slug (crate/world-bass, world-bass/two/white-blue) or a quoted leaf name")) from exc
+                         choices=("--rule takes a rule identity (ruleId, or crateName on a simple rule)", "--crate takes a slug (crate/world-bass, world-bass/two/white-blue) or a quoted leaf name")) from exc
     except CriteriaReferenceError as exc:
         raise UsageError("criteria reference error: " + str(exc),
                          choices=("reference a discovered crate or a source container", "for a generated container, create a Tag Mapping on the pairing's source container")) from exc
@@ -79,7 +79,7 @@ def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_e
 
 @crates_app.command("plan")
 def plan(ctx: typer.Context,
-         rule: list[str] = typer.Option([], "--rule", help="only this rule (crateName); repeatable"),
+         rule: list[str] = typer.Option([], "--rule", help="only this rule (its ruleId, or crateName on a simple rule); repeatable"),
          crate: list[str] = typer.Option([], "--crate", help="only this crate (slug or quoted leaf/path); repeatable"),
          allow_large_expansion: bool = typer.Option(False, "--allow-large-expansion", help="permit a family expansion above 64 crates"),
          allow_stale_snapshot: bool = typer.Option(False, "--allow-stale-snapshot", help="plan over a snapshot older than the library provider's store")) -> None:
