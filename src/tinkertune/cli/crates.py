@@ -7,7 +7,7 @@ from datetime import date
 
 import typer
 
-from tinkertune.cli._context import Session, open_session
+from tinkertune.cli._context import Session, effective_pair, open_session
 from tinkertune.config.records import PairConfig, resolve_pair
 from tinkertune.core import crates as K
 from tinkertune.core import guards
@@ -32,9 +32,10 @@ class Prepared:
     notices: list[str]
 
 
-def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_expansion: bool, allow_stale_snapshot: bool) -> Prepared:
+def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_expansion: bool, allow_stale_snapshot: bool,
+            pair_id: str | None = None) -> Prepared:
     s = open_session(ctx, writing=True)                      # §2.6: the marker is required (exit 3)
-    pair = resolve_pair(s.config, ctx.obj.pair)
+    pair = resolve_pair(s.config, effective_pair(ctx, pair_id))
     adapter = AdapterPool(s.config).get(pair.library, "library")
     if not adapter.describe().writable_membership:
         raise UsageError(f"adapter {pair.library.provider.adapter!r} cannot write container membership; crates needs a writable library provider")
@@ -79,12 +80,13 @@ def prepare(ctx: typer.Context, rule: list[str], crate: list[str], allow_large_e
 
 @crates_app.command("plan")
 def plan(ctx: typer.Context,
+         pair: str | None = typer.Option(None, "--pair", help="pair id (default: the only enabled pair)"),
          rule: list[str] = typer.Option([], "--rule", help="only this rule (its ruleId, or crateName on a simple rule); repeatable"),
          crate: list[str] = typer.Option([], "--crate", help="only this crate (slug or quoted leaf/path); repeatable"),
          allow_large_expansion: bool = typer.Option(False, "--allow-large-expansion", help="permit a family expansion above 64 crates"),
          allow_stale_snapshot: bool = typer.Option(False, "--allow-stale-snapshot", help="plan over a snapshot older than the library provider's store")) -> None:
     """Evaluate every enabled crate rule over the library and report what `crates apply` would write. Writes no notes."""
-    p = prepare(ctx, rule, crate, allow_large_expansion, allow_stale_snapshot)
+    p = prepare(ctx, rule, crate, allow_large_expansion, allow_stale_snapshot, pair)
     for line in K.summary_table(p.plan):
         typer.echo(line)
     today = date.today().isoformat()
@@ -98,6 +100,7 @@ def plan(ctx: typer.Context,
 
 @crates_app.command("apply")
 def apply(ctx: typer.Context,
+          pair: str | None = typer.Option(None, "--pair", help="pair id (default: the only enabled pair)"),
           rule: list[str] = typer.Option([], "--rule"), crate: list[str] = typer.Option([], "--crate"),
           adopt: list[str] = typer.Option([], "--adopt", help="adopt this existing crate (name); repeatable"),
           adopt_all: bool = typer.Option(False, "--adopt-all"),
@@ -108,7 +111,7 @@ def apply(ctx: typer.Context,
           dry_run: bool = typer.Option(False, "--dry-run", help="describe the crate writes; write nothing"),
           yes: bool = typer.Option(False, "--yes", help="required to write")) -> None:
     """Project every planned crate into the library provider, then re-fetch and sync so the backend reflects it (§6.3)."""
-    p = prepare(ctx, rule, crate, allow_large_expansion, allow_stale_snapshot)
+    p = prepare(ctx, rule, crate, allow_large_expansion, allow_stale_snapshot, pair)
     if not dry_run and not yes:
         raise UsageError("crates apply writes to the library provider; pass --yes (or --dry-run to preview)")
     flags = K.ApplyFlags(adopt=frozenset(adopt), adopt_all=adopt_all, allow_empty=frozenset(allow_empty), allow_empty_all=allow_empty_crates, dry_run=dry_run)

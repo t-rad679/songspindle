@@ -53,8 +53,13 @@ def test_two_enabled_pairs_need_an_explicit_id(backend):
     backend.create_config("pair", {"pairId": "second", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "pl2",
                                              "libraryNoun": "library", "libraryContainerId": "*"}, {"sourceProvider": sp, "libraryProvider": mx})
     cfg = load_config(backend)
-    with pytest.raises(UsageError):
+    with pytest.raises(UsageError) as exc:
         resolve_pair(cfg, None)
+    # Ported from the main branch's 3f685d6. The old message read
+    # `pass --pair second|world-bass`, which is an unquoted shell pipe: pasting it runs
+    # `tinkertune --pair second` piped into `world-bass`.
+    assert "pass --pair <id>" in str(exc.value)
+    assert "enabled: second, world-bass" in str(exc.value), "named, sorted, and not pipe-separated"
 
 
 def test_bad_pair_is_a_problem_not_a_crash(backend):
@@ -266,3 +271,4 @@ def test_status_sync_validate_queue_all_exit_6_on_backend_unreachable_config(typ
         code, out, err = run(args, root)
         assert code == 6, (args, code, out, err)
         assert "backend unreachable" in err
+

@@ -103,3 +103,11 @@ def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...]
         # needs the previous content (sync, validate).
         index = Index(paths.index_path)
     return Session(sel, sel.marker, backend, library, config, paths, index, default_holder())
+
+
+def effective_pair(ctx: typer.Context, pair: str | None) -> str | None:
+    """The pair id this invocation asked for, from the subcommand's own `--pair` or the
+    root command's. `--pair` began as a root flag only, so `tinkertune sync --pair x` —
+    the spelling everyone reaches for — failed as an unknown option. Accepting it in both
+    places means every subcommand needs this same fallback, so it is written once."""
+    return pair or (ctx.obj.pair if ctx.obj else None)

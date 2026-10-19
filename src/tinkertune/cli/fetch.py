@@ -4,7 +4,7 @@ from typing import Any
 
 import typer
 
-from tinkertune.cli._context import WRITING_COMMANDS, open_session
+from tinkertune.cli._context import WRITING_COMMANDS, effective_pair, open_session
 from tinkertune.config.records import resolve_pair, wanted_containers
 from tinkertune.errors import UsageError
 from tinkertune.providers.fetch import AdapterPool, discover_crates, fetch_container, fetch_signals, manifest_path
@@ -129,7 +129,7 @@ def fetch(ctx: typer.Context,
     # step 2) unrunnable as written, since it calls a bare `tinkertune fetch`.
     # `--pair` still narrows to one, and is accepted here as well as on the root
     # command. An explicit id resolves as before, so an unknown one still errors.
-    pair_id = pair or (ctx.obj.pair if ctx.obj else None)
+    pair_id = effective_pair(ctx, pair)
     pairs = [resolve_pair(s.config, pair_id)] if pair_id else s.config.enabled_pairs()
     if not pairs:
         # No enabled pair at all: let `resolve_pair` raise its own message rather

@@ -342,3 +342,27 @@ def test_a_stale_snapshot_blocks_sync_before_anything_is_written(project):
     before = _backend(project).path.read_text()
     assert run(["sync"], project, env={"TINKERTUNE_TEST_STALE": "1"})[0] == 9
     assert _backend(project).path.read_text() == before, "a refused sync writes nothing"
+
+
+def _second_enabled_pair(root):
+    """A second enabled pair, so `resolve_pair` has something to be ambiguous about."""
+    b = _backend(root)
+    prov = {r.attributes.get("providerName"): r.note_id for r in b.list("provider")}
+    b.create_config("pair", {"pairId": "whole-library", "enabled": True, "sourceNoun": "playlist",
+                             "sourceContainerId": "3QxQjPKOLDbjtJRUEe7VLi", "libraryNoun": "library",
+                             "libraryContainerId": "*"},
+                    {"sourceProvider": prov["spotify"], "libraryProvider": prov["mixxx"]})
+
+
+def test_pair_is_accepted_on_the_sync_subcommand_itself(project):
+    """`--pair` was a root-command flag only, so `tinkertune sync --pair x` — the spelling
+    everyone reaches for, and the one `fetch` already accepts — failed as an unknown
+    option. Ported from the main branch's 3f685d6. (`sync` itself already defaults to
+    every enabled pair, so this is about where the flag may be written, not about scope.)"""
+    _second_enabled_pair(project)
+    assert run(["fetch"], project)[0] == 0, "both pairs need a snapshot"
+    code, out, err = run(["sync", "--pair", "world-bass", "--dry-run"], project)
+    assert code == 0, err
+    assert "whole-library" not in out, "--pair narrows to the one pair"
+    code, out, err = run(["--pair", "world-bass", "sync", "--dry-run"], project)
+    assert code == 0, f"the root flag must keep working: {err}"

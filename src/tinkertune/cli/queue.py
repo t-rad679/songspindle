@@ -8,7 +8,7 @@ from datetime import date
 
 import typer
 
-from tinkertune.cli._context import open_session
+from tinkertune.cli._context import effective_pair, open_session
 from tinkertune.config.records import resolve_pair
 from tinkertune.core.queue import candidates
 from tinkertune.state.leases import Leases, now_utc
@@ -16,6 +16,7 @@ from tinkertune.state.leases import Leases, now_utc
 
 def queue(
     ctx: typer.Context,
+    pair: str | None = typer.Option(None, "--pair", help="pair id (default: the only enabled pair)"),
     limit: int = typer.Option(5, "--limit", help="how many songs to lease this batch"),
     tier: str | None = typer.Option(None, "--tier", help="A|B|C|D: only this tier"),
     json_out: bool = typer.Option(False, "--json"),
@@ -43,7 +44,7 @@ def queue(
         typer.echo(f"released {n}")
         return
 
-    pair = resolve_pair(s.config, ctx.obj.pair)
+    pair = resolve_pair(s.config, effective_pair(ctx, pair))
     today = date.today().isoformat()
     cands = candidates(s.backend.list("song"), pair.pair_id, today, tier)
     active = leases.active(now)

@@ -318,7 +318,9 @@ def resolve_pair(cfg: LibraryConfig, pair_id: str | None) -> PairConfig:
         return enabled[0]
     if not enabled:
         raise UsageError("no enabled pair; create one under TINKERTUNE/Pairs (or `tinkertune setup --add-pair …`)", choices)
-    raise UsageError("several enabled pairs; pass --pair " + "|".join(p.pair_id for p in enabled), choices)
+    # The ids are named, not pipe-joined: `pass --pair a|b` is an unquoted shell pipe,
+    # so pasting the message runs `tinkertune --pair a` piped into `b`.
+    raise UsageError(f"several enabled pairs; pass --pair <id> (enabled: {', '.join(sorted(p.pair_id for p in enabled))})", choices)
 
 
 def wanted_containers(cfg: LibraryConfig, pair: PairConfig, source_containers: list[Record]) -> list[WantedContainer]:
