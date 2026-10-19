@@ -80,11 +80,29 @@ tinkertune: criteria reference error: in:"World Bass" is ambiguous: ...
 **The fix:** in Trilium, change that rule's `criteria` attribute to:
 
 ```
-in:crate/World Bass
+in:crate/world-bass
 ```
 
 This is the owner's edit to make, by hand, in Trilium — nothing in this runbook or the tool
 touches that note. **Worth noting why this remedy only works now:** before this migration's
+**The slug form is required, not a style choice.** `in:crate/World Bass` does **not** parse — the
+criteria tokenizer treats the space as a token boundary and reports `unknown predicate 'Bass'`.
+And quoting it (`in:"crate/World Bass"`) silently resolves to **zero** containers, because the
+noun prefix is only honoured on the *unquoted* branch of the resolver; a quoted value is matched
+against a container's literal leaf name. So a container whose name contains a space can only be
+disambiguated by noun using the slugified form. Measured on this library:
+
+```
+in:"World Bass"         -> 2 hits (mixxx:1, spotify:2F82...)   the ambiguity
+in:crate/World Bass     -> parse error: unknown predicate 'Bass'
+in:"crate/World Bass"   -> 0 hits
+in:crate/world-bass     -> 1 hit  (mixxx:1)                     <- the only form that works
+```
+
+Note this means the refusal's own printed remedy — "prefix the noun (crate/, playlist/, library/)
+or quote the full path" — is incomplete for any name containing a space: prefixing the noun
+requires the unquoted slug, and quoting disables the prefix. See the deferred-work note below.
+
 resolver change landed, `crate/World Bass` matched *both* twins (the live `mixxx:1` crate note
 *and* the stale `mixxx:crate:1` husk, because the old resolver treated them as two unrelated
 containers) and still returned 2 hits — so the exact remedy the tool prints dead-ended. That
@@ -396,3 +414,24 @@ complete** — see the warning box above step 4.
 - Ruling R29 (the triple, canonical rendering, survivor selection): design doc §7
 - Ruling R30 (`reidentify` is the only writer of `identity`): design doc §7
 - Song-identity migration (run first): [`docs/MIGRATION-2026-10-cycle-2.md`](MIGRATION-2026-10-cycle-2.md)
+
+## Deferred: the ambiguity refusal's printed remedy is incomplete
+
+`core/criteria.py`'s ambiguity message says:
+
+> prefix the noun (crate/, playlist/, library/) or quote the full path
+
+Both halves are true in isolation and neither works for a container whose name contains a space:
+
+- **Prefixing the noun requires the unquoted branch** of `ContainerResolver.resolve`, which
+  slugifies each path part. An unquoted criteria value cannot contain a space (the tokenizer
+  reports `unknown predicate` on the second word), so the author must *also* slugify by hand.
+- **Quoting disables the noun prefix entirely.** The quoted branch matches a container's literal
+  `leaf` or joined path, so `in:"crate/World Bass"` looks for a container actually named
+  `crate/World Bass` and finds nothing — a silent zero-hit, which `IndexContext.build` then
+  reports as "resolves to nothing" rather than as a quoting mistake.
+
+So the remedy as worded sends an owner with a spaced container name to two dead ends. The fix is
+to name the slug form explicitly, e.g. "prefix the noun on the slug form (`crate/world-bass`), or
+quote the full path to match a name exactly". Not changed here because it is a user-facing message
+on already-merged work, and this runbook's own step 1 now documents the working form.

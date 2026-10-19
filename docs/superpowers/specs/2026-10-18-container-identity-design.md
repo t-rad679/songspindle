@@ -110,7 +110,7 @@ genuinely different containers both computing identity `mixxx:1`.
 
 That breaks worse than M15: the index is keyed `type:identity` (`core/records.py:26`), so the
 uniqueness invariant measured in Section 1 fails outright, and `in_targets` holds identity
-strings, so `in:crate/World Bass` would match songs that are only in playlist 1. The equivalence
+strings, so `in:crate/world-bass` would match songs that are only in playlist 1. The equivalence
 key is strictly finer than the identity string, so the two land in different groups, each
 legitimately canonical — the dedupe cannot catch it and must not try.
 
@@ -316,7 +316,7 @@ circular.
 | # | step | why it cannot move |
 |---|---|---|
 | 0 | deploy resolver + findings | `prune` cannot plan until the ambiguity collapses |
-| 1 | **owner edits the *World Bass Colors* crate rule's `criteria`** to `in:crate/World Bass` | `prune plan` and `crates plan` both refuse on `in:"World Bass"`'s cross-noun ambiguity until this lands; pre-existing owner config, not caused by this design, but nothing past it is reachable without it |
+| 1 | **owner edits the *World Bass Colors* crate rule's `criteria`** to `in:crate/world-bass` (the slug form; the spaced form does not parse) | `prune plan` and `crates plan` both refuse on `in:"World Bass"`'s cross-noun ambiguity until this lands; pre-existing owner config, not caused by this design, but nothing past it is reachable without it |
 | 2 | `validate` | precondition: 39 drift, 32 superseded, **0** conflict, **0** duplicate-identity |
 | 3 | *(recommended)* run the live conformance suite once, against a throwaway Trilium | first real exercise of `ReIdentify`'s write path, which a past bug in exactly this kind of path is what created the 32 duplicate pairs; a precaution, not a gate |
 | 4 | `prune plan` | exit 0 only once step 1 is done; **423** notes (392 songs + **31** husks — see below) |
