@@ -567,10 +567,24 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
             if cid is None:
                 result.notices.append(f"{m.crate.name!r}: no container id after the write; counts not written")
                 continue
-            ref = Ref("library_container", container_identity(provider.name, "crate", cid))
+            # Fix 6a: this used to hard-code the noun as "crate" regardless of what the
+            # existing container record (when there is one) actually says. `write_crates`
+            # defaults to "crate" too, so that stays the fallback for a brand-new
+            # container with no prior record to read a noun from — but an existing
+            # record's own `containerNoun` is always the more faithful source.
+            noun = str(m.existing.attributes.get("containerNoun")) if m.existing is not None and m.existing.attributes.get("containerNoun") else "crate"
+            ref = Ref("library_container", container_identity(provider.name, noun, cid))
             cur = session.backend.find("library_container", ref.identity)
             if cur is None:
-                result.notices.append(f"{ref.identity}: container note not found after sync; counts not written")
+                # R29: this is a canonical-string lookup of a stored note, so it degrades
+                # exactly like this during the container-identity migration window — a
+                # container note still on the pre-R29 notation (`provider:containerId`,
+                # no noun) renders a different string here and is invisible to `find()`
+                # even though the triple it carries is this very one.
+                result.notices.append(f"{ref.identity}: container note not found after sync; counts not written "
+                                      "(a container note still carrying the pre-migration legacy notation, "
+                                      "rather than this canonical identity, may be the cause — see "
+                                      "`tinkertune reidentify plan`)")
                 continue
             attrs = {**V.system_attributes("library_container", cur.attributes), "segments": list(m.crate.segments), "depth": len(m.crate.segments),
                      "members": len(m.members), "missing": len(m.missing)}

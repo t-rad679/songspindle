@@ -33,7 +33,12 @@ def _song(identity, norm_key, note_id, **attrs):
 
 
 def _container(identity, note_id, noun="crate", segments=None, generated_by=None, snapshot_hash="sha256:h"):
-    attrs = {"identity": identity, "provider": "mixxx", "containerNoun": noun, "containerId": identity.split(":")[1], "containerName": identity, "snapshotHash": snapshot_hash}
+    # Fix 6b: `identity.split(":")[1]` takes the SECOND colon-separated piece, which is
+    # correct only when `identity` has exactly two (`provider:containerId`) — for a
+    # three-part identity (`provider:noun:containerId`, the canonical R29 rendering)
+    # that piece is the NOUN, not the id, writing a self-contradictory triple. `rsplit`
+    # on the LAST colon is correct for both shapes.
+    attrs = {"identity": identity, "provider": "mixxx", "containerNoun": noun, "containerId": identity.rsplit(":", 1)[1], "containerName": identity, "snapshotHash": snapshot_hash}
     if segments:
         attrs["segments"] = list(segments)
     return Record("library_container", identity, note_id, identity, attrs, Memberships(generated_by=generated_by))
