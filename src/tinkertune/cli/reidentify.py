@@ -131,7 +131,22 @@ def apply(ctx: typer.Context,
         # here — `s.index` is the stale in-memory index this session loaded BEFORE the
         # rewrite; `rebuild_index` builds and saves its own fresh `Index`, so saving
         # `s.index` afterwards would clobber the file it just wrote.
-        rebuild_index(s)
+        #
+        # Fix 5: by this point the labels are ALREADY rewritten — the backend commit
+        # above is done — so a failure here must never look like "the apply failed" or
+        # be swallowed silently. A stale index plus already-rewritten identities is
+        # exactly the twin-creating condition this whole command exists to repair (R30's
+        # own rationale), so the error names both facts and the one remedy that clears
+        # it, and re-raises rather than continuing or hiding the original exception.
+        try:
+            rebuild_index(s)
+        except Exception as exc:
+            raise RefusedError(
+                f"{len(ops)} identity label(s) were rewritten, but rebuilding the index failed "
+                f"({type(exc).__name__}: {exc}); the identities are already changed on disk while the "
+                "index still keys the old ones — the next `sync` would read that as a brand-new container "
+                "and create a twin. Run `tinkertune index rebuild` before any sync.",
+                choices=("run `tinkertune index rebuild`",)) from exc
     path = _write_report(L, today, [describe_line(r) for r in report if r.action == "updated"],
                          [describe_line(r) for r in report if r.action == "refused"], dump)
     for r in report:

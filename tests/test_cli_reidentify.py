@@ -96,6 +96,31 @@ def test_apply_rewrites_identities_and_rebuilds_the_index(project):
     assert "library_container:mixxx:77" not in entries
 
 
+def test_apply_reports_a_failed_index_rebuild_without_swallowing_it(project, monkeypatch):
+    """Fix 5: by the time `rebuild_index` runs, `backend.apply` has already committed the
+    rewritten labels — a failure here must say so (identities rewritten, index stale,
+    `tinkertune index rebuild` is the remedy) rather than look like the apply itself
+    failed, and must not be swallowed."""
+    import tinkertune.cli.reidentify as RI_CLI
+
+    def _boom(session):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(RI_CLI, "rebuild_index", _boom)
+    js = _plan_file(project)
+    code, out, err = run(["reidentify", "apply", "--all", "--plan", str(js), "--yes"], project)
+    assert code != 0
+    msg = out + err
+    assert "disk full" in msg
+    assert "tinkertune index rebuild" in msg
+    assert "rewritten" in msg
+    # The labels really were rewritten before the index rebuild blew up — that is the
+    # whole reason the message exists, and it must not be lying about it.
+    b = _backend(project)
+    assert b.find("library_container", "mixxx:77") is None
+    assert b.find("library_container", "mixxx:crate:77") is not None
+
+
 def test_apply_refuses_a_drifted_plan(project):
     js = _plan_file(project)
     _container(_backend(project), "mixxx:78", "78", "Another Old One")
