@@ -172,3 +172,69 @@ def test_an_empty_library_does_not_accuse_every_rule_of_matching_nothing():
     rules = [_rule("Real", criteria="tag:color/white")]
     codes, findings = _codes(_ctx({"song": []}, rules))
     assert [f for f in findings if f.check == "rule-zero-matches"] == []
+
+
+def _c(identity, noun, cid, *, snap=False, provider="mixxx", type_="library_container"):
+    attrs = {"identity": identity, "provider": provider, "providerRole": "library",
+             "containerNoun": noun, "containerId": cid, "containerName": identity}
+    if snap:
+        attrs["snapshotHash"] = "h"
+    return Record(type_, identity, f"note-{identity}", identity, attrs)
+
+
+def _container_identity_findings(records):
+    from tinkertune.core.validate import _container_identity_findings as fn
+    by_type = {"library_container": [], "source_container": []}
+    for r in records:
+        by_type[r.type].append(r)
+    return fn(by_type)
+
+
+def test_container_identity_drift_is_reported():
+    # The signal to run `reidentify`: the stored identity no longer renders the triple.
+    findings = _container_identity_findings([_c("mixxx:1", "crate", "1")])
+    assert [f.check for f in findings] == ["container-identity-drift"]
+    assert "mixxx:crate:1" in findings[0].message
+    assert findings[0].severity == "finding"
+
+
+def test_a_canonical_identity_is_not_reported():
+    assert _container_identity_findings([_c("mixxx:crate:1", "crate", "1")]) == []
+
+
+def test_a_collapsible_twin_pair_is_a_superseded_container_warning():
+    # One member holds the snapshot, so the resolver can pick; prune removes the other.
+    findings = _container_identity_findings([_c("mixxx:1", "crate", "1", snap=True), _c("mixxx:crate:1", "crate", "1")])
+    codes = sorted(f.check for f in findings)
+    assert "superseded-container" in codes
+    assert [f.severity for f in findings if f.check == "superseded-container"] == ["warning"]
+
+
+def test_an_unresolvable_twin_pair_is_a_conflict_finding():
+    # Neither member holds a snapshot, so survivor selection cannot decide. Without this
+    # the condition is only ever experienced as an unactionable exit 8 from prune.
+    findings = _container_identity_findings([_c("mixxx:1", "crate", "1"), _c("mixxx:crate:1", "crate", "1")])
+    conflicts = [f for f in findings if f.check == "container-identity-conflict"]
+    assert len(conflicts) == 1 and conflicts[0].severity == "finding"
+
+
+def test_two_snapshots_in_one_group_is_also_a_conflict():
+    findings = _container_identity_findings([_c("mixxx:1", "crate", "1", snap=True), _c("mixxx:crate:1", "crate", "1", snap=True)])
+    assert any(f.check == "container-identity-conflict" for f in findings)
+
+
+def test_two_notes_claiming_one_identity_is_reported():
+    # The index is keyed `type:identity` and would silently collapse them into one entry.
+    a, b = _c("mixxx:crate:1", "crate", "1"), _c("mixxx:crate:1", "crate", "1")
+    object.__setattr__(b, "note_id", "other-note")
+    findings = _container_identity_findings([a, b])
+    dupes = [f for f in findings if f.check == "duplicate-identity"]
+    assert len(dupes) == 1 and dupes[0].severity == "finding"
+
+
+def test_the_library_pseudo_container_and_foreign_providers_are_included():
+    # `_cycle2_container_findings` filters to this library's crates, which excludes the
+    # library container and every Spotify playlist — all of which need re-notating.
+    findings = _container_identity_findings([_c("mixxx:*", "library", "*"),
+                                             _c("spotify:p1", "playlist", "p1", provider="spotify", type_="source_container")])
+    assert sorted(f.ref for f in findings) == ["library_container mixxx:*", "source_container spotify:p1"]

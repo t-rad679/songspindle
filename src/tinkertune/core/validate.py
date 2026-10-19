@@ -231,6 +231,7 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     out += _cycle2_rule_findings(ctx, expansion)
     out += _cycle2_container_findings(ctx, expansion, rules)
     out += _cycle2_library_findings(ctx)
+    out += _container_identity_findings(ctx.records)
 
     out.sort(key=lambda f: (f.ref, f.check, f.message))
     return out
@@ -351,6 +352,56 @@ def _cycle2_container_findings(ctx: ValidateContext, expansion, rules: list[Reco
             out.append(Finding(f"library_container {c.identity}", "adoption-candidate",
                                f"crate {c.attributes.get('containerName')!r} matches an expanded rule crate but lacks ~generatedBy; "
                                "`crates apply --adopt` would take it over", "warning"))
+    return out
+
+
+def _container_identity_findings(records: dict[str, list[Record]]) -> list[Finding]:
+    """R29's four checks, over EVERY container of every provider and noun.
+
+    Deliberately not folded into `_cycle2_container_findings`, which filters to this
+    library's crates — that excludes the library pseudo-container and every source
+    container, and all of them carry an identity that has to render their own triple.
+    """
+    out: list[Finding] = []
+    groups: dict[tuple[str, str, str, str], list[Record]] = {}
+    by_identity: dict[tuple[str, str], list[Record]] = {}
+    for type_ in ("source_container", "library_container"):
+        for r in sorted(records.get(type_, []), key=lambda r: (r.identity, r.note_id or "")):
+            ref = f"{type_} {r.identity}"
+            by_identity.setdefault((type_, r.identity), []).append(r)
+            a = r.attributes
+            provider, noun, cid = a.get("provider"), a.get("containerNoun"), a.get("containerId")
+            if not provider or not noun or cid in (None, ""):
+                continue        # `required-attribute` already reports an incomplete triple
+            groups.setdefault((type_, str(provider), str(noun), str(cid)), []).append(r)
+            target = container_identity(str(provider), str(noun), str(cid))
+            if target != r.identity:
+                out.append(Finding(ref, "container-identity-drift",
+                                   f"stored identity does not render this container's own triple "
+                                   f"({provider}, {noun}, {cid}): expected {target!r}; "
+                                   "`tinkertune reidentify plan` will list it"))
+    for (type_, provider, noun, cid), members in sorted(groups.items()):
+        if len(members) < 2:
+            continue
+        with_snapshot = [m for m in members if m.attributes.get("snapshotHash")]
+        ids = ", ".join(m.identity for m in members)
+        if len(with_snapshot) == 1:
+            out.append(Finding(f"{type_} {with_snapshot[0].identity}", "superseded-container",
+                               f"({provider}, {noun}, {cid}) is carried by {len(members)} notes ({ids}); "
+                               f"{with_snapshot[0].identity!r} holds the snapshot and the rest are superseded; "
+                               "`tinkertune prune plan` will list them", "warning"))
+        else:
+            out.append(Finding(f"{type_} {members[0].identity}", "container-identity-conflict",
+                               f"({provider}, {noun}, {cid}) is carried by {len(members)} notes ({ids}) and "
+                               f"{len(with_snapshot)} of them hold a snapshot, so the surviving note cannot be "
+                               "chosen by evidence; container references to it stay ambiguous until one is "
+                               "removed by hand"))
+    for (type_, identity), members in sorted(by_identity.items()):
+        if len(members) > 1:
+            out.append(Finding(f"{type_} {identity}", "duplicate-identity",
+                               f"identity {identity!r} is claimed by {len(members)} notes "
+                               f"({', '.join(m.note_id or '?' for m in members)}); the index is keyed on it, so "
+                               "one note's entry silently shadows the other"))
     return out
 
 
