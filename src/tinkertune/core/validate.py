@@ -246,6 +246,35 @@ CODE_TO_CHECK = {"criteria-syntax": "criteria-syntax", "ceiling": "expansion-cei
                  "matchmode-on-simple": "matchmode-on-simple"}
 
 
+def _zero_match_findings(ctx: ValidateContext, expansion, idx) -> list[Finding]:
+    """A rule that matches nothing is almost always a mistake the owner wants to hear
+    about — a typo'd tag, self-contradicting criteria, a container renamed out from under
+    an `in:` — and it is otherwise completely silent: the rule plans, applies, and
+    creates an empty crate. Ported from the main branch's `rule-zero-matches`, which
+    cycle-2 had no equivalent of.
+
+    Reported once per RULE, never once per generated crate: a family whose prefix matched
+    one unexpected tag expands to many crates, most of them legitimately empty, and the
+    mistake belongs to the rule. `expansion.crates` already holds only enabled rules'
+    crates, so a disabled rule is not accused of anything."""
+    playable = [s for s in ctx.records.get("song", []) if s.memberships.playable_in]
+    if not playable:
+        # Nothing is playable yet: that is the library's state, not a defect in any rule.
+        # Reporting it here would fire on every rule of a fresh setup.
+        return []
+    by_rule: dict[str, list] = {}
+    for crate in expansion.crates:
+        by_rule.setdefault(crate.rule, []).append(crate)
+    out: list[Finding] = []
+    for rule, crates in sorted(by_rule.items()):
+        if any(C.evaluate_criteria(c.criteria, song, idx) for c in crates for song in playable):
+            continue
+        out.append(Finding(f"crate_rule {rule}", "rule-zero-matches",
+                           f"rule {rule!r} matches none of the {len(playable)} playable song(s) in the library; "
+                           f"`crates apply` would create {len(crates)} empty crate(s)", "warning"))
+    return out
+
+
 def _cycle2_rule_findings(ctx: ValidateContext, expansion) -> list[Finding]:
     """Everything reported against a `crate_rule`: expansion problems, unresolvable `in:`
     references, and the rule half of the ~generatedCrate ⇄ ~generatedBy agreement."""
@@ -255,7 +284,7 @@ def _cycle2_rule_findings(ctx: ValidateContext, expansion) -> list[Finding]:
                           for p in expansion.problems]
     containers = ctx.records.get("source_container", []) + ctx.records.get("library_container", [])
     try:
-        C.IndexContext.build(ContainerResolver.from_records(containers), [c.criteria for c in expansion.crates])
+        idx = C.IndexContext.build(ContainerResolver.from_records(containers), [c.criteria for c in expansion.crates])
     except C.CriteriaReferenceError as exc:
         by_text = {C.render(ref): msg for ref, msg in exc.problems}
         # Final review M6: one bad `in:` in a 64-crate family would otherwise emit 64
@@ -267,6 +296,8 @@ def _cycle2_rule_findings(ctx: ValidateContext, expansion) -> list[Finding]:
                 if text in by_text and (crate.rule, text) not in seen:
                     seen.add((crate.rule, text))
                     out.append(Finding(f"crate_rule {crate.rule}", "criteria-reference", by_text[text]))
+    else:
+        out.extend(_zero_match_findings(ctx, expansion, idx))
     lc_by_note = {r.note_id: r for r in ctx.records.get("library_container", []) if r.note_id}
     for r in rules:
         for nid in r.relations.get("generatedCrate", ()):

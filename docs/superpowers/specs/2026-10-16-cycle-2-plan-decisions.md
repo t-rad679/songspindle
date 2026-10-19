@@ -10,7 +10,7 @@ Two of these are spec corrections, not mere implementation choices — **D7** an
 below. The repository never writes to Trilium notes directly; the owner (or Claude with the
 Trilium MCP) mirrors those two corrections into the Trilium note *Specs → Cycle 2 → Iteration 2*.
 
-A second section below, "Controller rulings during execution (R1–R25)", records the deviations
+A second section below, "Controller rulings during execution (R1–R28)", records the deviations
 the controller ruled on while the plan was built — five of those also need the same Trilium
 mirror and are marked.
 
@@ -163,7 +163,7 @@ Serves `core/guards.py`. Before pruning (and before crate planning, wired into `
 Serves spec §5.7/§7.2. A blocking expansion problem (collision, ceiling, over-length, syntax) makes
 container claims undecidable, so `prune` refuses (exit 8) until the rules are fixed.
 
-## Controller rulings during execution (R1–R25)
+## Controller rulings during execution (R1–R28)
 
 These are plan deviations the controller ruled on mid-execution — not choices the plan itself
 made, but corrections to the plan's own code or tests discovered while building against it. The
@@ -442,6 +442,54 @@ change — recoverable by one full sync, where the previous behaviour's loss was
 mirror: §9.4's idempotency requirement is what this restores; the wholesale rewrite was the
 deviation.** See M14 for the part this does not fix.
 
+### R26 — a crate rule's identity is `ruleId`; `crateName` is a name, and a family rule has many — spec change (§5.1)
+
+`crateName` was both the rule's identity (`values.CONFIG_KEYS`) and the name of the crate it
+generates, and `_schema_problems`' own message said so out loud: "crateName is the rule's identity
+and the generated crate's name". That is a category error for a family rule, which generates many
+crates: "the crate name" is not a property of the rule at all, because `namePattern` names the
+crates. The owner raised it directly — "I imagine there's a reason for the ruleId and the
+ruleName" — and the independent main-branch implementation had modelled it correctly all along
+(`CrateRuleConfig.rule_id` and `.name` are separate fields, with a `ruleId` fallback in
+`config_identity`). Ruling: `ruleId` identifies the rule, `ruleName` names it, and `crateName`
+stays the one-field shorthand for a simple rule, where rule and crate really are one to one.
+`ruleMode`/`familyMode` are accepted as the mode spellings of `family`/`matchMode`. Three
+consequences worth recording: `CONFIG_KEYS` entries may now be an **alternation** (a nested tuple,
+first part present wins), which is the general mechanism rather than a special case for this type;
+the simple branch of `expand_rule` named its crate `spec.identity`, which under a `ruleId` rule
+would have named the owner's real Mixxx crate `world-bass-colors`, so it renders `name_pattern`
+instead; and an unrecognised `ruleMode` still reads as a *family* rule, so it reports
+`bad-rulemode` rather than quietly generating the single crate a misspelled mode would produce.
+Verified against the live library: this cleared the `crate-rule-schema` finding that blocked
+`prune plan`, and the rule expanded to exactly the crate names already in Mixxx.
+
+### R27 — the stale-snapshot guard belongs on `sync`, the command that writes — implementation-side, no spec change
+
+§2.4 is written about planning, and cycle-2 wired `refuse_if_snapshot_stale` into `cli/prune.py`
+and `cli/crates.py` accordingly. `sync` is the command that rewrites every song note *from* the
+library snapshot, so it was the one command that would cheerfully write yesterday's library over
+today's. Ruling: the guard belongs wherever a snapshot is authoritative for a write, so
+`compute_diffs` calls it — deliberately there rather than in `run_sync`, so it fires before
+`build_plan` and a refusal leaves the backend untouched. Only the library snapshot is checked: a
+source snapshot has no local store to be older than. The main branch had this guard on `sync`,
+which is what prompted the port; note though that main's version takes a `db_path` and **fails
+open** when it is unknown (`db_path()` returns None unless `mixxx_db`/`$MIXXX_DB` is set, and the
+call sits inside `except Exception: pass`), where cycle-2's takes `source_mtime()` and treats an
+undeterminable mtime as stale. Fail-closed is the only safe answer for an unmounted volume, so
+the port took main's *placement* and kept cycle-2's semantics.
+
+### R28 — a rule that matches nothing is a warning, reported once per rule — implementation-side, no spec change
+
+A rule matching no song is almost always a mistake — a typo'd tag, self-contradicting criteria, a
+container renamed out from under an `in:` — and it was completely silent: the rule planned,
+applied, and created an empty crate. Ported from the main branch's `rule-zero-matches`, which
+cycle-2 had no equivalent of. Ruling: it is a **warning**, not a finding, because an empty crate
+is not an undecidable state; it is reported once per **rule**, never once per generated crate,
+since a family whose prefix matched one unexpected tag expands to many crates most of which are
+legitimately empty; and it is **suppressed entirely when nothing is playable yet**, because that
+is the library's state rather than a defect in any rule and would otherwise fire on every rule of
+a fresh setup.
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
@@ -460,6 +508,32 @@ than the review, and it is **not** correct as it stands: a partial sync writes a
 has no way to compute. It is deferred because the repair is a semantics decision rather than a
 bug with one right answer, not because it is harmless. Until it is settled, prefer a full `sync`
 over `sync --pair` on a multi-pair library.
+
+M15 is the same kind of item as M14 — found against the live library, not correct as it stands,
+and currently **blocking** the identity migration that the duplicate notes require. It is written
+up below with the evidence, because the next person to hit it will hit it as an exit 8 with a
+remedy that cannot work.
+
+- **M15 — a superseded container identity makes `in:` ambiguous against its own successor, and
+  the suggested remedies cannot resolve it.** The live library holds 62 `library_container` notes
+  identified `mixxx:crate:N` and 47 identified `mixxx:N` — the container-level half of the same
+  identity change that produced 392 duplicate song notes. `prune plan` therefore refuses with
+  exit 8: `in:"World Bass" is ambiguous: crate mixxx:1, crate mixxx:crate:1, playlist
+  spotify:2F82…`. Three things make this worse than an ordinary ambiguity. (1) It is not a real
+  ambiguity: `mixxx:1` and `mixxx:crate:1` are the *same Mixxx crate* under two identity
+  notations, one of them superseded. (2) Neither remedy the message prints can resolve it —
+  prefixing the noun (`crate/World Bass`) still matches both, and there is no path that
+  distinguishes them. (3) It is circular: R4 refuses because an unresolvable `in:` makes rule
+  claims undecidable, but the duplicates causing it are exactly what `prune` exists to remove,
+  so the only command that can clear the condition is the command the condition blocks. The
+  information needed is already present — `validate` reports `identity-drift` for the song half
+  and `prune` has a `superseded-identity` reason — so the likely repair is for container
+  reference resolution to collapse candidates that denote the same provider container
+  (`provider`, `noun`, `container_id`) before judging ambiguity, with the superseded notation
+  losing. That is a semantics decision about identity equivalence, not a one-line fix, which is
+  why it is recorded rather than patched. Related: the error text repeats the same sentence once
+  per generated crate (31 times here) instead of deduplicating the way M6 taught
+  `criteria-reference` to.
 
 - **M9 — the criteria universe is walked twice per crate, and tag sets are rebuilt per predicate.**
   `core/crates.py:216` (`C.evaluate_criteria` per song) and `:228` (`C.count_unknown` over the same

@@ -137,3 +137,38 @@ def test_a_blocked_rules_containers_are_not_reported_stranded():
     codes, findings = _codes(ctx)
     assert ("expansion-ceiling", "finding") in codes, codes
     assert not [f for f in findings if f.check in ("stranded-container", "stranded-crate", "adoption-candidate")], findings
+
+
+def test_a_rule_that_matches_no_playable_song_is_a_warning():
+    """Ported from the main branch's `rule-zero-matches`, which cycle-2 had no equivalent
+    of. A rule matching nothing is almost always a mistake the owner wants to hear about
+    — a typo'd tag, self-contradicting criteria, a container renamed out from under an
+    `in:` — and it is otherwise completely silent: the rule plans, applies, and creates
+    an empty crate."""
+    songs = [_song("isrc:1", "k1", "n1", tag=["color/white"])]
+    rules = [_rule("Real", criteria="tag:color/white"), _rule("Typo", criteria="tag:color/wihte")]
+    codes, findings = _codes(_ctx({"song": songs}, rules))
+    zero = [f for f in findings if f.check == "rule-zero-matches"]
+    assert len(zero) == 1, "only the rule that matches nothing"
+    assert zero[0].ref == "crate_rule Typo" and zero[0].severity == "warning"
+    assert "1 playable" in zero[0].message and "empty" in zero[0].message
+
+
+def test_zero_matches_is_reported_once_per_rule_not_once_per_generated_crate():
+    """A family rule whose prefix matched an unexpected tag expands to many crates, most
+    of them legitimately empty. The finding belongs to the rule."""
+    songs = [_song("isrc:1", "k1", "n1", tag=["color/white", "color/black"])]
+    rules = [_rule("Moods", family="combinations", tagPrefix="mood/", maxSize=2, criteria="tag:color/white")]
+    codes, findings = _codes(_ctx({"song": songs}, rules))
+    # `mood/` matches no tag at all, so the family expands to nothing and `family-no-tags`
+    # already says so — there are no crates to match, and no second row for it.
+    assert ("family-no-tags", "warning") in codes
+    assert [f for f in findings if f.check == "rule-zero-matches"] == []
+
+
+def test_an_empty_library_does_not_accuse_every_rule_of_matching_nothing():
+    """Nothing is playable yet, so no rule can match: that is the library's state, not a
+    defect in any rule, and reporting it would fire on every rule of a fresh setup."""
+    rules = [_rule("Real", criteria="tag:color/white")]
+    codes, findings = _codes(_ctx({"song": []}, rules))
+    assert [f for f in findings if f.check == "rule-zero-matches"] == []
