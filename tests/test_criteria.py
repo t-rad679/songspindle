@@ -146,3 +146,30 @@ def test_status_and_count_unknown():
     assert C.evaluate_criteria(C.parse("status:missing"), _song(status="missing"), ctx)
     songs = [_song(), _song(bpm=120), _song(bpm=90, tag=["x"])]
     assert C.count_unknown(C.parse("bpm >= 100 AND NOT tag:x"), songs, ctx) == 1
+
+
+def test_in_matches_a_song_through_a_superseded_alias():
+    # R29: `in:` asks whether a song is in that CONTAINER, and the container is the
+    # triple — so a membership written under either notation answers yes.
+    from tinkertune.core.containers import ContainerResolver, Named
+    from tinkertune.core.records import Memberships, Record, Ref
+    survivor = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True, ("mixxx:1",))
+    ctx = C.IndexContext.build(ContainerResolver([survivor]), [C.parse('in:"World Bass"')])
+    assert ctx.in_targets[("World Bass", True)] == frozenset({"mixxx:crate:1", "mixxx:1"})
+    old = Record("song", "mixxx:1000", None, "ASHEZ - Hollow Thrills", {},
+                 Memberships(playable_in=(Ref("library_container", "mixxx:1"),)))
+    assert C.evaluate_criteria(C.parse('in:"World Bass"'), old, ctx)
+
+
+def test_the_ambiguity_refusal_names_each_selector_once():
+    # M6 taught `criteria-reference` to deduplicate; the prune path printed the identical
+    # sentence once per generated crate (31 times against the live library).
+    from tinkertune.core.containers import ContainerResolver, Named
+    crate = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True)
+    playlist = Named("spotify:playlist:p1", "playlist", ("World Bass",), None, "spotify", "p1", True)
+    nodes = [C.parse('in:"World Bass"') for _ in range(5)]
+    with pytest.raises(C.CriteriaReferenceError) as exc:
+        C.IndexContext.build(ContainerResolver([crate, playlist]), nodes)
+    messages = [m for _, m in exc.value.problems]
+    assert len(messages) == 1, messages
+    assert "is ambiguous" in messages[0]

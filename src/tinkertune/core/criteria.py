@@ -323,11 +323,13 @@ class IndexContext:
         Resolve every `in:` once, up front, so evaluation can never silently match nothing."""
         targets: dict[tuple[str, bool], frozenset[str]] = {}
         problems: list[tuple[InContainerPredicate, str]] = []
+        seen: set[tuple[str, bool]] = set()
         for node in nodes:
             for ref in in_references(node):
                 key = (ref.selector, ref.quoted)
-                if key in targets:
+                if key in targets or key in seen:
                     continue
+                seen.add(key)
                 hits = containers.resolve(ref.selector, ref.quoted)
                 shown = render(ref)
                 if not hits:
@@ -344,7 +346,11 @@ class IndexContext:
                     problems.append((ref, f"{shown} is ambiguous: " + ", ".join(f"{h.noun} {h.key}" for h in hits) +
                                           "; prefix the noun (crate/, playlist/, library/) or quote the full path"))
                     continue
-                targets[key] = frozenset(h.key for h in hits)
+                # R29: `in:` targets every identity that denotes the container, not just
+                # the surviving notation, so a membership written under a superseded
+                # notation still matches. `in_targets` was already set-valued and
+                # evaluation is already `wanted & mine`, so this needs no new machinery.
+                targets[key] = frozenset(i for h in hits for i in h.identities)
         if problems:
             raise CriteriaReferenceError(problems)
         return cls(containers, targets)
