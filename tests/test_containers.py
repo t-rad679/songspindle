@@ -2,16 +2,19 @@ from tinkertune.core.containers import ContainerResolver, Named, slugify
 from tinkertune.core.records import Memberships, Record, Ref
 
 
-def _rec(identity, noun, name, segments=None, generated_by=None):
-    attrs = {"identity": identity, "containerNoun": noun, "containerName": name}
+def _rec(identity, noun, name, segments=None, generated_by=None, snapshot=False):
+    provider, _, cid = identity.partition(":")
+    attrs = {"identity": identity, "containerNoun": noun, "containerName": name, "provider": provider, "containerId": cid}
     if segments:
         attrs["segments"] = list(segments)
+    if snapshot:
+        attrs["snapshotHash"] = "h"
     return Record("library_container" if noun != "playlist" else "source_container", identity, "n-" + identity, name, attrs,
                   Memberships(generated_by=generated_by))
 
 
 RECORDS = [
-    _rec("mixxx:1", "crate", "World Bass"),
+    _rec("mixxx:1", "crate", "World Bass", snapshot=True),
     _rec("mixxx:2", "crate", "Warm Up"),
     _rec("mixxx:*", "library", "Mixxx library"),
     _rec("spotify:pl1", "playlist", "World Bass"),
@@ -50,6 +53,30 @@ def test_unquoted_slug_with_optional_noun_prefix():
 
 
 def test_generated_entries_can_be_resolved_before_they_exist_as_records():
-    r = ContainerResolver([Named("World Bass - Two - White/Blue", "crate", ("World Bass", "Two", "White/Blue"), True)])
+    r = ContainerResolver([Named("World Bass - Two - White/Blue", "crate", ("World Bass", "Two", "White/Blue"), "world-bass-colors")])
     assert len(r) == 1 and r.resolve("two/white-blue", quoted=False) == [], "partial paths do not match"
     assert r.resolve("world-bass/two/white-blue", quoted=False)[0].key == "World Bass - Two - White/Blue"
+
+
+def test_generated_is_derived_from_generated_by():
+    # The two fields were always redundant: the only site that computed `generated`
+    # computed it as `generated_by is not None`.
+    assert not Named("mixxx:crate:1", "crate", ("World Bass",)).generated
+    assert Named("mixxx:crate:9", "crate", ("Reds",), "world-bass-colors").generated
+
+
+def test_named_carries_the_triple_and_snapshot_evidence():
+    n = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True)
+    assert (n.provider, n.noun, n.container_id) == ("mixxx", "crate", "1")
+    assert n.has_snapshot and n.aliases == ()
+
+
+def test_identities_is_the_key_plus_its_aliases():
+    n = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True, ("mixxx:1",))
+    assert n.identities == ("mixxx:crate:1", "mixxx:1")
+
+
+def test_from_records_reads_the_triple_and_snapshot_hash():
+    r = ContainerResolver.from_records(RECORDS)
+    wb = r.resolve("crate/world-bass", quoted=False)[0]
+    assert (wb.provider, wb.noun, wb.container_id) == ("mixxx", "crate", "1")

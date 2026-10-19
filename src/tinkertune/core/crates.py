@@ -101,7 +101,7 @@ def select_crates(crates: list[F.GeneratedCrate], rule_filter: frozenset[str], c
     unmatched = sorted(r for r in rule_filter if r not in {c.rule for c in crates})
     out = [c for c in crates if not rule_filter or c.rule in rule_filter]
     if crate_filter:
-        resolver = ContainerResolver([Named(c.name, "crate", c.segments, True) for c in out])
+        resolver = ContainerResolver([Named(c.name, "crate", c.segments, c.rule) for c in out])
         keep: set[str] = set()
         for sel in sorted(crate_filter):
             quoted = len(sel) >= 2 and sel[0] == sel[-1] == '"'

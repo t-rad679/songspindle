@@ -20,11 +20,22 @@ def slugify(text: str) -> str:
 
 @dataclass(frozen=True)
 class Named:
+    """One thing a selector may name, reduced to what name resolution needs.
+
+    Two different things get resolved through this type, which is why the triple
+    fields are optional: container NOTES (`from_records`), and generated crates a
+    rule *would* create, which have no note and therefore no provider, container id
+    or snapshot (`core/crates.py`). An entry without a complete triple is never a
+    dedupe candidate — see `ContainerResolver.__init__`.
+    """
     key: str
     noun: str
     segments: tuple[str, ...]
-    generated: bool
-    generated_by: str | None = None    # the generating rule's identity, when `generated` (Cycle 2 Task 10)
+    generated_by: str | None = None    # the generating rule's identity (Cycle 2 Task 10)
+    provider: str = ""                 # ─┐
+    container_id: str = ""             # ─┴ with `noun`, the R29 equivalence triple
+    has_snapshot: bool = False         # survivor evidence (R29): this note holds fetched state
+    aliases: tuple[str, ...] = ()      # superseded identities this entry absorbed
 
     @property
     def leaf(self) -> str:
@@ -33,6 +44,17 @@ class Named:
     @property
     def slug_path(self) -> str:
         return "/".join(slugify(s) for s in self.segments)
+
+    @property
+    def generated(self) -> bool:
+        return self.generated_by is not None
+
+    @property
+    def identities(self) -> tuple[str, ...]:
+        """Every identity that denotes this container — the survivor's plus any
+        superseded notation it absorbed. `in:` membership tests against all of them
+        (R29), so a reference written under either notation still resolves."""
+        return (self.key, *self.aliases)
 
 
 class ContainerResolver:
@@ -43,10 +65,13 @@ class ContainerResolver:
     def from_records(cls, records: list[Record]) -> "ContainerResolver":
         out = []
         for r in records:
-            segs = r.attributes.get("segments") or [r.attributes.get("containerName") or r.title]
-            out.append(Named(r.identity, str(r.attributes.get("containerNoun") or ""), tuple(str(s) for s in segs),
-                             r.memberships.generated_by is not None,
-                             r.memberships.generated_by.identity if r.memberships.generated_by else None))
+            a = r.attributes
+            segs = a.get("segments") or [a.get("containerName") or r.title]
+            gb = r.memberships.generated_by
+            out.append(Named(r.identity, str(a.get("containerNoun") or ""), tuple(str(s) for s in segs),
+                             gb.identity if gb else None,
+                             str(a.get("provider") or ""), str(a.get("containerId") or ""),
+                             bool(a.get("snapshotHash"))))
         return cls(out)
 
     def __len__(self) -> int:
