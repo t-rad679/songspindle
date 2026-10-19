@@ -203,18 +203,33 @@ runbook to do.
 guessing at a further fix — a continuing ambiguity after the rule edit would mean something about
 step 1 didn't take effect the way this runbook expects.
 
-Once it succeeds, expect the plan to list **392 song notes plus 32 container notes (the husks)**
-— 424 notes total — and to write `reports/<date>-prune-plan.md` and `.json`.
+Once it succeeds, expect the plan to list **392 song notes plus 31 container notes (the
+husks)** — **423 notes total**, not 424 — and to write `reports/<date>-prune-plan.md` and
+`.json`.
+
+**Why 31, not all 32:** one husk — measured live as note `mAn6V2ilRmPv`, identity
+`mixxx:crate:1`, title "World Bass" — carries no `generatedBy` relation and no
+`snapshotHash`. Every prune reason this tool has (`unclaimed-generated-container`,
+`vanished-discovered-container`, plus the song-side `orphan`/`superseded-identity`) requires
+some positive signal to classify a note by, and this husk offers none of them, so it is not
+listed here. It does not disappear from the migration — step 6b below deletes it directly,
+by note id. **This is incidental to how the 31 other husks happen to be prunable, not a
+guarantee this design makes:** they are classified `unclaimed-generated-container` only
+because their crate's path is stored under the pre-rename label `pathSegments` rather than
+the current `segments` — so no enabled rule's claim matches theirs, and they fall out as
+unclaimed. A future library caught in this same mid-migration shape, whose husks happen to
+carry `segments` under the current label, could have more than one unclassifiable note and
+need the same explicit-id treatment step 6b demonstrates for more than one.
 
 ## Step 5 — STOP: review the plan with the owner
 
-**Read `reports/<date>-prune-plan.md` before running anything in step 6.** It lists ~424 notes
-headed for deletion — 392 duplicate song notes and all 32 Mixxx-crate husks. This is a human
-checkpoint, not a formality: it's the only point in this migration where a person looks at the
-actual list of notes before any of them are gone. Confirm the husks are the stale
-`mixxx:crate:N` notes (no `snapshotHash`, zero track count) and not their live `mixxx:N`
-counterparts, and confirm nothing in the "Protected (immune)" section (owner-zone markers) is
-something you expected to lose.
+**Read `reports/<date>-prune-plan.md` before running anything in step 6.** It lists ~423
+notes headed for deletion — 392 duplicate song notes and 31 of the 32 Mixxx-crate husks (the
+32nd is step 6b's job, not step 6's). This is a human checkpoint, not a formality: it's the
+only point in this migration where a person looks at the actual list of notes before any of
+them are gone. Confirm the husks are the stale `mixxx:crate:N` notes (no `snapshotHash`, zero
+track count) and not their live `mixxx:N` counterparts, and confirm nothing in the "Protected
+(immune)" section (owner-zone markers) is something you expected to lose.
 
 ## Step 6 — `tinkertune prune apply --all --plan reports/<date>-prune-plan.json --yes`
 
@@ -223,11 +238,11 @@ tinkertune prune apply --all --plan reports/<date>-prune-plan.json --yes
 ```
 
 Use the exact plan file `prune plan` wrote in step 4 — `apply --all` binds to it by digest and
-refuses if anything drifted since. This deletes the 392 duplicate songs and the 32 husks,
-**freeing the `mixxx:crate:N` identity strings they were squatting on.** That's the whole reason
-this step has to happen before re-identifying anything: `identity` is unique per note, so the 32
-live Mixxx-crate notes cannot be rewritten to `mixxx:crate:N` while a husk still holds that
-string.
+refuses if anything drifted since. This deletes the 392 duplicate songs and 31 of the 32 husks,
+**freeing the `mixxx:crate:N` identity strings they were squatting on** — all but one of them.
+That's the whole reason this step has to happen before re-identifying anything: `identity` is
+unique per note, so a live Mixxx-crate note cannot be rewritten to `mixxx:crate:N` while a husk
+still holds that string.
 
 A pre-delete dump of every deleted note's attributes and body is written to
 `reports/<date>-prune-report.md` *before* anything is actually deleted, so nothing here depends
@@ -240,22 +255,50 @@ in `plan_crates`, `core/crates.py`) — meaning crate contents are *currently* i
 duplicate songs. Pruning them first is required for the right crate membership counts, not
 merely tidy ordering.
 
+## Step 6b — `tinkertune prune apply mAn6V2ilRmPv --yes`
+
+```
+tinkertune prune apply mAn6V2ilRmPv --yes
+```
+
+Step 4's plan has no entry for this note — it's the one husk with no `generatedBy` and no
+`snapshotHash`, so no automatic prune reason classifies it (see the note under step 4). It
+still has to go: it squats on `mixxx:crate:1`, the identity the real "World Bass" note
+(`mixxx:1`, 280 tracks, the one `crates apply --adopt-all` in step 9 needs to carry the
+rule's relation) has to be re-identified into, and nothing in steps 6–9 can do that while this
+note holds the string.
+
+**Before running this, confirm two things directly from the step-4 report:**
+
+1. The note id you're about to pass (`mAn6V2ilRmPv`) is the one listed with no `generatedBy`
+   relation and no `snapshotHash` — the report's attribute dump makes both absences visible.
+   Do not delete a note you have not confirmed this about.
+2. The note you are keeping — the one that will shortly become `mixxx:crate:1` in step 8 — is
+   `mixxx:1`, "World Bass", 280 tracks. That is the live note; this step never touches it.
+
+`cli/prune.py`'s explicit-note-id mode re-verifies owner-zone immunity for this one note and
+writes the same kind of pre-delete attribute/body dump `prune apply --all` writes for the
+rest, before deleting anything — it is exactly as safe as the `--all` path in step 6, just
+pointed at one note by hand instead of a reviewed plan file.
+
 ## Step 7 — `tinkertune reidentify plan`
 
 ```
 $ tinkertune reidentify plan
 ```
 
-Before step 6, this reports **7 eligible, 32 blocked** (confirmed live, exit 0) — the 32 blocked
-candidates are exactly the 32 Mixxx crates whose target identity (`mixxx:crate:N`) is still held
-by a husk. After step 6 frees those strings, expect **39 eligible, 0 blocked**. This writes
-`reports/<date>-reidentify-plan.md` and `.json`; like `prune plan`, it takes no lock and writes no
-notes.
+Before step 6, this reports **7 eligible, 32 blocked** (confirmed live, exit 0) — the 32
+blocked candidates are exactly the 32 Mixxx crates whose target identity (`mixxx:crate:N`) is
+still held by a husk. **After step 6 alone (before step 6b), expect 38 eligible, 1 blocked** —
+31 of the 32 squatters are gone, but `mAn6V2ilRmPv` still holds `mixxx:crate:1`, so the real
+"World Bass" note stays blocked. Only once step 6b has also run does this report **39
+eligible, 0 blocked**. This writes `reports/<date>-reidentify-plan.md` and `.json`; like
+`prune plan`, it takes no lock and writes no notes.
 
-**If anything is still blocked here, stop — do not proceed to step 8.** `reidentify apply --all`
-refuses outright while even one candidate is blocked (see step 8), so a non-zero blocked count
-here means step 6 didn't fully clear the squatters, not that you can work around it by applying
-the eligible subset early.
+**If anything is still blocked here after step 6b, stop — do not proceed to step 8.**
+`reidentify apply --all` refuses outright while even one candidate is blocked (see step 8), so
+a non-zero blocked count at this point means step 6 and/or 6b didn't fully clear the
+squatters, not that you can work around it by applying the eligible subset early.
 
 ## Step 8 — `tinkertune reidentify apply --all --plan reports/<date>-reidentify-plan.json --yes`
 
@@ -337,8 +380,9 @@ retrying anything.
 | 3 | *(recommended)* live conformance suite, throwaway Trilium | — |
 | 4 | `tinkertune prune plan` | step 1 |
 | 5 | **STOP** — owner reviews `reports/<date>-prune-plan.md` | step 4 |
-| 6 | `tinkertune prune apply --all --plan ... --yes` | step 5 sign-off |
-| 7 | `tinkertune reidentify plan` | step 6 (0 blocked expected) |
+| 6 | `tinkertune prune apply --all --plan ... --yes` | step 5 sign-off; clears 31 of 32 husks |
+| 6b | `tinkertune prune apply mAn6V2ilRmPv --yes` | step 6; clears the 32nd husk (no `generatedBy`, unclassifiable automatically) by explicit note id |
+| 7 | `tinkertune reidentify plan` | step 6 (38 eligible / 1 blocked); step 6b (39 eligible / 0 blocked) |
 | 8 | `tinkertune reidentify apply --all --plan ... --yes` | step 7 (0 blocked) |
 | 9 | `tinkertune crates apply --adopt-all` | steps 6 and 8 |
 | 10 | `fetch` / `validate` / `sync --dry-run` | the done-check |

@@ -401,10 +401,19 @@ def _container_identity_findings(records: dict[str, list[Record]]) -> list[Findi
         with_snapshot = [m for m in members if m.attributes.get("snapshotHash")]
         ids = ", ".join(m.identity for m in members)
         if len(with_snapshot) == 1:
+            # Fix 1d: this used to promise unconditionally that `prune plan` would list the
+            # superseded notes — false whenever none of prune's reasons happens to classify
+            # one (e.g. a husk with no `generatedBy` and no `snapshotHash`; see the
+            # container-identity migration runbook's step 4/6b). Say what is actually true:
+            # prune removes a superseded note only once some enabled rule still claims it,
+            # and name the fallback instead of promising a result prune cannot guarantee.
             out.append(Finding(f"{type_} {with_snapshot[0].identity}", "superseded-container",
                                f"({provider}, {noun}, {cid}) is carried by {len(members)} notes ({ids}); "
-                               f"{with_snapshot[0].identity!r} holds the snapshot and the rest are superseded; "
-                               "`tinkertune prune plan` will list them", "warning"))
+                               f"{with_snapshot[0].identity!r} holds the snapshot and the rest are superseded. "
+                               "`tinkertune prune` removes a superseded note once some enabled rule still claims "
+                               "it — `prune plan` will list it then — but a superseded note not currently claimed "
+                               "by any prune reason is not listed there; any such remainder must be deleted by "
+                               "explicit note id (`tinkertune prune apply <note-id> --yes`)", "warning"))
         else:
             out.append(Finding(f"{type_} {members[0].identity}", "container-identity-conflict",
                                f"({provider}, {noun}, {cid}) is carried by {len(members)} notes ({ids}) and "

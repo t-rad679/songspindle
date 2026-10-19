@@ -319,13 +319,26 @@ circular.
 | 1 | **owner edits the *World Bass Colors* crate rule's `criteria`** to `in:crate/World Bass` | `prune plan` and `crates plan` both refuse on `in:"World Bass"`'s cross-noun ambiguity until this lands; pre-existing owner config, not caused by this design, but nothing past it is reachable without it |
 | 2 | `validate` | precondition: 39 drift, 32 superseded, **0** conflict, **0** duplicate-identity |
 | 3 | *(recommended)* run the live conformance suite once, against a throwaway Trilium | first real exercise of `ReIdentify`'s write path, which a past bug in exactly this kind of path is what created the 32 duplicate pairs; a precaution, not a gate |
-| 4 | `prune plan` | exit 0 only once step 1 is done; 424 notes (392 songs + 32 husks) |
+| 4 | `prune plan` | exit 0 only once step 1 is done; **423** notes (392 songs + **31** husks — see below) |
 | 5 | **STOP — reviewed with the owner before step 6** | human eyes on the plan before any deletion |
-| 6 | `prune apply --all --plan ...` | frees the `mixxx:crate:N` strings the husks squat on |
-| 7 | `reidentify plan` | only now are all 39 eligible and 0 blocked |
+| 6 | `prune apply --all --plan ...` | frees the `mixxx:crate:N` strings 31 of the 32 husks squat on |
+| 6b | `prune apply <note-id> --yes` (explicit note id) | the 32nd husk (`mAn6V2ilRmPv`, identity `mixxx:crate:1`, "World Bass") carries no `generatedBy` and no `snapshotHash`, so no automatic prune reason classifies it — it has to be named directly, by the id confirmed from step 4's report, never guessed |
+| 7 | `reidentify plan` | **38** eligible / **1** blocked right after step 6 alone (the 32nd husk still squats); all **39** eligible and **0** blocked only once step 6b has also run |
 | 8 | `reidentify apply --all --plan ...` | rewrites 39 labels, rebuilds the index |
 | 9 | `crates apply --adopt-all` | relinks the rule's 31 relations, which died with the husks |
 | 10 | `fetch`, `validate`, `sync --dry-run` | the done-check |
+
+**Fix-wave correction (step 4/7 counts, and the new step 6b):** an earlier draft of this
+table (and the runbook it mirrors) said 424 notes at step 4 and 39 eligible / 0 blocked at
+step 7 immediately after step 6, on the assumption that EVERY husk carries a `generatedBy`
+relation and is therefore `unclaimed-generated-container`-prunable. Measured on the live
+library, 31 of the 32 do; the 32nd (`mAn6V2ilRmPv`) does not, and is incidental to how it was
+written (its crate's path happens to be stored under the pre-rename `pathSegments` label
+rather than `segments`, so no enabled prune rule claims it) rather than a guarantee this
+design makes. **Do not add a prune reason for this** — changing prune's eligibility rules for
+a 423-note deletion is out of scope for a documentation fix. Step 6b deletes it by explicit
+note id instead, which `cli/prune.py`'s explicit-id mode re-verifies immunity for and dumps
+before deleting, same as the `--all` path.
 
 `validate` at step 2 exits **4**, and that is the expected result rather than a reason to
 stop: `container-identity-drift` is `finding` severity, so 39 of them set the exit code. The
@@ -362,11 +375,27 @@ identity is canonical. `in:` targets the whole equivalence group.
 D1's second clause — the segment tuple is the claim key — stands unchanged. Needs the Trilium
 mirror that D1 carries, being a spec correction rather than an implementation choice.
 
-### R30 — only `reidentify` may change an identity, and it is plan-bound
+### R30 — only `reidentify` may change a CONTAINER identity, and it is plan-bound
 
-No sync, plan or adapter path may rewrite an `identity` label. `reidentify apply --all` binds to
-a reviewed plan file by digest, refuses while any candidate is blocked, and rebuilds the index
-before returning.
+No sync, plan or adapter path may rewrite a **container's** `identity` label. `reidentify
+apply --all` binds to a reviewed plan file by digest, refuses while any candidate is blocked,
+and rebuilds the index before returning.
+
+**Scoped to containers, not identity labels in general** (fix-wave correction: an earlier
+draft of this ruling said "No sync, plan or adapter path may rewrite an `identity` label,"
+unqualified — false on its face against code this same design doc's own repo already ships).
+`core/plan.py`'s song identity promotion (~line 589–608, inside `build_plan`) deliberately
+rewrites a song's `identity` attribute via `SetSystemAttributes` the first time a provider
+supplies an ISRC for a song previously known only by its `key:<norm_key>` identity — sync's
+own sanctioned, pre-existing exception for songs, not a reidentify-shaped write, and out of
+scope for R30 by design (§9 already lists "the song identity rungs" as out of scope for this
+branch). The point of calling this out explicitly: a future branch that added a *container*
+promotion path with the same shape as the song one would look stylistically identical to
+already-sanctioned code, and R30 exists precisely to make that the one thing never allowed
+for containers. `reidentify` is container-only today (`core/reidentify.py`'s own docstring:
+"Containers only... the song rungs are a separate problem") and could be extended to songs
+later without touching this ruling, since nothing here forbids a *future* sanctioned song path
+— it forbids an *unsanctioned* one, for containers, now.
 
 ## 8. Testing
 
