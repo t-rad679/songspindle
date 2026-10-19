@@ -335,7 +335,7 @@ an exit code (step 4 on the `in:` ambiguity refusing with exit 8 until step 1 is
 
 Step 6 must precede step 9 for a second reason worth recording: the 392 legacy song notes point
 at canonical containers, so they already match `in:` criteria today and are already in the
-`crates` membership universe (`core/crates.py:166`). Crate contents are currently inflated by
+`crates` membership universe (`core/crates.py:191`). Crate contents are currently inflated by
 duplicate songs. Pruning before applying crates is therefore required, not merely tidy.
 
 **Done is measurable two independent ways.** The four new codes go 71 -> 0, and `sync --dry-run`

@@ -134,14 +134,27 @@ path once, including `check_reidentify_rewrites_label_and_refuses_conflicts`
 (`tests/conformance/suite.py:803`), which checks the rewrite happens and that a conflicting
 target is refused.
 
+The module needs three environment variables, not just one — setting only the first gets you an
+uncaught `KeyError`, not a clean run:
+
 ```
-TINKERTUNE_TEST_ETAPI_URL=<url of a THROWAWAY Trilium instance> .venv/bin/pytest tests/conformance/test_trilium_live.py
+TINKERTUNE_TEST_ETAPI_URL=<url of a THROWAWAY Trilium instance> \
+TINKERTUNE_TEST_ETAPI_TOKEN_FILE=<path to a file holding that instance's ETAPI token> \
+TINKERTUNE_TEST_PARENT_NOTE=<note id, in that same throwaway instance, to create the test library under> \
+.venv/bin/pytest tests/conformance/test_trilium_live.py
 ```
 
-**This must point at a throwaway Trilium instance you can afford to have mutated and thrown
-away — never at the owner's real library.** This step is a precaution, not a gate: nothing later
-in this runbook checks whether it ran, and the owner may decline it. It exists only to buy
-confidence before step 8's `reidentify apply` touches real notes for the first time.
+**All three must point at the throwaway Trilium instance — never at the owner's real
+library.** The suite creates a note titled "TinkerTune conformance (throwaway)" as a child of
+whatever note `TINKERTUNE_TEST_PARENT_NOTE` names, so that parent has to be somewhere disposable
+too, not merely the instance as a whole. The suite deletes the note it created through the raw
+ETAPI client once the run finishes (the backend under test is never the one doing the
+deleting), but don't rely on that cleanup to make a real-library parent safe to use — point this
+at a parent note that exists for no other reason than to hold throwaway test runs.
+
+This step is a precaution, not a gate: nothing later in this runbook checks whether it ran, and
+the owner may decline it. It exists only to buy confidence before step 8's `reidentify apply`
+touches real notes for the first time.
 
 ## ⚠ Do not reach for `sync` as a remedy during this window
 
@@ -222,9 +235,10 @@ on Trilium's own undo/retention window.
 
 **Also record why this must precede step 9 (`crates apply --adopt-all`), not just step 7-8:** the
 392 duplicate song notes point at canonical container identities, so they already match `in:`
-criteria and are already counted in the `crates` membership universe
-(`core/crates.py:166`) — meaning crate contents are *currently* inflated by duplicate songs.
-Pruning them first is required for the right crate membership counts, not merely tidy ordering.
+criteria and are already counted in the `crates` membership universe (the `universe` list built
+in `plan_crates`, `core/crates.py`) — meaning crate contents are *currently* inflated by
+duplicate songs. Pruning them first is required for the right crate membership counts, not
+merely tidy ordering.
 
 ## Step 7 — `tinkertune reidentify plan`
 
