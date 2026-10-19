@@ -123,3 +123,26 @@ def test_backend_unsynced_guard_fails_closed_when_the_group_has_no_snapshot_bear
     with pytest.raises(UsageError) as e:
         guards.refuse_if_backend_unsynced([snap], [husk])
     assert snap.identity in str(e.value) and "tinkertune sync" in str(e.value)
+
+
+def test_backend_unsynced_guard_ambiguous_survivor_does_not_suggest_sync():
+    """Fix 3: a genuine hash mismatch (exactly one candidate, wrong/missing hash) is fixed
+    by `sync`. An AMBIGUOUS survivor — more than one note sharing the triple, none (or more
+    than one) carrying a snapshotHash — is the exact state the runbook forbids running
+    `sync` in, because `sync` mid-window manufactures a fresh duplicate note instead of
+    resolving the ambiguity. Two notes share one triple and neither carries a
+    snapshotHash, so `_collapse` fails closed and both survive as separate entries —
+    `refuse_if_backend_unsynced` must still refuse, but its remedy must send the owner to
+    `validate`/`prune`/an explicit-id delete, never to `sync`."""
+    from tinkertune.core.records import Record
+    from tinkertune.errors import UsageError
+    snap = _crate_snap("sha256:live")
+    attrs = {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"}
+    a = Record("library_container", "mixxx:1", "n1", "A", dict(attrs))
+    b = Record("library_container", "mixxx:crate:1", "n2", "B", dict(attrs))
+    with pytest.raises(UsageError) as e:
+        guards.refuse_if_backend_unsynced([snap], [a, b])
+    msg = str(e.value)
+    assert snap.identity in msg
+    assert "tinkertune sync" not in msg, "the remedy for an ambiguous survivor must never suggest running sync"
+    assert "tinkertune validate" in msg and "container-identity-conflict" in msg

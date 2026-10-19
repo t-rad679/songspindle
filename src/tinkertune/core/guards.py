@@ -96,7 +96,16 @@ def refuse_if_backend_unsynced(snapshots, containers) -> None:
     A triple with no note at all is not a mismatch (unknown container, unchanged from the
     old `s.identity in by_identity` guard). A triple whose notes don't collapse to exactly
     one snapshot-bearing survivor (none bear a `snapshotHash`, or more than one ambiguously
-    does) fails closed as behind: nothing proves the backend reflects the snapshot."""
+    does) fails closed as behind: nothing proves the backend reflects the snapshot.
+
+    Fix 3: the two failure shapes need different remedies, and giving both the same one is
+    actively dangerous. A genuine hash mismatch (exactly one survivor, wrong/missing hash)
+    is fixed by `sync` as before. An AMBIGUOUS survivor is exactly the state the migration
+    runbook has a whole warning box forbidding `sync` in — mid-window, `sync` does not
+    resolve the ambiguity, it manufactures a fresh duplicate note beside the ones already
+    there. So that case's remedy instead names `tinkertune validate` (to see
+    `container-identity-conflict`) and resolving the duplicate notes by hand (prune or an
+    explicit-id delete) — never `sync`."""
     from tinkertune.core.containers import ContainerResolver
     from tinkertune.errors import UsageError
     by_identity = {c.identity: c for c in containers}
@@ -104,17 +113,25 @@ def refuse_if_backend_unsynced(snapshots, containers) -> None:
     for n in ContainerResolver.from_records(containers).entries:
         if n.provider and n.container_id:
             survivors_by_triple.setdefault((n.provider, n.noun, n.container_id), []).append(n)
-    behind = []
+    behind: list[str] = []          # genuine hash mismatch: `sync` is still the right remedy
+    ambiguous: list[str] = []       # ambiguous survivor: `sync` would create a fresh twin
     for s in snapshots:
         members = survivors_by_triple.get((s.provider, s.noun, s.container_id))
         if not members:
             continue  # no note for this container at all: not a mismatch
         if len(members) != 1:
-            behind.append(s.identity)  # ambiguous survivor: fail closed
+            ambiguous.append(s.identity)  # ambiguous survivor: fail closed
             continue
         survivor = by_identity.get(members[0].key)
         if survivor is None or survivor.attributes.get("snapshotHash") != s.content_hash:
             behind.append(s.identity)
-    if behind:
-        raise UsageError("the backend has not been synced with the current snapshots for: " + ", ".join(sorted(behind)),
-                         choices=("run `tinkertune sync` first, then retry",))
+    if behind or ambiguous:
+        choices = []
+        if behind:
+            choices.append("run `tinkertune sync` first, then retry")
+        if ambiguous:
+            choices.append("run `tinkertune validate` to see `container-identity-conflict`, then resolve the "
+                           "duplicate notes (prune, or an explicit-id delete) before retrying — never `sync`")
+        raise UsageError("the backend has not been synced with the current snapshots for: "
+                         + ", ".join(sorted(set(behind) | set(ambiguous))),
+                         choices=tuple(choices))
