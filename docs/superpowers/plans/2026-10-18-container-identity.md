@@ -1565,7 +1565,7 @@ Create `docs/MIGRATION-2026-10-container-identity.md` covering the eight steps f
 
 - **The order is forced, not stylistic.** Each step is blocked by the one before it. `identity` is unique per note, so a superseded note squatting on a target identity must be deleted before the survivor can take that string — and the resolver change must land before `prune` can plan at all.
 - Step 2's `tinkertune validate` **exits 4, and that is expected**: `container-identity-drift` is `finding` severity, so 39 of them set the exit code. The precondition is the finding counts, not a zero exit. Only steps 3 and 8 gate on an exit code.
-- Step 3 is a **stop**: the owner reviews `reports/<date>-prune-plan.md` before any of the ~424 notes are deleted.
+- Step 3 is a **stop**: the owner reviews `reports/<date>-prune-plan.md` before any of the 423 notes (392 songs + 31 containers; a 32nd husk needs step 6b's explicit-id delete) are deleted.
 - Expected counts against the live library: 39 `container-identity-drift`, 32 `superseded-container`, 0 `container-identity-conflict`, 0 `duplicate-identity`; `prune plan` lists 392 songs plus 32 containers; `reidentify plan` shows 32 blocked / 7 eligible before prune and 0 blocked / 39 eligible after.
 - Done is two independent checks: the four codes reach 0, **and** `tinkertune sync --dry-run` reports zero operations (§9.4). Any `CREATE` means the stored notation and the canonical renderer still disagree and the run is about to manufacture fresh twins.
 - Step 7 is `tinkertune crates apply --adopt-all`, which relinks the rule's 31 `generatedCrate` relations — they die with the husks in step 4.
