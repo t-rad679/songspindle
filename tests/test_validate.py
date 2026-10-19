@@ -3,6 +3,8 @@ import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core import validate as VAL
 from tinkertune.core.features import Capability
+from tinkertune.core.plan import ReIdentify
+from tinkertune.core.records import Ref
 from tinkertune.errors import UsageError
 from tests.helpers import fake_project, run
 
@@ -228,6 +230,38 @@ def test_stale_wanted_membership_to_a_container_no_pair_wants(synced):
     b._save()
     code, checks, _ = _checks(synced)
     assert code == 4 and "stale-wanted-membership" in checks
+
+
+def test_stale_wanted_membership_is_not_raised_by_a_legacy_notation_container(synced):
+    """Fix 2 (R29 reader discipline, bug class #3): `live_wanted_identities` used to be
+    computed from the CANONICAL rendering of (provider, noun, containerId), while each
+    song's `wantedIn` membership identity is derived at read time from the TARGET note's
+    own stored `identity` label (`backends/trilium/backend.py:387-399`; `FakeBackend`
+    mirrors this in `_record()`). During the container-identity migration window, a
+    container note can legitimately still carry the pre-R29 `provider:containerId`
+    notation while its triple is unchanged — `reidentify` (R30) is the only op that may
+    rewrite that label, so this reproduces the drift the sanctioned way: push the pair's
+    own source container back to the legacy notation with `ReIdentify`, exactly as the
+    owner's live library is mid-migration.
+
+    A canonical-string implementation compares `w.identity` (now the legacy string) against
+    a set that holds only the canonical string, so every song wanted through this container
+    gets a false `stale-wanted-membership` — this must fail before the equivalence-group fix
+    lands."""
+    b = _b(synced)
+    src = next(c for c in b.list("source_container") if c.attributes["providerRole"] == "source")
+    legacy = f"{src.attributes['provider']}:{src.attributes['containerId']}"
+    assert legacy != src.identity, "the fixture's container must already be canonical for this to exercise the drift"
+    b.apply([ReIdentify(Ref("source_container", src.identity), legacy)], {}, None)
+
+    wanted_songs = [s for s in b.list("song") if any(w.identity == legacy for w in s.memberships.wanted_in)]
+    assert wanted_songs, "at least one song must be wanted via the container we just re-identified, or this test proves nothing"
+
+    code, checks, out = _checks(synced)
+    assert "stale-wanted-membership" not in checks, (
+        "the container's triple did not change — only its stored notation did — so no song "
+        "wanted through it should be flagged stale"
+    )
 
 
 def test_finding_default_severity():

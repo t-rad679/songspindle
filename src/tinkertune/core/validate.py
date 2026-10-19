@@ -140,11 +140,26 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     # (e.g. a tag mapping whose ~container is gone) — calling it here, before the
     # `config-problem` loop below reads that list, means any such problem is
     # reported too, not swallowed.
+    # R29 ("no reader may assume a stored identity is canonical"): a song's `wantedIn`
+    # membership identity is derived at read time from the TARGET note's own stored
+    # `identity` label (`backends/trilium/backend.py:387-399`; `FakeBackend._record()`
+    # mirrors it), which during the container-identity migration window may still carry
+    # the pre-R29 notation even though its (provider, noun, containerId) triple is
+    # unchanged. Comparing that against the CANONICAL string alone (as this used to)
+    # made every such membership look stale. Resolve each wanted container through the
+    # same `ContainerResolver` R29 built for `in:` (`core/criteria.py`'s `IndexContext`
+    # does the identical `frozenset(i for h in hits for i in h.identities)` test) and
+    # compare against the whole equivalence group — the survivor's identity plus every
+    # superseded notation it absorbed — not the canonical rendering alone.
+    container_resolver = ContainerResolver.from_records(ctx.records.get("source_container", []))
     live_wanted_identities: set[str] = set()
     enabled_tag_values: set[str] = set()
     for pair in ctx.config.enabled_pairs():
         for w in wanted_containers(ctx.config, pair, ctx.records.get("source_container", [])):
-            live_wanted_identities.add(container_identity(w.ref.provider.name, w.ref.noun, w.ref.container_id))
+            canonical = container_identity(w.ref.provider.name, w.ref.noun, w.ref.container_id)
+            entry = next((n for n in container_resolver.entries
+                          if n.provider == w.ref.provider.name and n.noun == w.ref.noun and n.container_id == w.ref.container_id), None)
+            live_wanted_identities.update(entry.identities if entry is not None else (canonical,))
             enabled_tag_values.update(w.tag_values)
     # Fix round 1 (follow-up): `wanted_containers` cannot attribute a tag value to a
     # pair at all when its mapping's `~container` note hasn't been created/synced
