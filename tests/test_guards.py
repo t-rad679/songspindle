@@ -63,10 +63,63 @@ def test_backend_unsynced_guard_compares_snapshot_hashes():
     from tinkertune.errors import UsageError
     snap = _snap()
     snap.content_hash = "sha256:new"
-    synced = Record("library_container", "mixxx:*", "n", "L", {"identity": "mixxx:*", "snapshotHash": "sha256:new"})
-    stale = Record("library_container", "mixxx:*", "n", "L", {"identity": "mixxx:*", "snapshotHash": "sha256:old"})
+    attrs = {"provider": "mixxx", "containerNoun": "library", "containerId": "*"}
+    synced = Record("library_container", "mixxx:*", "n", "L", {**attrs, "identity": "mixxx:*", "snapshotHash": "sha256:new"})
+    stale = Record("library_container", "mixxx:*", "n", "L", {**attrs, "identity": "mixxx:*", "snapshotHash": "sha256:old"})
     guards.refuse_if_backend_unsynced([snap], [synced])
     guards.refuse_if_backend_unsynced([snap], [])                 # a container with no note yet is not a mismatch
     with pytest.raises(UsageError) as e:
         guards.refuse_if_backend_unsynced([snap], [stale])
     assert "mixxx:*" in str(e.value) and "tinkertune sync" in str(e.value)
+
+
+def _crate_snap(content_hash="sha256:live"):
+    from tinkertune.core.records import container_identity
+    return ContainerSnap(container_identity("mixxx", "crate", "1"), "library", "mixxx", "crate", "1",
+                         "Mixxx crate 1", {}, [], content_hash, "2026-10-16T10:00:00Z")
+
+
+def test_backend_synced_guard_follows_the_triple_to_the_snapshot_bearing_survivor():
+    """The live-library shape (Task 3b): a stale husk holds the canonical-looking identity
+    ('mixxx:crate:1') with no snapshotHash, and the live note holds the old-looking identity
+    ('mixxx:1') with the matching hash. Matching on the identity string (rather than the
+    (provider, noun, containerId) triple) would land on the husk and wrongly refuse."""
+    from tinkertune.core.records import Record
+    snap = _crate_snap("sha256:live")
+    husk = Record("library_container", "mixxx:crate:1", "n1", "H",
+                 {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"})
+    live = Record("library_container", "mixxx:1", "n2", "L",
+                 {"provider": "mixxx", "containerNoun": "crate", "containerId": "1", "snapshotHash": "sha256:live"})
+    guards.refuse_if_backend_unsynced([snap], [husk, live])   # must not raise
+
+
+def test_backend_unsynced_guard_still_catches_a_real_hash_mismatch():
+    from tinkertune.core.records import Record
+    from tinkertune.errors import UsageError
+    snap = _crate_snap("sha256:live")
+    live = Record("library_container", "mixxx:1", "n2", "L",
+                 {"provider": "mixxx", "containerNoun": "crate", "containerId": "1", "snapshotHash": "sha256:old"})
+    with pytest.raises(UsageError) as e:
+        guards.refuse_if_backend_unsynced([snap], [live])
+    assert snap.identity in str(e.value) and "tinkertune sync" in str(e.value)
+
+
+def test_backend_unsynced_guard_skips_a_triple_with_no_note_at_all():
+    from tinkertune.core.records import Record
+    snap = _crate_snap("sha256:live")
+    other = Record("library_container", "mixxx:2", "n3", "Other",
+                   {"provider": "mixxx", "containerNoun": "crate", "containerId": "2", "snapshotHash": "sha256:x"})
+    guards.refuse_if_backend_unsynced([snap], [other])   # unknown container, not a mismatch
+
+
+def test_backend_unsynced_guard_fails_closed_when_the_group_has_no_snapshot_bearing_note():
+    """Notes exist for the snapshot's triple, but none of them carry a snapshotHash — nothing
+    proves the backend reflects the snapshot, so the guard must fail closed and refuse."""
+    from tinkertune.core.records import Record
+    from tinkertune.errors import UsageError
+    snap = _crate_snap("sha256:live")
+    husk = Record("library_container", "mixxx:crate:1", "n1", "H",
+                 {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"})
+    with pytest.raises(UsageError) as e:
+        guards.refuse_if_backend_unsynced([snap], [husk])
+    assert snap.identity in str(e.value) and "tinkertune sync" in str(e.value)

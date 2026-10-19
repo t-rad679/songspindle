@@ -80,10 +80,41 @@ def refuse_if_backend_unsynced(snapshots, containers) -> None:
     """Plan decision D18: a note `sync` would have identity-promoted must never look
     superseded to `prune`, and `crates` projects the ids stored on song notes. Both need the
     backend to reflect the snapshots they plan over: every loaded container snapshot that
-    has a container note must carry that snapshot's hash."""
+    has a container note must carry that snapshot's hash.
+
+    Task 3b fix: a snapshot's identity is canonical (R29: `container_identity`), but a
+    container NOTE may still carry the old notation until it is re-synced, so matching on
+    the identity *string* (as this guard used to) can land on a stale husk that shares the
+    snapshot's `(provider, noun, containerId)` triple but not its identity string — or miss
+    the live note entirely because it is filed under the old notation. `core/containers.py`'s
+    `ContainerResolver` already solves exactly this for selector resolution (R29 §2.4: "no
+    reader may assume a stored identity is canonical"), so this reuses it rather than
+    re-implementing the grouping: collapse the notes by their equivalence triple and compare
+    each snapshot against the *survivor* of its own triple, not against whoever happens to
+    hold the snapshot's identity string.
+
+    A triple with no note at all is not a mismatch (unknown container, unchanged from the
+    old `s.identity in by_identity` guard). A triple whose notes don't collapse to exactly
+    one snapshot-bearing survivor (none bear a `snapshotHash`, or more than one ambiguously
+    does) fails closed as behind: nothing proves the backend reflects the snapshot."""
+    from tinkertune.core.containers import ContainerResolver
     from tinkertune.errors import UsageError
     by_identity = {c.identity: c for c in containers}
-    behind = [s.identity for s in snapshots if s.identity in by_identity and by_identity[s.identity].attributes.get("snapshotHash") != s.content_hash]
+    survivors_by_triple: dict[tuple[str, str, str], list] = {}
+    for n in ContainerResolver.from_records(containers).entries:
+        if n.provider and n.container_id:
+            survivors_by_triple.setdefault((n.provider, n.noun, n.container_id), []).append(n)
+    behind = []
+    for s in snapshots:
+        members = survivors_by_triple.get((s.provider, s.noun, s.container_id))
+        if not members:
+            continue  # no note for this container at all: not a mismatch
+        if len(members) != 1:
+            behind.append(s.identity)  # ambiguous survivor: fail closed
+            continue
+        survivor = by_identity.get(members[0].key)
+        if survivor is None or survivor.attributes.get("snapshotHash") != s.content_hash:
+            behind.append(s.identity)
     if behind:
         raise UsageError("the backend has not been synced with the current snapshots for: " + ", ".join(sorted(behind)),
                          choices=("run `tinkertune sync` first, then retry",))
