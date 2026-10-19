@@ -161,6 +161,31 @@ def _is_crate_record(r: Record, provider: str) -> bool:
     return r.type == "library_container" and r.attributes.get("provider") == provider and r.attributes.get("containerNoun") == "crate"
 
 
+def _note_triple(r: Record) -> tuple[str, str, str] | None:
+    """§2.4's invariant made concrete: a container note's STORED identity string is never
+    assumed canonical, so the join key to its snapshot is the (provider, noun, containerId)
+    triple read straight from attributes, not `r.identity`. During the owner's live
+    migration a husk can carry the canonical-looking identity while the live note (280
+    tracks, `snapshotHash` present) still carries the old one — `container_identity()`
+    would render the same triple into different strings for the two, so re-deriving a
+    string here and comparing strings would just move the bug. None when any leg is
+    missing or empty: callers fall back to "no snapshot" rather than guessing."""
+    provider, noun, container_id = r.attributes.get("provider"), r.attributes.get("containerNoun"), r.attributes.get("containerId")
+    if not provider or not noun or not container_id:
+        return None
+    return (str(provider), str(noun), str(container_id))
+
+
+def _snap_rows_for(note: Record | None, snap_rows: dict[tuple[str, str, str], list[str]]) -> list[str]:
+    """Look up a container note's current library rows by its triple (see `_note_triple`),
+    tolerant of both "no snapshot yet" and "incomplete triple" — both are `[]`, never a
+    crash, since a crate that has simply never been fetched is a normal state to plan over."""
+    if note is None:
+        return []
+    triple = _note_triple(note)
+    return snap_rows.get(triple, []) if triple is not None else []
+
+
 def plan_crates(inp: CratesInputs) -> CratePlan:
     specs = F.rule_specs(inp.rules)
     universe = [s for s in inp.songs if s.memberships.wanted_in or s.memberships.playable_in]
@@ -181,7 +206,11 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
     for snap in inp.library_snaps:
         for r in snap.records:
             rows_by_id.setdefault(str(r["provider_item_id"]), r)
-    snap_rows = {snap.identity: sorted({str(r["provider_item_id"]) for r in snap.records}, key=_numeric) for snap in inp.library_snaps}
+    # Keyed by the (provider, noun, containerId) triple, not `snap.identity` — see
+    # `_note_triple`/`_snap_rows_for` below, which look this up the same way from the
+    # container-note side.
+    snap_rows = {(snap.provider, snap.noun, snap.container_id): sorted({str(r["provider_item_id"]) for r in snap.records}, key=_numeric)
+                 for snap in inp.library_snaps}
     track_label = provider_id_labels(inp.adapter)[0]
     crate_records = [r for r in inp.containers if _is_crate_record(r, inp.provider)]
     by_claim = {(r.memberships.generated_by.identity, tuple(str(s) for s in (r.attributes.get("segments") or ()))): r
@@ -234,9 +263,9 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
         name_key = F.normalized_name(crate.name)
         candidate = by_norm_name.get(name_key)
         target = existing or candidate
-        current = snap_rows.get(target.identity, []) if target is not None else []
+        current = _snap_rows_for(target, snap_rows)
         if candidate is not None:
-            adoption.append(AdoptionCandidate(crate, candidate, len(snap_rows.get(candidate.identity, []))))
+            adoption.append(AdoptionCandidate(crate, candidate, len(_snap_rows_for(candidate, snap_rows))))
             rivals = norm_rivals.get(name_key, [])
             if rivals and name_key not in notified_keys:
                 notified_keys.add(name_key)

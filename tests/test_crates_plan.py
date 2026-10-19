@@ -181,3 +181,58 @@ def test_rows_by_id_first_snapshot_wins_on_conflicting_filetype():
 
     assert mp3_first.memberships[0].flac_only == 0, "the earlier (mp3) snapshot's view of row 2 wins"
     assert flac_first.memberships[0].flac_only == 1, "the earlier (flac) snapshot's view of row 2 wins"
+
+
+def test_current_rows_found_by_triple_despite_husk_identity_skew():
+    """Task 4b: the owner's live library is mid-migration — a crate's LIVE container note
+    still carries its pre-R29 identity string (`mixxx:1`), but the snapshot on disk is keyed
+    by the canonical triple-rendered identity (`mixxx:crate:1`). The note's
+    (provider, containerNoun, containerId) triple is still ("mixxx", "crate", "1") on both
+    sides, so `current` must be found through the triple, not the mismatched identity
+    string. Against the pre-fix `snap_rows.get(target.identity, [])` this misses entirely
+    and `current` comes back `[]`."""
+    live = _container(Ref("library_container", "mixxx:1"), "White Bass", segments=("White Bass",), generated_by=RULE)
+    skewed_snap = _snap("mixxx:crate:1", "1", "White Bass", ROWS[:2])
+    inp = _inputs(containers=[_container(LIB, "Mixxx library", "library", cid="*"), live],
+                  library_snaps=[WHOLE, skewed_snap], manifest_crate_ids=frozenset({"1"}))
+    plan = K.plan_crates(inp)
+    m = plan.memberships[0]
+    assert m.existing is live
+    assert m.current_track_ids == ["1", "2"], "the skewed snapshot's rows must be found via the triple"
+
+
+def test_adoption_candidate_track_count_found_by_triple_despite_identity_skew():
+    """Same skew as above, but on the adoption-candidate path (the third argument of
+    AdoptionCandidate), so the adoption report's sizes are right even when the candidate
+    note's identity string disagrees with its snapshot's."""
+    hand = _container(HAND, "White Bass")
+    skewed_snap = _snap("mixxx:crate:7", "7", "White Bass", ROWS[:3])
+    inp = _inputs(containers=[_container(LIB, "Mixxx library", "library", cid="*"), hand],
+                  library_snaps=[WHOLE, skewed_snap], manifest_crate_ids=frozenset({"7"}))
+    plan = K.plan_crates(inp)
+    assert [(a.record.identity, a.track_count) for a in plan.adoption] == [("mixxx:7", 3)]
+
+
+def test_triple_lookup_misses_cleanly_when_no_snapshot_matches():
+    """A crate that has never been fetched: its triple has no snapshot at all. The lookup
+    must stay tolerant and return [], not raise."""
+    live = _container(Ref("library_container", "mixxx:99"), "Never Fetched", segments=("Never Fetched",), generated_by=Ref("crate_rule", "Never Fetched"))
+    rule = _rule("Never Fetched", criteria="tag:no/such")
+    inp = _inputs(rules=[rule], containers=[_container(LIB, "Mixxx library", "library", cid="*"), live],
+                  library_snaps=[WHOLE], manifest_crate_ids=frozenset({"99"}))
+    plan = K.plan_crates(inp)
+    m = plan.memberships[0]
+    assert m.existing is live and m.current_track_ids == []
+
+
+def test_triple_lookup_returns_empty_for_an_incomplete_triple():
+    """A container note missing any leg of (provider, containerNoun, containerId) must not
+    guess at a snapshot match — it gets [], the same tolerant default as "never fetched"."""
+    live = _container(Ref("library_container", "mixxx:1"), "White Bass", segments=("White Bass",), generated_by=RULE)
+    del live.attributes["containerId"]
+    skewed_snap = _snap("mixxx:crate:1", "1", "White Bass", ROWS[:2])
+    inp = _inputs(containers=[_container(LIB, "Mixxx library", "library", cid="*"), live],
+                  library_snaps=[WHOLE, skewed_snap], manifest_crate_ids=frozenset({"1"}))
+    plan = K.plan_crates(inp)
+    m = plan.memberships[0]
+    assert m.existing is live and m.current_track_ids == []
