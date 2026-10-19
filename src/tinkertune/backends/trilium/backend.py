@@ -62,15 +62,15 @@ class TriliumBackend(StorageBackend):
         self._known_adapters_cache: frozenset[str] | None = None  # Defect C: memoised like `self._children`; see `_known_adapters`
 
     # ── open ──
-    def open(self) -> Library:
+    def open(self, *, repairing: bool = False) -> Library:
         info = self.c.app_info()
         self.version = info.get("appVersion")
         if parse_version(self.version) < self.MIN_VERSION:
             raise BackendUnreachable(f"Trilium {self.version} is below the minimum {'.'.join(map(str, self.MIN_VERSION))} "
                                      f"(dashboards and Preact render notes)")
-        return self._open_at_current_version()
+        return self._open_at_current_version(repairing=repairing)
 
-    def _open_at_current_version(self) -> Library:
+    def _open_at_current_version(self, repairing: bool = False) -> Library:
         """The rest of `open()`'s validation, minus the version floor. `setup()` calls
         this directly (not `open()`) so a brand-new library on an old Trilium still gets
         built — the version floor is a gate on *using* the library (`open()`), not on
@@ -85,11 +85,15 @@ class TriliumBackend(StorageBackend):
         if not any(a["name"] == S.LIBRARY_LABEL for a in self._owned(lib)):
             raise NoLibraryError(f"note {self.library_id} ({lib['title']}) is not labelled #{S.LIBRARY_LABEL}")
         self.roles = self._load_roles(lib)
-        return self._build_library(lib)
+        return self._build_library(lib, repairing=repairing)
 
-    def _build_library(self, lib: dict) -> Library:
+    def _build_library(self, lib: dict, repairing: bool = False) -> Library:
+        # `repairing` belongs to `setup --refresh-views` alone: the repair this refusal
+        # names has to open the very library every other command refuses, or the remedy
+        # is unreachable and the library is permanently unopenable. Ordinary commands
+        # still refuse — discovering a missing role mid-write is strictly worse.
         missing = [r for r in REQUIRED_ROLES if r not in self.roles]
-        if missing:
+        if missing and not repairing:
             raise NoLibraryError(f"library {lib['title']} is missing tool-owned notes {missing}; run `tinkertune setup --refresh-views`")
         return Library("trilium", self.library_id, lib["title"], self.CAPABILITIES, self.version, dict(self.roles))
 

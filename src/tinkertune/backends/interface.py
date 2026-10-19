@@ -76,7 +76,7 @@ class StorageBackend(ABC):
     name: str = "abstract"
 
     @abstractmethod
-    def open(self) -> Library:
+    def open(self, *, repairing: bool = False) -> Library:
         """Open the already-set-up library. Raises `NoLibraryError` if this backend has
         never been `setup()`, `BackendUnreachable` if the backend cannot be reached."""
         ...

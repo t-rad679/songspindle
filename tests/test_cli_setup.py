@@ -293,3 +293,36 @@ def test_add_provider_rejects_a_dashed_token_that_contains_an_equals(tmp_path):
     assert "--weird=value" in err
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
     assert not b.list("provider"), "a refused invocation must create no provider at all"
+
+
+def test_refresh_views_repairs_a_library_missing_a_role_note(tmp_path, monkeypatch):
+    """The deadlock, end to end, over a real `TriliumBackend` (FakeBackend's `setup()`
+    asserts every REQUIRED_ROLES role exists, so it cannot express this state at all).
+    `_build_library` refuses a library missing a required role and names
+    `setup --refresh-views` as the remedy — but `setup` reached the library through the
+    same `open()` the guard rejects, so the remedy could never run. Ordinary commands
+    must still refuse: discovering a missing role mid-write is strictly worse.
+    Ported from the main branch's 65a0d1a."""
+    from tinkertune.backends import registry
+
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "Parent", "text")
+    b = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
+    lib = b.setup(LibrarySpec("L", parent["noteId"]))
+    etapi.delete_note(lib.roles["widget:crates"])
+
+    root = tmp_path / "proj"
+    (root / "state").mkdir(parents=True)
+    (root / "TINKERTUNE.md").write_text(
+        f"---\nbackend: trilium\nlibrary: {lib.library_id}\netapi_url: http://fake/etapi\n---\n")
+    monkeypatch.setattr(registry, "make_backend",
+                        lambda sel: TriliumBackend("http://fake/etapi", "tok", lib.library_id, client=etapi))
+
+    code, _, err = run(["backend", "--json"], root)
+    assert code == 3 and "widget:crates" in err, "an ordinary command must still refuse"
+
+    code, out, err = run(["setup", "--refresh-views"], root)
+    assert code == 0, err
+    assert "widget:crates" in out, "the repair names the role it recreated"
+
+    assert run(["backend", "--json"], root)[0] == 0, "and the library opens normally once repaired"

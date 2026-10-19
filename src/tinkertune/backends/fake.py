@@ -138,7 +138,9 @@ class FakeBackend(StorageBackend):
         return None
 
     # ── interface: open / read ──
-    def open(self) -> Library:
+    def open(self, *, repairing: bool = False) -> Library:
+        # No role guard here to relax: this backend's `setup()` asserts every
+        # REQUIRED_ROLES role exists, so `repairing` is accepted and ignored.
         if not self.library_id:
             raise NoLibraryError("fake backend has no library; call setup()")
         return Library("fake", self.library_id, self.notes[self.library_id].title, self.caps, self.version, dict(self.roles))

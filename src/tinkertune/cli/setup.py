@@ -247,7 +247,7 @@ def setup(
         typer.echo(f"wrote {path}")
         return
 
-    s = open_session(ctx, writing=False, allow_none=True)
+    s = open_session(ctx, writing=False, allow_none=True, repairing=refresh_views)
     if s is None:
         raise NoLibraryError(
             "no TinkerTune library here or at the default Trilium; choose:",

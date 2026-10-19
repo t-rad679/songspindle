@@ -9,6 +9,9 @@ from tinkertune.config.titles import canonical_config_titles
 from tinkertune.core.render import bundles_html, burn_down_html, crates_html, next_up_html
 from tinkertune.errors import NoLibraryError
 
+# setup and refresh must create a byte-identical widget note, so the body is written once.
+WIDGET_PLACEHOLDER = "<p>Run <code>tinkertune sync</code>.</p>"
+
 
 def _ensure_label(b, note: dict, name: str, value: str) -> bool:
     """Make the owned label `name` exactly `value`, non-inheritable (§5.2). An
@@ -154,7 +157,7 @@ def setup_library(b, spec: LibrarySpec) -> str:
     for t, coll in S.TYPE_COLLECTION.items():             # new notes the owner creates in a collection get the template
         _ensure_relation(b, b.c.get_note(roles[coll]), "child:template", roles[f"template:{t}"])
     for role, title in S.TEXT_WIDGETS.items():
-        _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content="<p>Run <code>tinkertune sync</code>.</p>")
+        _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content=WIDGET_PLACEHOLDER)
     b.roles = roles                                   # `b.list()` below resolves collection homes through it
     for role, html in widget_contents(b, roles).items():
         if b.c.get_content(roles[role]) != html:
@@ -187,13 +190,23 @@ def refresh(b) -> list[str]:
     b.roles = roles
     for role, title in S.TEXT_WIDGETS.items():                     # a library that predates a widget's role gets it created here
         if role not in roles:
-            _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content="<p>Run <code>tinkertune sync</code>.</p>")
+            _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content=WIDGET_PLACEHOLDER)
             touched.append(role)
     roles = b._load_roles(b.c.get_note(b.library_id))
     b.roles = roles
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():
         if role not in roles:
-            continue
+            # A library provisioned before this role existed has no note to converge
+            # labels onto. Skipping was the whole bug: `_build_library` refuses to open a
+            # library missing a required role and names `setup --refresh-views` as the
+            # remedy, so a refresh that declined to CREATE the note left the owner with a
+            # remedy that reported "nothing to do" forever. `_ensure_note` is the same
+            # idempotent creator `setup_library` uses, so a role added by a later release
+            # lands exactly as a fresh `setup` would have made it. COLLECTION_ROLES is
+            # ordered parents-first, so `roles[parent_role]` is always already populated.
+            _ensure_note(b, roles, role, title, b.library_id if parent_role is None else roles[parent_role],
+                         type_, labels, collapsed=role in S.COLLAPSED_ROLES)
+            touched.append(role)
         note = b.c.get_note(roles[role])
         for name, value in _rendered_labels(b, labels).items():
             if _ensure_label(b, note, name, value):

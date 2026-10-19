@@ -57,7 +57,7 @@ class Session:
 
 
 def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...] = (), need_config: bool = True,
-                 allow_none: bool = False, load_index: bool = True) -> Session | None:
+                 allow_none: bool = False, load_index: bool = True, repairing: bool = False) -> Session | None:
     g = ctx.obj
     # NOTE: call through the `registry` module object, not a name imported by
     # value, so a test's `monkeypatch.setattr(registry, "probe_default", ...)`
@@ -85,7 +85,9 @@ def open_session(ctx: typer.Context, *, writing: bool, features: tuple[str, ...]
             return None
         raise typer.Exit(0)  # only setup asks for allow_none and handles step 4 itself
     backend = registry.make_backend(sel)
-    library = backend.open()
+    # `repairing` belongs to `setup --refresh-views` alone (see `_build_library`):
+    # the repair has to open the very library every other command refuses.
+    library = backend.open(repairing=repairing)
     F.check(features, library.capabilities)
     config = load_config(backend) if need_config else LibraryConfig()
     paths = StatePaths(sel.root, sel.state_root) if sel.root else None

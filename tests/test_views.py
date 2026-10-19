@@ -150,3 +150,32 @@ def test_refresh_creates_the_crates_widget_on_a_pre_cycle_2_library():
     assert note["title"] == "Crates" and note["type"] == "text"
     assert etapi.get_content(b.roles["widget:crates"]) == crates_html([], [])
     assert b.refresh_views() == [] or "widget:crates" not in b.refresh_views()
+
+
+def test_refresh_recreates_role_notes_that_do_not_exist_at_all():
+    """A library provisioned before a role existed has no note to converge labels onto.
+    `refresh` used to `continue` past exactly that case for collection roles, which made
+    the remedy `_build_library` prints a permanent no-op: it reported "nothing to do"
+    while the library stayed unopenable. Ported from the main branch's 65a0d1a."""
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
+    lib = b.setup(LibrarySpec("L", parent["noteId"]))
+    etapi.delete_note(lib.roles["crateRules"])         # a collection role
+    etapi.delete_note(lib.roles["widget:crates"])      # and a widget role
+    touched = b.refresh_views()
+    assert "crateRules" in touched and "widget:crates" in touched, "the repair names what it recreated"
+    roles = b._load_roles(etapi.get_note(lib.library_id))
+    assert "crateRules" in roles and "widget:crates" in roles
+    # Recreated exactly as a fresh `setup` makes it: under the right parent, right type,
+    # right tool-owned labels, and with the same placeholder body.
+    rules = etapi.get_note(roles["crateRules"])
+    assert rules["type"] == "book"
+    assert [a["value"] for a in rules["attributes"] if a["name"] == "viewType"] == ["table"]
+    assert roles["crateRules"] in etapi.get_note(roles["config"])["childNoteIds"], "a child of TINKERTUNE, not of the library root"
+    # Stronger than the main branch's version of this fix: cycle-2's `refresh` goes on to
+    # write every widget's rendered body, so a recreated widget never LEAVES as the
+    # placeholder it was seeded with — it comes back already rendered.
+    body = etapi.get_content(roles["widget:crates"])
+    assert body != views.WIDGET_PLACEHOLDER and "crate" in body.lower()
+    assert b.refresh_views() == [], "and the repair is idempotent"
