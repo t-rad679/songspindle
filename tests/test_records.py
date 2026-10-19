@@ -12,8 +12,8 @@ def test_identities():
     assert album_identity("mixxx", None, "Évasion (Deluxe)") == "name:evasiondeluxe"
     assert artist_identity("spotify", "1fd3", "Apashe") == "spotify:1fd3"
     assert artist_identity("mixxx", None, "CloZée") == "name:clozee"
-    assert container_identity("spotify", "3QxQ") == "spotify:3QxQ"
-    assert container_identity("mixxx", "*") == "mixxx:*"
+    assert container_identity("spotify", "playlist", "3QxQ") == "spotify:playlist:3QxQ"
+    assert container_identity("mixxx", "library", "*") == "mixxx:library:*"
 
 
 def test_memberships_are_hashable_and_serialisable():
@@ -66,3 +66,13 @@ def test_memberships_as_dict_is_sparse_for_generation_fields():
     assert gen.by_relation()["generatedBy"] == (Ref("crate_rule", "World Bass"),)
     assert gen.by_relation()["generatedCrate"] == (Ref("library_container", "mixxx:7"),)
     assert Ref("crate_rule", "World Bass") in gen.targets()
+
+
+def test_container_identity_includes_the_noun():
+    # R29: the identity renders the whole triple. Dropping the noun lets a Mixxx crate
+    # and a Mixxx playlist with the same integer id claim one identity.
+    from tinkertune.core.records import container_identity
+    assert container_identity("mixxx", "crate", "1") == "mixxx:crate:1"
+    assert container_identity("mixxx", "playlist", "1") == "mixxx:playlist:1"
+    assert container_identity("mixxx", "library", "*") == "mixxx:library:*"
+    assert container_identity("spotify", "playlist", "2F82abc") == "spotify:playlist:2F82abc"

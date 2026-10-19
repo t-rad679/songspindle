@@ -50,7 +50,7 @@ def test_status_json(synced):
     assert code == 0, err
     d = json.loads(out)
     assert set(d["by_tier"]) == {"A", "B", "C", "D"} and sum(d["by_state"].values()) == d["wanted_total"]
-    assert d["per_container"][0]["identity"] == "spotify:3QxQjPKOLDbjtJRUEe7VLi" and d["per_container"][0]["gap"] == d["by_state"].get("missing", 0)
+    assert d["per_container"][0]["identity"] == "spotify:playlist:3QxQjPKOLDbjtJRUEe7VLi" and d["per_container"][0]["gap"] == d["by_state"].get("missing", 0)
     # Assert the REAL identity/tier/score sequence, not just that the first and
     # last tiers happen to compare equal or ordered — `core/status.py`'s `next_up`
     # sorting by `s.identity` instead of `order_key(...)` would now produce a

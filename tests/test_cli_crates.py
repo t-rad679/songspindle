@@ -163,7 +163,7 @@ def test_apply_writes_settles_and_converges(project, monkeypatch):
     crate = next(c for c in state["crates"].values() if c["name"] == "White Bass")
     assert len(crate["tracks"]) == 3
     b = _backend(project)
-    cont = b.find("library_container", f"mixxx:{crate['id']}")
+    cont = b.find("library_container", f"mixxx:crate:{crate['id']}")
     assert cont.memberships.generated_by == Ref("crate_rule", "White Bass") and cont.attributes["members"] == 3 and cont.attributes["missing"] == 1
     assert b.find("crate_rule", "White Bass").attributes["members"] == 3
     report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
@@ -188,7 +188,7 @@ def test_adoption_gate_then_adopt(project):
     code, out, err = run(["crates", "apply", "--yes", "--adopt", "White Bass"], project)
     assert code == 0, err
     b = _backend(project)
-    cont = b.find("library_container", f"mixxx:{info.container_id}")
+    cont = b.find("library_container", f"mixxx:crate:{info.container_id}")
     assert cont.memberships.generated_by == Ref("crate_rule", "White Bass") and cont.attributes["segments"] == ["White Bass"]
     report = sorted((project / "reports").glob("*-crates-apply.md"))[-1].read_text()
     assert "## Adoption (pre-adoption membership)" in report and "551" in report

@@ -150,7 +150,7 @@ def test_load_library_snapshots_reads_pair_whole_and_manifest(tmp_path):
     for cid, noun in (("1", "crate"), ("2", "crate"), ("*", "library")):
         write_snapshot(paths.snapshot_path("mixxx", noun, cid), f"mixxx:{noun}:{cid}", [], extra_meta={"container_name": cid, "role": "library"})
     snaps = K.load_library_snapshots(paths, pair, {"crates": [{"id": "1"}, {"id": "2"}, {"id": "3"}]})
-    assert [s.identity for s in snaps] == ["mixxx:1", "mixxx:*", "mixxx:2"], "pair library first, whole library, then manifest crates; crate 3 has no snapshot and is skipped with a notice"
+    assert [s.identity for s in snaps] == ["mixxx:crate:1", "mixxx:library:*", "mixxx:crate:2"], "pair library first, whole library, then manifest crates; crate 3 has no snapshot and is skipped with a notice"
 
 
 def test_adoption_candidate_is_deterministic_and_rivals_are_noted():

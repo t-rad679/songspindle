@@ -155,5 +155,13 @@ def artist_identity(provider: str, artist_id: str | None, name: str) -> str:
     return "name:" + ("".join(parts) if len(parts) == 1 else _norm_name(name))
 
 
-def container_identity(provider: str, container_id: str) -> str:
-    return f"{provider}:{container_id}"
+def container_identity(provider: str, noun: str, container_id: str) -> str:
+    """R29: a container IS `(provider, noun, container_id)`; this renders that triple.
+
+    The noun is not decoration. Mixxx exposes `crate`, `playlist` and `library`
+    (`providers/mixxx.py:19`) and crates and playlists have independent integer primary
+    keys, so `provider:container_id` alone lets two genuinely different containers claim
+    one identity. The sole definition of the notation lives here: two independent
+    definitions is how the superseded-identity duplicates (retired M15) happened.
+    """
+    return f"{provider}:{noun}:{container_id}"

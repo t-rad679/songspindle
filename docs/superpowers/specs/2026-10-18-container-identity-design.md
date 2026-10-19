@@ -83,7 +83,8 @@ merely picking consistently.
 
 `f"{provider}:{noun}:{container_id}"`, defined in exactly one place:
 `core/records.py:container_identity()`, which gains the `noun` parameter and stops being dead
-code. `core/diff.py:47` and `core/plan.py:344` call it instead of building the string inline.
+code. `core/diff.py:47` calls it instead of building the string inline. `core/plan.py:344` needs
+no change: its `"identity": cid` passes through the value `diff.py` computed.
 
 Two independent definitions of the notation is how M15 happened, so the single definition is a
 requirement and not a tidiness preference.

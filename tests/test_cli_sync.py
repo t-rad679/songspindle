@@ -146,7 +146,7 @@ def test_mapping_container_songs_are_wanted_tagged_and_queued(project):
     b = _backend(project)
     from tinkertune.core.plan import Create
     from tinkertune.core.records import Memberships, Ref
-    white = Ref("source_container", "spotify:white")
+    white = Ref("source_container", "spotify:playlist:white")
     b.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source", "containerNoun": "playlist",
                                              "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
     b.create_config("tag_mapping", {"tagValue": "color/white", "enabled": True}, {"container": b.find("source_container", white.identity).note_id})

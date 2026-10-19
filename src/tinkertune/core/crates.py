@@ -10,7 +10,7 @@ from tinkertune.core import criteria as C
 from tinkertune.core import family as F
 from tinkertune.core.containers import ContainerResolver, Named
 from tinkertune.core.diff import ContainerSnap, load_container
-from tinkertune.core.records import Record
+from tinkertune.core.records import Record, container_identity
 from tinkertune.core.values import provider_id_labels
 from tinkertune.state.paths import StatePaths
 
@@ -122,12 +122,12 @@ def load_library_snapshots(paths: StatePaths, pair: PairConfig, manifest: dict |
     out: list[ContainerSnap] = [load_container(paths, pair.library, "library")]
     seen = {out[0].identity}
     whole = ContainerRef(prov, "library", "*")
-    if paths.snapshot_path(prov.name, "library", "*").exists() and f"{prov.name}:*" not in seen:
+    if paths.snapshot_path(prov.name, "library", "*").exists() and container_identity(prov.name, "library", "*") not in seen:
         out.append(load_container(paths, whole, "library"))
         seen.add(out[-1].identity)
     for c in (manifest or {}).get("crates", []):
         ref = ContainerRef(prov, "crate", str(c["id"]))
-        ident = f"{prov.name}:{ref.container_id}"
+        ident = container_identity(prov.name, "crate", ref.container_id)
         if ident in seen or not paths.snapshot_path(prov.name, "crate", ref.container_id).exists():
             continue
         out.append(load_container(paths, ref, "library"))
@@ -538,7 +538,7 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
             if cid is None:
                 result.notices.append(f"{m.crate.name!r}: no container id after the write; counts not written")
                 continue
-            ref = Ref("library_container", f"{provider.name}:{cid}")
+            ref = Ref("library_container", container_identity(provider.name, "crate", cid))
             cur = session.backend.find("library_container", ref.identity)
             if cur is None:
                 result.notices.append(f"{ref.identity}: container note not found after sync; counts not written")

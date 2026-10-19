@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from tinkertune.core.bindings import BindingSet
 from tinkertune.core.match import DiffResult, LibraryGroup, LogicalTrack, collapse_source, compute_diff, group_library, identity_of, record_norm
+from tinkertune.core.records import container_identity
 from tinkertune.core.score import (SignalIndex, affinity_points, artist_affinity_table, artist_display_names, available_signals,
                                    order_key, recency_percentiles, score_track)
 from tinkertune.errors import UsageError
@@ -25,7 +26,7 @@ SCHEMA = 2
 
 @dataclass
 class ContainerSnap:
-    identity: str                       # "<provider>:<containerId>"
+    identity: str                       # "<provider>:<noun>:<containerId>"
     role: str                           # source | library
     provider: str
     noun: str
@@ -44,7 +45,7 @@ def load_container(paths: StatePaths, ref: "ContainerRef", role: str, tag_values
     if not p.exists():
         raise UsageError(f"no {role} snapshot for {ref.provider.name}:{ref.noun} {ref.container_id!r} at {p.relative_to(paths.state_root)}; run `tinkertune fetch` first")
     meta, recs = read_snapshot(p)
-    return ContainerSnap(f"{ref.provider.name}:{ref.container_id}", role, ref.provider.name, ref.noun, ref.container_id,
+    return ContainerSnap(container_identity(ref.provider.name, ref.noun, ref.container_id), role, ref.provider.name, ref.noun, ref.container_id,
                          meta.get("container_name") or ref.container_id, meta, recs, meta.get("content_hash", ""), meta.get("fetched_at", ""),
                          tuple(tag_values), is_pair_source)
 

@@ -28,7 +28,7 @@ from tinkertune.core.containers import ContainerResolver
 from tinkertune.core.features import Capability
 from tinkertune.core.links import validate_link
 from tinkertune.core.plan import INVALID_TAG
-from tinkertune.core.records import Record
+from tinkertune.core.records import Record, container_identity
 from tinkertune.core import snapshots as SNAP
 from tinkertune.core.state_machine import STATES, is_owner_edge
 from tinkertune.core.values import CONTAINER_TYPES, CONTENT_TYPES
@@ -144,7 +144,7 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     enabled_tag_values: set[str] = set()
     for pair in ctx.config.enabled_pairs():
         for w in wanted_containers(ctx.config, pair, ctx.records.get("source_container", [])):
-            live_wanted_identities.add(f"{w.ref.provider.name}:{w.ref.container_id}")
+            live_wanted_identities.add(container_identity(w.ref.provider.name, w.ref.noun, w.ref.container_id))
             enabled_tag_values.update(w.tag_values)
     # Fix round 1 (follow-up): `wanted_containers` cannot attribute a tag value to a
     # pair at all when its mapping's `~container` note hasn't been created/synced

@@ -44,7 +44,7 @@ def test_settle_writes_metadata_counts_rollups_and_widget(ready, monkeypatch):
     assert result.refetched and result.synced
     b = _backend(ready)
     cid = out.writes[0].container_id
-    cont = b.find("library_container", f"mixxx:{cid}")
+    cont = b.find("library_container", f"mixxx:crate:{cid}")
     assert cont.attributes["segments"] == ["White Bass"] and cont.attributes["depth"] == 1
     assert cont.attributes["members"] == 3 and cont.attributes["missing"] == 0 and cont.memberships.generated_by == Ref("crate_rule", "White Bass")
     assert cont.attributes["trackRows"] == 3, "the discovered snapshot of the new crate fed the container note"

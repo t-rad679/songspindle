@@ -136,9 +136,23 @@ def test_load_container_and_write_read(tmp_path):
     shutil.copy(FIX / "spotify" / "playlist.json", dst)
     snap = D.load_container(paths, ref, "source")
     # See the note above: playlist.json actually has 10 records, not 18.
-    assert snap.identity == "spotify:3QxQjPKOLDbjtJRUEe7VLi" and len(snap.records) == 10
+    assert snap.identity == "spotify:playlist:3QxQjPKOLDbjtJRUEe7VLi" and len(snap.records) == 10
     D.write_diff(paths, "p", {"_meta": {"schema": 2}, "songs": []})
     assert D.read_diff(paths, "p")["_meta"]["schema"] == 2
+
+
+def test_loaded_container_identity_carries_the_noun(tmp_path):
+    # R29 reaches the live write path: the identity a snapshot carries is what
+    # `sync` writes onto the container note.
+    from tinkertune.config.records import ContainerRef, ProviderConfig
+    paths = StatePaths(tmp_path)
+    ref = ContainerRef(ProviderConfig("n", "mixxx", "mixxx", ("library",), ("crate", "library")), "crate", "1")
+    p = paths.snapshot_path("mixxx", "crate", "1")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"_meta": {"schema": 1, "container_name": "World Bass", "content_hash": "h",
+                                       "fetched_at": "2026-10-18T00:00:00Z"}, "records": []}), encoding="utf-8")
+    snap = D.load_container(paths, ref, "library")
+    assert snap.identity == "mixxx:crate:1"
 
 
 def test_library_only_identity_is_the_norm_key_and_container_independent(diff_inputs):
