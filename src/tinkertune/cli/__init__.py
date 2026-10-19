@@ -95,3 +95,5 @@ from tinkertune.cli.crates import crates_app as _crates_app   # noqa: E402
 app.add_typer(_crates_app, name="crates")
 from tinkertune.cli.prune import prune_app as _prune_app   # noqa: E402
 app.add_typer(_prune_app, name="prune")
+from tinkertune.cli.reidentify import reidentify_app as _reidentify_app   # noqa: E402
+app.add_typer(_reidentify_app, name="reidentify")
