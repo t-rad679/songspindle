@@ -348,7 +348,7 @@ protects must not run in an unlocked window. Costs if wrong: the lock is held a 
 longer. This is an implementation correctness fix for an existing constraint (§2.5), not a spec
 change — no mirror needed.
 
-### R19 — `library-key-notation` is a warning, not a finding — **spec deviation, mirror**
+### R19 — `library-key-notation` is a warning, not a finding — **spec deviation, mirror** — *rationale superseded 2026-10-19*
 
 The plan's `library-key-notation` check was severity "finding", but the Cycle 1 Mixxx fixture
 stores keys as `"Am"`, so every fetch→sync→validate test exited 4. Fix: `library-key-notation` is a
@@ -361,11 +361,25 @@ printed/widget warning instead of exit 4.
 **Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§10 validation
 suite: `library-key-notation`'s severity is a warning, not a finding).
 
+**Superseded in part (2026-10-19).** The severity ruling stands. Its rationale does not: a
+non-Camelot key notation is *not* a provider preference. Mixxx's `KeyNotation` preference is
+display-only (`KeyUtils::keyToString`), and the `library.key` text column is written with
+`KeyNotation::ID3v2` hardcoded (`KeyFactory::makeBasicKeys`), so that column is traditional
+notation whatever the owner sets. The remedy this ruling had the check print — "switch the
+library provider's key notation preference to Camelot (Lancelot)" — was therefore impossible,
+and it was followed: the preference was already `Lancelot` while all 564 keyed tracks in the
+live library remained traditional, holding 17 warnings open with no reachable fix. The cause was
+on our side: the adapter read the text rendering and discarded `key_id`, the notation-independent
+enum mixxxlib hands over beside it. `providers.mixxx._camelot_key` now derives Camelot from that
+enum, so this check reports only keys the *provider* could not parse. Costs if wrong: unchanged.
+
 ### R20 — Cycle 1's "clean library has no findings" tests now assert zero *blocking* findings — implementation/test-side, no spec change
 
 Two Cycle 1 tests asserted `checks == []`. Cycle 2 adds an unconditional `owner-immunity` info row
 (mandated, and the plan's own acceptance test expects it) and, on the fixture, a key-notation
-warning. The two tests now assert `VAL.blocking(checks) == []` and that every remaining row has
+warning (no longer: the fixture's `key_id` was a hand-written `0` beside `"Am"`, a pairing real
+Mixxx never emits, and correcting it to `22` under R19's superseded-in-part note above means the
+fixture now yields Camelot `8A` and no warning — the assertions still hold either way). The two tests now assert `VAL.blocking(checks) == []` and that every remaining row has
 severity info/warning — preserving the Cycle 1 intent ("a clean library produces no findings")
 under D11's definition of a finding. Costs if wrong: a Cycle 1 regression that surfaced only as a
 warning/info row would no longer fail those two tests (it would still print). No spec change

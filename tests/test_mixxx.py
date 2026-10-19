@@ -4,7 +4,8 @@ import shutil
 from pathlib import Path
 import pytest
 from tinkertune.config.records import ProviderConfig
-from tinkertune.providers.mixxx import MixxxAdapter, create
+from tinkertune.core.criteria import canonical_camelot
+from tinkertune.providers.mixxx import MixxxAdapter, _camelot_key, create
 from tinkertune.errors import LockedError, ProviderError, UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +56,7 @@ def test_fetch_crate_maps_the_track_shape(tmp_path, monkeypatch):
                  "artists": [{"name": "ASHEZ", "provider_artist_id": None}],
                  "album": {"name": "Feel", "provider_album_id": None, "release_date": "2025"},
                  "duration_ms": 200000, "added_at": "2026-09-23T12:28:23Z", "position": 1,
-                 "local_path": "/home/it/merzik/master/ASHEZ/Bloom.aiff", "filetype": "aiff", "bpm": 140.0, "key": "Am"}
+                 "local_path": "/home/it/merzik/master/ASHEZ/Bloom.aiff", "filetype": "aiff", "bpm": 140.0, "key": "8A"}
     assert snap.meta["paths_verified"] == 0 and snap.meta["paths_missing"] == 16 and snap.meta["schema"] == {"version": 39, "ceiling": 40, "verdict": "supported"}
     calls = [json.loads(l) for l in log.read_text().splitlines()]
     assert ["--settings-path", "/fake/settings", "info", "--json"] in calls
@@ -341,3 +342,47 @@ def test_sync_completes_through_build_plan_and_apply_with_a_malformed_year(tmp_p
     ops, desired, _ = P.build_plan(inp)
     rep = b.apply(ops, idx.known_ids(), P.IndexObserver(idx, desired))   # must not raise
     assert not [r for r in rep if r.action == "refused"]
+
+
+# --- key notation -----------------------------------------------------------
+#
+# Mixxx stores a key twice: `library.key_id`, the notation-independent
+# ChromaticKey enum, and `library.key`, a text rendering written with
+# `KeyNotation::ID3v2` hardcoded (mixxx src/track/keyfactory.cpp). The text is
+# therefore always traditional notation regardless of the owner's KeyNotation
+# preference, so the id is the only value we can turn into Camelot.
+
+def test_camelot_from_key_id_covers_the_whole_wheel():
+    # key_id is 1-12 for the major keys ascending from C, 13-24 for the minor
+    # keys ascending from Cm. Camelot is the circle of fifths, so the expected
+    # answers are fixed: C major is 8B and its relative minor Am is 8A.
+    major = ["8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B"]
+    minor = ["5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A"]
+    got = [_camelot_key({"id": i, "text": "ignored"}) for i in range(1, 25)]
+    assert got == major + minor
+    assert len(set(got)) == 24, "every key_id must map to a distinct Camelot slot"
+    assert all(canonical_camelot(k) == k for k in got), "every slot must satisfy the criteria validator"
+
+
+def test_key_id_wins_over_the_stored_text():
+    # The whole point of the exercise: the text says "Dm", the wheel says 7A.
+    assert _camelot_key({"id": 15, "text": "Dm"}) == "7A"
+    assert _camelot_key({"id": 22, "text": "Am"}) == "8A"
+
+
+def test_key_falls_back_to_the_text_when_no_key_id_is_usable():
+    # Mixxx keeps key text it could not parse and leaves key_id at the invalid
+    # 0 slot (KeyFactory::makeBasicKeysKeepText), so the text is then the only
+    # record of the owner's value and must survive. `validate` reports it as a
+    # library-key-notation warning rather than this layer guessing.
+    assert _camelot_key({"id": 0, "text": "Bananas"}) == "Bananas"
+    assert _camelot_key({"id": 25, "text": "Dm"}) == "Dm", "an id outside the enum is not trusted"
+    assert _camelot_key({"id": None, "text": "Dm"}) == "Dm"
+    assert _camelot_key({"id": True, "text": "Dm"}) == "Dm", "a bool is not a key_id"
+    assert _camelot_key("Dm") == "Dm", "a bare string, should mixxxlib ever emit one"
+
+
+def test_absent_key_is_none():
+    assert _camelot_key({}) is None
+    assert _camelot_key({"id": 0, "text": ""}) is None
+    assert _camelot_key(None) is None

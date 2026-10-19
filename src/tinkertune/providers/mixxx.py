@@ -68,6 +68,49 @@ def _raw_number(value: Any) -> float | int | None:
     return value
 
 
+# Mixxx stores a track's key twice, and only one of the two is usable here.
+# `library.key_id` is the ChromaticKey enum (mixxx src/track/keyutils.h): 0 is
+# the invalid/no-key slot, 1-12 the major keys ascending by semitone from C,
+# 13-24 the minor keys ascending from Cm. It is notation-independent.
+# `library.key` is a text rendering, and `KeyFactory::makeBasicKeys` builds it
+# with `KeyNotation::ID3v2` hardcoded (mixxx src/track/keyfactory.cpp), so it
+# is *always* traditional notation — the owner's `KeyNotation` preference only
+# changes what the Mixxx GUI draws and never touches either column. Reading
+# the text was therefore guaranteed to yield keys `core.criteria` cannot
+# evaluate, whatever the owner set; the enum is the only notation-independent
+# value there is, so we read that and render Camelot ourselves.
+#
+# Camelot is the circle of fifths, so each enum slot has exactly one answer.
+# Spelled out as a table rather than computed, because a table can be checked
+# against the wheel by eye: C major is 8B, its relative minor Am is 8A, and
+# each step up the table's major row is a fifth.
+_CAMELOT_BY_KEY_ID = (
+    None,                                                                        # 0: invalid / no key
+    "8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B",    # 1-12:  C  Db D  Eb E  F  Gb G  Ab A  Bb B
+    "5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A",    # 13-24: Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm
+)
+
+
+def _camelot_key(key: Any) -> str | None:
+    """A track's key in Camelot notation, from Mixxx's `key_id` enum.
+
+    Falls back to the stored text when there is no usable id: Mixxx keeps key
+    text it could not parse and leaves `key_id` at the invalid 0 slot
+    (`KeyFactory::makeBasicKeysKeepText`), and that text is then the only
+    record of the owner's value. `validate` reports such a leftover as a
+    `library-key-notation` warning; guessing at it here would be worse than
+    carrying it through unchanged."""
+    if not isinstance(key, dict):
+        return str(key) if key else None        # a bare string, should mixxxlib ever emit one
+    key_id = key.get("id")
+    # `bool` is excluded even though it is an `int` subclass in Python, the
+    # same guard `_raw_number` applies: a boolean is never a key_id.
+    if isinstance(key_id, int) and not isinstance(key_id, bool) and 0 < key_id < len(_CAMELOT_BY_KEY_ID):
+        return _CAMELOT_BY_KEY_ID[key_id]
+    text = key.get("text")
+    return str(text) if text else None
+
+
 def _tag_warning(track_id: str, path: str, field: str, raw: Any) -> dict[str, Any]:
     return {"code": "malformed_tag",
             "message": f"track {track_id} ({path}): {field} tag {_truncate(raw)} could not be parsed; dropped",
@@ -364,7 +407,7 @@ class MixxxAdapter(Adapter):
                     artists=[{"name": md.get("artist") or "", "provider_artist_id": None}],
                     album={"name": md["album"], "provider_album_id": None, "release_date": year} if has_album else None,
                     duration_ms=int(round((duration or 0) * 1000)) or None, added_at=_iso_z(book.get("datetime_added")),
-                    position=i, local_path=path, filetype=audio.get("filetype"), bpm=bpm, key=key.get("text") if isinstance(key, dict) else key,
+                    position=i, local_path=path, filetype=audio.get("filetype"), bpm=bpm, key=_camelot_key(key),
                 ))
             except (KeyError, TypeError, AttributeError) as exc:
                 raise ProviderError(f"mixxxlib {noun} track entry is malformed "

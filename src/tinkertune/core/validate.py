@@ -445,13 +445,29 @@ def _cycle2_library_findings(ctx: ValidateContext) -> list[Finding]:
                 continue
             bad = [str(r.get("key")) for r in snap.records if r.get("key") not in (None, "") and C.canonical_camelot(str(r.get("key"))) is None]
             if bad:
-                # Controller ruling R19: a WARNING, not a finding — a non-Camelot key
-                # notation is a provider preference, not corrupt data; §4.2 already
-                # degrades a `key` comparison on such a value to UNKNOWN safely, and an
-                # exit 4 that persists until the owner changes a Mixxx preference would
-                # make `validate` useless as a gate.
+                # Controller ruling R19: a WARNING, not a finding — §4.2 already degrades
+                # a `key` comparison on such a value to UNKNOWN safely, and an exit 4 that
+                # persists until the owner repairs provider-side data would make `validate`
+                # useless as a gate. That severity ruling stands; its stated reason does not.
+                #
+                # R19 justified the warning with "a non-Camelot key notation is a provider
+                # preference, not corrupt data", and this check printed the matching remedy:
+                # switch the provider's key notation preference to Camelot. Both were wrong.
+                # Mixxx's `KeyNotation` preference is display-only, and `library.key` is
+                # written with `KeyNotation::ID3v2` hardcoded, so that column is traditional
+                # notation no matter what the owner sets — the remedy was unreachable, and an
+                # owner who followed it would have found the warning unchanged. The adapter
+                # now derives Camelot from the notation-independent `key_id` enum instead
+                # (`providers.mixxx._camelot_key`), so what survives to here is the case this
+                # check should always have described: a key the *provider* could not parse.
                 out.append(Finding(f"library_container {snap.identity}", "library-key-notation",
-                    f"{len(bad)} track(s) have a key that is not Camelot notation (e.g. {', '.join(sorted(set(bad))[:5])}); switch the library provider's key notation preference to Camelot (Lancelot) so `key` criteria can evaluate them",
+                    f"{len(bad)} track(s) have a key that is not Camelot notation "
+                    f"(e.g. {', '.join(sorted(set(bad))[:5])}), so `key` criteria degrade to UNKNOWN "
+                    "for them; run `tinkertune fetch` first — a snapshot captured before the adapter "
+                    "derived Camelot from the provider's own key enum still holds the provider's raw "
+                    "notation. A value that survives a fetch is one the provider itself could not "
+                    "parse, and must be corrected there; the provider's key-notation *display* "
+                    "preference has no effect on it",
                     "warning"))
     immune = sum(1 for t in CONTENT_TYPES for r in ctx.records.get(t, []) if P.protecting_attribute(r) is not None)
     out.append(Finding("library", "owner-immunity", f"{immune} note(s) carry owner-zone immunity markers and can never be pruned", "info"))
