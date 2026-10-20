@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import socket
+import subprocess
 from pathlib import Path
 
 from tinkertune.backends.fake import FakeBackend
@@ -49,3 +51,26 @@ def run(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[
             else:
                 os.environ[k] = v
     return code, out.getvalue(), err.getvalue()
+
+
+def foreign_holder(pid: int = 7) -> str:
+    """A lock holder `interface.holder_is_dead` must always call undecidable.
+
+    Lock tests need a holder that is *not* this process and whose liveness cannot be
+    determined, so the TTL stays the only thing deciding the lock. A literal
+    `"desktop:7"` is not that: `desktop` is the real hostname of one of this project's
+    two machines, and pid 7 there is a live kernel thread — so the same assertion read
+    "foreign, undecidable" on one box and "same host, alive" on the other, and a dead
+    pid 7 would have flipped it a third way. Deriving the hostname from this machine's
+    guarantees it can never be this machine's."""
+    return f"not-{socket.gethostname()}:{pid}"
+
+
+def dead_local_holder() -> str:
+    """A holder on THIS host whose process provably no longer exists — the orphan a
+    hard-killed command leaves behind. Spawn and reap rather than hard-coding a large
+    pid, which is flaky where `pid_max` is high (same reasoning as
+    `test_state.test_process_lock_dead_pid_reclaimed_within_the_hour`)."""
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    return f"{socket.gethostname()}:{proc.pid}"

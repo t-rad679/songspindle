@@ -56,7 +56,7 @@ a decision is an exit code plus the choices, printed to stderr.
 | 2 | usage error |
 | 3 | no library here, or nothing matched a lookup |
 | 4 | `validate` findings exist |
-| 5 | the library is locked by another run |
+| 5 | the library is locked by another run that is still alive — a lock whose holder process is gone is reclaimed, not refused |
 | 6 | the backend is unreachable or below its version floor |
 | 7 | a feature this command needs is unsupported by the active backend's capabilities |
 | 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed, …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
@@ -74,7 +74,7 @@ a decision is an exit code plus the choices, printed to stderr.
 | `tinkertune queue [--limit N] [--tier T] [--json] [--release] [--show]` | locks only (leases locally) | select and lease the next research candidates |
 | `tinkertune link add\|reject\|list NOTE ...` | yes (`add`/`reject`) | record a candidate or rejected source on a song's Links note |
 | `tinkertune transition NOTE STATUS --actor owner\|agent [...]` | yes | the one sanctioned owner-attribute write — the state machine |
-| `tinkertune unlock --force` | yes | clear a stale lock; never without the owner's say-so |
+| `tinkertune unlock [--force]` | yes | release the library lock; a holder whose process is gone needs no `--force` (the next command reclaims it anyway) — `--force` is for a holder that may still be writing, and never without the owner's say-so |
 | `tinkertune test [pytest args]` | no | run this package's own test suite |
 | `tinkertune crates plan [--rule R] [--crate C] [--allow-large-expansion] [--allow-stale-snapshot]` | no | evaluate every enabled crate rule over the library and report what `crates apply` would write |
 | `tinkertune crates apply [--rule R] [--crate C] [--adopt NAME \| --adopt-all] [--allow-empty-crates \| --allow-empty NAME] [--allow-large-expansion] [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | project every planned crate into the library provider, then re-fetch and sync so the backend reflects it |

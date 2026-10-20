@@ -4,6 +4,7 @@ import json
 
 import typer
 
+from tinkertune.backends.interface import holder_is_dead
 from tinkertune.cli._context import open_session
 
 STEP_NAMES = {1: "--trilium flag", 2: "TINKERTUNE.md", 3: "default Trilium (#tinkertuneLibrary search)", 4: "nothing"}
@@ -19,7 +20,12 @@ def backend(ctx: typer.Context, json_out: bool = typer.Option(False, "--json")) 
         "library": {"id": s.library.library_id, "title": s.library.title},
         "version": s.library.version, "recorded_version": s.marker.backend_version if s.marker else None,
         "capabilities": sorted(c.value for c in s.library.capabilities),
-        "lock": {"holder": lock.holder, "expires_at": lock.expires_at} if lock else None,
+        # `dead_holder` answers the question a bare "lock: held by spellbook:4042051"
+        # cannot: whether anything is still behind it. A lock whose holder is gone is
+        # reclaimed by the next command on its own (`interface.holder_is_dead`), so this
+        # is the difference between "wait or force it" and "just run your command".
+        "lock": {"holder": lock.holder, "expires_at": lock.expires_at,
+                 "dead_holder": holder_is_dead(lock.holder)} if lock else None,
     }
     if json_out:
         typer.echo(json.dumps(doc, indent=2))
@@ -28,4 +34,8 @@ def backend(ctx: typer.Context, json_out: bool = typer.Option(False, "--json")) 
     typer.echo(f"library: {doc['library']['title']} [{doc['library']['id']}]  root: {doc['root'] or '-'}")
     typer.echo(f"version: {doc['version'] or '-'}  recorded: {doc['recorded_version'] or '-'}")
     typer.echo("capabilities: " + ", ".join(doc["capabilities"]))
-    typer.echo("lock: " + (f"held by {lock.holder} until {lock.expires_at}" if lock else "none"))
+    if lock is None:
+        typer.echo("lock: none")
+    else:
+        gone = " — that process is gone; the next command reclaims the lock" if doc["lock"]["dead_holder"] else ""
+        typer.echo(f"lock: held by {lock.holder} until {lock.expires_at}{gone}")

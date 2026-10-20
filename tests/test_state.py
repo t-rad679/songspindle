@@ -138,3 +138,29 @@ def test_atomic_write_survives_interrupted_write(tmp_path):
     # leftover/interrupted temp file does not block future writes.
     atomic_write_text(p, '{"schema": 1, "entries": {"song:isrc:X": {}}}')
     assert json.loads(p.read_text())["entries"] == {"song:isrc:X": {}}
+
+
+def test_holder_is_dead_only_claims_a_provably_dead_local_pid():
+    """`interface.holder_is_dead` is what lets the cross-machine library lock be
+    reclaimed early, so its one dangerous mistake is reporting a LIVE holder dead —
+    that would permit two writers. Every branch that cannot prove death must answer
+    False and leave the TTL in charge."""
+    import socket
+    from tinkertune.backends.interface import holder_is_dead
+
+    host = socket.gethostname()
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    assert holder_is_dead(f"{host}:{proc.pid}") is True       # this host, provably gone
+    assert holder_is_dead(f"{host}:{os.getpid()}") is False    # this host, alive
+    assert holder_is_dead(f"not-{host}:{proc.pid}") is False   # other host: pid is another kernel's
+    assert holder_is_dead("research-wave") is False            # TINKERTUNE_HOLDER, no pid
+    assert holder_is_dead(f"{host}:not-a-pid") is False        # unparseable pid
+    assert holder_is_dead(f"{host}:") is False                 # empty pid
+    assert holder_is_dead("") is False
+    # `os.kill(0, 0)` signals the caller's whole process GROUP — claiming that holder
+    # dead would be claiming ourselves dead, and `isdigit()` alone would let it past.
+    assert holder_is_dead(f"{host}:0") is False
+    # A negative pid is also a process-group selector, and `"-1".isdigit()` is False,
+    # so it falls out as unparseable rather than reaching os.kill.
+    assert holder_is_dead(f"{host}:-1") is False

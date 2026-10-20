@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, Library, LibrarySpec, LinksDoc,
-                                           LockInfo, PlanObserver, StorageBackend)
+                                           LockInfo, PlanObserver, StorageBackend, holder_is_dead)
 from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
@@ -848,7 +848,10 @@ class FakeBackend(StorageBackend):
 
     def lock(self, holder: str, ttl_seconds: int) -> LockInfo:
         cur = self._lock_label()
-        if cur and cur.holder != holder and cur.expires_at > _iso(_now()):
+        # Parity with the Trilium backend's own staleness tests — TTL *and* holder
+        # liveness (see `holder_is_dead`). The fake is what the lock tests run against,
+        # so a rule it does not share is a rule nothing covers.
+        if cur and cur.holder != holder and cur.expires_at > _iso(_now()) and not holder_is_dead(cur.holder):
             raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; `tinkertune unlock --force` clears a stale lock")
         info = LockInfo(holder, _iso(_now() + timedelta(seconds=ttl_seconds)))
         self._set_label(self.notes[self.library_id], "tinkertuneLock", f"{info.holder}|{info.expires_at}")

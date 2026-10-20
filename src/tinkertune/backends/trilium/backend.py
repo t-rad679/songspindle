@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from tinkertune.backends.interface import (REQUIRED_ROLES, Library, LibrarySpec, LinksDoc, LockInfo, PlanObserver,
-                                           StorageBackend)
+                                           StorageBackend, holder_is_dead)
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token  # noqa: F401 (read_token re-exported)
 from tinkertune.config.titles import config_title
@@ -1095,7 +1095,12 @@ class TriliumBackend(StorageBackend):
 
     def lock(self, holder: str, ttl_seconds: int) -> LockInfo:
         attr, cur = self._lock_label()
-        if cur and cur.holder != holder and cur.expires_at > _iso(_now()):
+        # `holder_is_dead` is the second staleness test, beside the TTL: the holder of an
+        # unexpired lock can still be a process that died without reaching its `finally`
+        # (SIGKILL, OOM, a hard kill mid-command), and on this host that is checkable.
+        # Reclaiming it is a no-op for correctness — a dead holder cannot write — and it
+        # is the difference between the next command running and an hour of downtime.
+        if cur and cur.holder != holder and cur.expires_at > _iso(_now()) and not holder_is_dead(cur.holder):
             raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; `tinkertune unlock --force` clears a stale lock")
         info = LockInfo(holder, _iso(_now() + timedelta(seconds=ttl_seconds)))
         value = f"{info.holder}|{info.expires_at}"

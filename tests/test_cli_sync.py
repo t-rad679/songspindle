@@ -2,7 +2,7 @@ import json
 import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core.features import Capability
-from tests.helpers import fake_project, run
+from tests.helpers import dead_local_holder, fake_project, foreign_holder, run
 
 pytest_plugins = ["tests.fixtures.providers"]      # provides the autouse adapter stubs (moved here from Task 15)
 
@@ -223,9 +223,20 @@ def test_sync_needs_snapshots(tmp_path):
 
 
 def test_lock_refuses_a_second_writer(project):
-    _backend(project).lock("desktop:9", 3600)
+    holder = foreign_holder(9)
+    _backend(project).lock(holder, 3600)
     code, out, err = run(["sync"], project)
-    assert code == 5 and "desktop:9" in err
+    assert code == 5 and holder in err
+
+
+def test_lock_held_by_a_dead_holder_does_not_refuse_a_writer(project):
+    """The orphaned-lock defect: a writer killed before its `finally` leaves an
+    unexpired lock no process is behind, and the pure-TTL test kept every later
+    command out for the rest of the hour. On this host the holder's pid is
+    checkable, so the lock is reclaimed instead of waited out."""
+    _backend(project).lock(dead_local_holder(), 3600)
+    code, out, err = run(["sync"], project)
+    assert code == 0, err
 
 
 def test_sync_refuses_an_unavailable_library_root(project):

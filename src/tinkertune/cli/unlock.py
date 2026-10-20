@@ -4,6 +4,7 @@ from pathlib import Path
 
 import typer
 
+from tinkertune.backends.interface import holder_is_dead
 from tinkertune.cli._context import open_session
 from tinkertune.errors import LockedError
 from tinkertune.state.lock import ProcessLock
@@ -40,7 +41,9 @@ def _clear_local_lock(path: Path) -> str:
 
 
 def unlock(ctx: typer.Context, force: bool = typer.Option(False, "--force", help="clear a lock held by someone else")) -> None:
-    """Release the library lock. --force also removes the local process lock file
+    """Release the library lock. A foreign holder whose process is gone on this host
+    needs no --force: the next command would reclaim that lock anyway. --force is for a
+    holder that might still be writing, and also removes the local process lock file
     unconditionally — including one that still appears live — naming its pid and
     acquired-at time when it does; the cross-process backend lock is the one that
     actually prevents concurrent writes, so the local convenience lock cannot be
@@ -53,8 +56,15 @@ def unlock(ctx: typer.Context, force: bool = typer.Option(False, "--force", help
     if cur is None:
         typer.echo(f"cleared {local_desc}" if local_desc else "no lock held")
         return
-    if cur.holder != s.holder and not force:
+    # A foreign holder whose process is gone needs no --force: `backend.lock` already
+    # reclaims that lock for the next command (`interface.holder_is_dead`), so refusing
+    # to clear it here would contradict the very next thing tinkertune does with it —
+    # and would send the owner to --force, the one spelling that also clears a LIVE
+    # holder. --force stays the only way past a holder that might still be writing.
+    dead = holder_is_dead(cur.holder)
+    if cur.holder != s.holder and not force and not dead:
         raise LockedError(f"library is locked by {cur.holder} until {cur.expires_at}; pass --force to clear it")
     s.backend.unlock(s.holder, force=True)
     suffix = f" and {local_desc}" if local_desc else ""
-    typer.echo(f"cleared lock held by {cur.holder}{suffix}")
+    why = " (its process was gone)" if dead and cur.holder != s.holder else ""
+    typer.echo(f"cleared lock held by {cur.holder}{why}{suffix}")

@@ -1,6 +1,6 @@
 import json
 from tinkertune.core.features import Capability
-from tests.helpers import fake_project, run
+from tests.helpers import dead_local_holder, fake_project, foreign_holder, run
 
 
 def test_backend_reports_selection_and_capabilities(tmp_path):
@@ -17,19 +17,51 @@ def test_backend_reports_selection_and_capabilities(tmp_path):
 def test_backend_reports_a_held_lock(tmp_path):
     root = fake_project(tmp_path)
     from tinkertune.backends.fake import FakeBackend
-    FakeBackend(path=root / "state" / "fake.json").lock("desktop:7", 3600)
+    holder = foreign_holder()
+    FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, _ = run(["backend", "--json"], root)
-    assert json.loads(out)["lock"]["holder"] == "desktop:7"
+    d = json.loads(out)
+    assert d["lock"]["holder"] == holder and d["lock"]["dead_holder"] is False
 
 
 def test_unlock_force_clears_a_foreign_lock(tmp_path):
     root = fake_project(tmp_path)
     from tinkertune.backends.fake import FakeBackend
-    FakeBackend(path=root / "state" / "fake.json").lock("desktop:7", 3600)
+    holder = foreign_holder()
+    FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, err = run(["unlock"], root)
-    assert code == 5 and "desktop:7" in err
+    assert code == 5 and holder in err
     code, out, err = run(["unlock", "--force"], root)
     assert code == 0 and "cleared" in out
+    assert json.loads(run(["backend", "--json"], root)[1])["lock"] is None
+
+
+def test_backend_reports_that_a_dead_holder_will_be_reclaimed(tmp_path):
+    """The orphaned-lock question the owner actually asks ("why is tinkertune
+    locked?") has two very different answers, and a bare holder string answers
+    neither. A holder that is gone is reclaimed by the next command, so `backend`
+    says so rather than leaving `unlock --force` as the only visible way out."""
+    root = fake_project(tmp_path)
+    from tinkertune.backends.fake import FakeBackend
+    holder = dead_local_holder()
+    FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
+    code, out, _ = run(["backend", "--json"], root)
+    assert json.loads(out)["lock"]["dead_holder"] is True
+    code, out, _ = run(["backend"], root)
+    assert "that process is gone" in out and "reclaims the lock" in out
+
+
+def test_unlock_clears_a_dead_foreign_holder_without_force(tmp_path):
+    """`backend.lock` reclaims a lock whose holder is gone, so refusing to clear the
+    same lock here without --force would contradict the very next command — and push
+    the owner to --force, which also clears a live holder."""
+    root = fake_project(tmp_path)
+    from tinkertune.backends.fake import FakeBackend
+    holder = dead_local_holder()
+    FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
+    code, out, err = run(["unlock"], root)
+    assert code == 0, err
+    assert holder in out and "its process was gone" in out
     assert json.loads(run(["backend", "--json"], root)[1])["lock"] is None
 
 

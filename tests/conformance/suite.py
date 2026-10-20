@@ -14,6 +14,8 @@ plan with in-plan dependencies the way the Fake's is by construction.
 from __future__ import annotations
 
 import json
+import socket
+import subprocess
 
 from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
 from tinkertune.core.features import Capability
@@ -355,20 +357,42 @@ def check_last_tool_owned_branch_refuses_cleanly(b: StorageBackend):
 
 
 def check_lock(b: StorageBackend):
+    # Holder names are derived from this machine's hostname, never written literally:
+    # `interface.holder_is_dead` reclaims an unexpired lock whose holder is a dead pid
+    # on THIS host, so a literal `"laptop:1"`/`"desktop:2"` would mean different things
+    # depending on which box ran the suite (both are real hostnames in this project,
+    # and low pids are live kernel threads). `A` and `B` can never be this host, so the
+    # TTL is the only thing deciding these cases — which is what they are checking.
+    A, B = f"not-{socket.gethostname()}-a:1", f"not-{socket.gethostname()}-b:2"
     b.open()
-    info = b.lock("laptop:1", 3600)
-    assert info.holder == "laptop:1" and b.lock_status().holder == "laptop:1"
+    info = b.lock(A, 3600)
+    assert info.holder == A and b.lock_status().holder == A
     try:
-        b.lock("desktop:2", 3600)
+        b.lock(B, 3600)
         raise AssertionError("second holder must be refused")
     except LockedError as e:
-        assert "laptop:1" in str(e)
-    b.lock("laptop:1", 3600)              # re-entrant for the same holder
-    b.unlock("laptop:1")
+        assert A in str(e)
+    b.lock(A, 3600)                       # re-entrant for the same holder
+    b.unlock(A)
     assert b.lock_status() is None
-    b.lock("laptop:1", 0)                 # already expired
-    b.lock("desktop:2", 3600)             # expired lock is taken over
-    b.unlock("laptop:1", force=True)
+    b.lock(A, 0)                          # already expired
+    b.lock(B, 3600)                       # expired lock is taken over
+    b.unlock(A, force=True)
+    assert b.lock_status() is None
+
+    # The second staleness test beside the TTL: an unexpired lock whose holder is a
+    # process on this host that no longer exists is reclaimed rather than waited out,
+    # so a writer killed before its `finally` costs the next command nothing instead
+    # of an hour. Spawn and reap for a provably dead pid; a hard-coded large one is
+    # flaky where `pid_max` is high.
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    dead = f"{socket.gethostname()}:{proc.pid}"
+    b.lock(dead, 3600)
+    assert b.lock_status().holder == dead
+    b.lock(B, 3600)                       # dead holder, well inside the TTL: taken over
+    assert b.lock_status().holder == B
+    b.unlock(B, force=True)
     assert b.lock_status() is None
 
 

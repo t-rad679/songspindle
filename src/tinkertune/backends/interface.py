@@ -1,6 +1,8 @@
 """The Storage Backend Interface (§4): the only way the command touches notes."""
 from __future__ import annotations
 
+import os
+import socket
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -30,6 +32,50 @@ class LibrarySpec:
 class LockInfo:
     holder: str
     expires_at: str                # ISO 8601 Z
+
+
+def holder_is_dead(holder: str) -> bool:
+    """True only when `holder` provably names a process on THIS host that is gone.
+
+    The library lock is the cross-machine one (§8), so its staleness test is a bare
+    one-hour TTL: a holder on another machine has a pid this process cannot ask about.
+    But a holder on *this* machine has a pid we can, and `state/lock.py` has always
+    asked — so a backend lock whose holder died stayed held for the rest of its hour
+    while the local lock beside it self-healed instantly. That hour is pure downtime:
+    the holder cannot come back to release it, and the one command that clears it,
+    `unlock --force`, is also the command that clears a *live* holder, so reaching for
+    it means first working out by hand which kind of lock this is.
+
+    `holder` is `<hostname>:<pid>` from `_context.default_holder()`, so the check is
+    available whenever the hostname is ours. Everything undecidable answers False and
+    falls back to the TTL, which is exactly today's behaviour:
+
+      - a different hostname — the pid belongs to another kernel's numbering
+      - a `TINKERTUNE_HOLDER` the owner set by hand, which carries no pid
+      - `PermissionError`: the pid exists and belongs to another user, so it is alive
+      - any other `OSError`: we learned nothing, so claim nothing
+
+    A pid reused by an unrelated live process reads as alive and keeps the TTL — the
+    one case `unlock --force` exists for, and the case `cli/unlock._clear_local_lock`
+    documents as undecidable. This function never reports a live holder dead, so it
+    can only ever shorten downtime, never permit two writers.
+    """
+    host, sep, pid = holder.rpartition(":")
+    if not sep or host != socket.gethostname() or not pid.isdigit():
+        return False
+    # `os.kill` reads pid 0 as "every process in the caller's own group" and a negative
+    # pid as a group id, so both would succeed and read as a live holder by accident.
+    # Reject them here instead: a holder `_context.default_holder()` wrote always has a
+    # real pid, and nothing else should get as far as signalling anything.
+    if int(pid) <= 0:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 @dataclass(frozen=True)
