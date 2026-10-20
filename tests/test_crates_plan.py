@@ -149,7 +149,7 @@ def test_load_library_snapshots_reads_pair_whole_and_manifest(tmp_path):
     pair = PairConfig("p", "wb", True, ContainerRef(sp, "playlist", "pl1"), ContainerRef(mx, "crate", "1"))
     for cid, noun in (("1", "crate"), ("2", "crate"), ("*", "library")):
         write_snapshot(paths.snapshot_path("mixxx", noun, cid), f"mixxx:{noun}:{cid}", [], extra_meta={"container_name": cid, "role": "library"})
-    snaps = K.load_library_snapshots(paths, pair, {"crates": [{"id": "1"}, {"id": "2"}, {"id": "3"}]})
+    snaps = K.load_library_snapshots(paths, [pair], {"crates": [{"id": "1"}, {"id": "2"}, {"id": "3"}]})
     assert [s.identity for s in snaps] == ["mixxx:crate:1", "mixxx:library:*", "mixxx:crate:2"], "pair library first, whole library, then manifest crates; crate 3 has no snapshot and is skipped with a notice"
 
 
@@ -236,3 +236,38 @@ def test_triple_lookup_returns_empty_for_an_incomplete_triple():
     plan = K.plan_crates(inp)
     m = plan.memberships[0]
     assert m.existing is live and m.current_track_ids == []
+
+
+def test_load_library_snapshots_unions_every_pairs_library_container(tmp_path):
+    """Two enabled pairs on one library provider are a single pass over the UNION of their
+    library containers — taking only the first pair's would hide the second's from
+    planning, and `crates` would then plan over a library it cannot see all of."""
+    from tinkertune.providers.snapshot import write_snapshot
+    from tinkertune.state.paths import StatePaths
+    from tinkertune.config.records import ContainerRef, PairConfig, ProviderConfig
+    paths = StatePaths(tmp_path)
+    mx = ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library"))
+    sp = ProviderConfig("spotify", "spotify", "spotify", ("source",), ("playlist",))
+    src = ContainerRef(sp, "playlist", "pl1")
+    pairs = [PairConfig("p", "wb", True, src, ContainerRef(mx, "crate", "1")),
+             PairConfig("q", "all", True, src, ContainerRef(mx, "library", "*"))]
+    for cid, noun in (("1", "crate"), ("*", "library")):
+        write_snapshot(paths.snapshot_path("mixxx", noun, cid), f"mixxx:{noun}:{cid}", [], extra_meta={"container_name": cid, "role": "library"})
+    snaps = K.load_library_snapshots(paths, pairs, None)
+    assert [s.identity for s in snaps] == ["mixxx:crate:1", "mixxx:library:*"]
+
+
+def test_merge_rollups_unions_distinct_songs_across_passes():
+    """A song a rule places in two providers' crates is one song. Summing the passes'
+    counts would report it twice on the rule note."""
+    from tinkertune.core import criteria as C
+    from tinkertune.core import family as F
+
+    def plan_with(identities):
+        crate = F.GeneratedCrate("White Bass", ("White Bass",), "White Bass", C.parse("tag:color/white"), (), 1)
+        members = [_song(i, [1]) for i in identities]
+        m = K.CrateMembership(crate, members, [], [], 0, 0, 0, 0, None, [])
+        return K.CratePlan(F.Expansion([crate], [], {}), [m], [], [], [], [], {}, frozenset({"White Bass"}))
+
+    merged = K.merge_rollups([plan_with(["s1", "s2"]), plan_with(["s2", "s3"])])
+    assert merged["White Bass"] == (3, 0)

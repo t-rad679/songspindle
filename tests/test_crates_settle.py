@@ -30,17 +30,23 @@ class _Ctx:
 
 
 def _session_and_plan(root, monkeypatch, crate=()):
+    """The one pass a single-library-provider project prepares, plus its session. `crates`
+    now prepares one pass per distinct library provider; these tests exercise settle over
+    a one-provider library, so they assert that shape rather than assuming it."""
     from tinkertune.cli.crates import prepare
     monkeypatch.chdir(root)
-    return prepare(_Ctx(root), [], list(crate), False, False)
+    p = prepare(_Ctx(root), [], list(crate), False, False)
+    assert len(p.passes) == 1
+    return p
 
 
 def test_settle_writes_metadata_counts_rollups_and_widget(ready, monkeypatch):
     p = _session_and_plan(ready, monkeypatch)
-    out = K.write_crates(p.plan, K.ApplyFlags(), p.adapter)
+    ps = p.passes[0]
+    out = ps.outcome = K.write_crates(ps.plan, K.ApplyFlags(), ps.adapter)
     assert out.written == ["White Bass"]
     with p.session.locked():
-        result = K.settle(p.session, p.pair, p.adapter, p.plan, out, lambda s: None)
+        result = K.settle(p.session, p.passes, lambda s: None)
     assert result.refetched and result.synced
     b = _backend(ready)
     cid = out.writes[0].container_id
@@ -60,11 +66,12 @@ def test_settle_writes_metadata_counts_rollups_and_widget(ready, monkeypatch):
 
 def test_settle_failure_is_exit_10_with_the_fetch_then_sync_remedy(ready, monkeypatch):
     p = _session_and_plan(ready, monkeypatch)
-    out = K.write_crates(p.plan, K.ApplyFlags(), p.adapter)
+    ps = p.passes[0]
+    ps.outcome = K.write_crates(ps.plan, K.ApplyFlags(), ps.adapter)
     monkeypatch.setattr(K, "run_sync", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("backend went away")))
     with pytest.raises(UnsettledApplyError) as e:
         with p.session.locked():
-            K.settle(p.session, p.pair, p.adapter, p.plan, out, lambda s: None)
+            K.settle(p.session, p.passes, lambda s: None)
     text = str(e.value)
     assert "crates written, backend not settled" in text and "backend went away" in text
     assert "tinkertune fetch" in text and "tinkertune sync" in text and "White Bass" in text and e.value.exit_code == 10
@@ -72,8 +79,9 @@ def test_settle_failure_is_exit_10_with_the_fetch_then_sync_remedy(ready, monkey
 
 def test_crate_scoped_apply_skips_rule_rollups_with_a_notice(ready, monkeypatch):
     p = _session_and_plan(ready, monkeypatch, crate=["white-bass"])
-    out = K.write_crates(p.plan, K.ApplyFlags(), p.adapter)
+    ps = p.passes[0]
+    ps.outcome = K.write_crates(ps.plan, K.ApplyFlags(), ps.adapter)
     with p.session.locked():
-        result = K.settle(p.session, p.pair, p.adapter, p.plan, out, lambda s: None)
+        result = K.settle(p.session, p.passes, lambda s: None)
     assert result.rules_written == [] and any("roll-up" in n for n in result.notices)
     assert _backend(ready).find("crate_rule", "White Bass").attributes.get("members") is None

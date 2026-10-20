@@ -274,3 +274,111 @@ def test_settle_refetches_every_library_snapshot_and_syncs_every_pair(project, m
     assert other_diff.stat().st_mtime_ns != before, "settle must sync every enabled pair, not only the applying one"
     code, out, err = run(["--pair", "world-bass", "crates", "plan"], project)
     assert code == 0, err
+
+
+def _second_library_provider(b, root, name):
+    """A second, distinct library PROVIDER. `tests/fixtures/providers.py`'s `_load` serves
+    `FakeLibraryMounted` for every non-spotify adapter, so a second `adapter: mixxx`
+    provider under a different `providerName` is a genuine second library provider as far
+    as config, identities and the adapter pool are concerned."""
+    tmp = root.parent
+    return b.create_config("provider", {"providerName": name, "adapter": "mixxx", "roles": ["library"],
+                                        "nouns": ["crate", "playlist", "library"], "mixxxlibPath": "mixxxlib",
+                                        "libraryRoot": str(tmp / "music"), "beetsConfig": str(tmp / "beets.yaml")}, {})
+
+
+def _add_pair(root, pair_id, source_cid, library_cid, library_provider="mixxx"):
+    """Add a second ENABLED pair, then re-fetch and re-sync: `crates` judges its plan over
+    on-disk snapshots and refuses an unsynced backend, so a new pair is not usable until
+    both have run."""
+    b = _backend(root)
+    provs = {r.attributes["providerName"]: r.note_id for r in b.list("provider")}
+    lib = provs.get(library_provider) or _second_library_provider(b, root, library_provider)
+    b.create_config("pair", {"pairId": pair_id, "enabled": True, "sourceNoun": "playlist", "sourceContainerId": source_cid,
+                             "libraryNoun": "crate", "libraryContainerId": library_cid},
+                    {"sourceProvider": provs["spotify"], "libraryProvider": lib})
+    assert run(["fetch"], root)[0] == 0
+    assert run(["sync"], root)[0] == 0
+
+
+def test_plan_defaults_to_every_enabled_pair_sharing_a_library_provider(project):
+    _add_pair(project, "white", "white", "2")
+    code, out, err = run(["crates", "plan"], project)
+    assert code == 0, err
+    assert "White Bass" in out
+
+
+def test_plan_loops_over_every_distinct_library_provider(project):
+    _add_pair(project, "white", "white", "2", library_provider="mixxx2")
+    code, out, err = run(["crates", "plan"], project)
+    assert code == 0, err
+    assert "mixxx" in out and "mixxx2" in out
+
+
+def test_pair_narrows_the_run_to_that_pairs_library_provider(project):
+    _add_pair(project, "white", "white", "2", library_provider="mixxx2")
+    code, out, err = run(["crates", "plan"], project)
+    assert code == 0 and "mixxx2" in out, err
+    code, out, err = run(["crates", "plan", "--pair", "world-bass"], project)
+    assert code == 0, err
+    assert "mixxx2" not in out
+
+
+@pytest.fixture
+def per_provider_stores(monkeypatch):
+    """Overrides the autouse adapter stub so each library provider gets its OWN mixxxlib
+    store. Requested BEFORE `project` so the fixture's own fetch/sync already use it.
+
+    `tests/bin/mixxxlib` keys its persisted state off a single `MIXXXLIB_FAKE_STATE` path,
+    so without this every library provider in a test shares one store — and a second
+    provider's `crate create` collides with the crate the first provider just created.
+    That collision is an artefact of the stub, not of two real Mixxx libraries.
+
+    The stub classes are imported inside the fixture, not at module scope: importing
+    `tests.fixtures.providers` before pytest has loaded it as a plugin costs an
+    assert-rewrite warning on every run of this file."""
+    import os
+
+    import tinkertune.core.sync as cs
+    import tinkertune.providers.fetch as pf
+    from tests.fixtures.providers import FakeLibraryMounted, FakeSource
+
+    class OwnStore(FakeLibraryMounted):
+        def _mixxx(self, exists=lambda p: True):
+            a = super()._mixxx(exists)
+            inner, state = a._run, f"{os.environ['MIXXXLIB_FAKE_STATE']}.{self.provider.name}"
+
+            def run(argv, **kw):
+                before = os.environ["MIXXXLIB_FAKE_STATE"]
+                os.environ["MIXXXLIB_FAKE_STATE"] = state
+                try:
+                    return inner(argv, **kw)
+                finally:
+                    os.environ["MIXXXLIB_FAKE_STATE"] = before
+            a._run = run
+            return a
+
+    def _load(p, role):
+        return FakeSource(p, role) if p.adapter == "spotify" else OwnStore(p, role)
+    monkeypatch.setattr(pf, "load_adapter", _load)
+    monkeypatch.setattr(cs, "load_adapter", _load)
+
+
+def test_apply_writes_every_library_provider_without_a_pair(per_provider_stores, project):
+    _add_pair(project, "white", "white", "2", library_provider="mixxx2")
+    code, out, err = run(["crates", "apply", "--yes"], project)
+    assert code == 0, err
+    b = _backend(project)
+    gen = {c.identity for c in b.list("library_container") if c.memberships.generated_by is not None}
+    assert any(i.startswith("mixxx:") for i in gen), gen
+    assert any(i.startswith("mixxx2:") for i in gen), gen
+
+
+def test_apply_rollups_count_a_song_in_two_providers_crates_once(per_provider_stores, project):
+    _add_pair(project, "white", "white", "2", library_provider="mixxx2")
+    assert run(["crates", "apply", "--yes"], project)[0] == 0
+    b = _backend(project)
+    rule = b.find("crate_rule", "White Bass")
+    crates = [c for c in b.list("library_container") if c.memberships.generated_by == Ref("crate_rule", "White Bass")]
+    assert len({c.attributes["provider"] for c in crates}) == 2, "the rule generated a crate in both providers"
+    assert rule.attributes["members"] == 3, "the roll-up is the distinct-song union across providers, not their sum"

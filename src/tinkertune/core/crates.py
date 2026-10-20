@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from tinkertune.config.records import ContainerRef, PairConfig
+from tinkertune.config.records import ContainerRef, PairConfig, ProviderConfig
 from tinkertune.core import criteria as C
 from tinkertune.core import family as F
 from tinkertune.core.containers import ContainerResolver, Named
@@ -115,12 +115,23 @@ def select_crates(crates: list[F.GeneratedCrate], rule_filter: frozenset[str], c
     return out
 
 
-def load_library_snapshots(paths: StatePaths, pair: PairConfig, manifest: dict | None) -> list[ContainerSnap]:
-    """Pair library first, then the whole-library snapshot when one exists, then every
-    manifest crate (D6) that has a snapshot file. Deduplicated by identity."""
-    prov = pair.library.provider
-    out: list[ContainerSnap] = [load_container(paths, pair.library, "library")]
-    seen = {out[0].identity}
+def load_library_snapshots(paths: StatePaths, pairs: list[PairConfig], manifest: dict | None) -> list[ContainerSnap]:
+    """The pairs' own library containers first, then the whole-library snapshot when one
+    exists, then every manifest crate (D6) that has a snapshot file. Deduplicated by
+    identity. Every pair passed must share one library provider — see `Pass`.
+
+    The pairs' library containers are a UNION, not any one pair's. Two enabled pairs on a
+    single provider may legally use different crates as their library container, and a run
+    that covers both is judged over both; taking only one pair's would hide the other's
+    library crate from planning exactly as R15 hid it from discovery."""
+    prov = pairs[0].library.provider
+    out: list[ContainerSnap] = []
+    seen: set[str] = set()
+    for p in pairs:
+        if container_identity(prov.name, p.library.noun, p.library.container_id) in seen:
+            continue
+        out.append(load_container(paths, p.library, "library"))
+        seen.add(out[-1].identity)
     whole = ContainerRef(prov, "library", "*")
     if paths.snapshot_path(prov.name, "library", "*").exists() and container_identity(prov.name, "library", "*") not in seen:
         out.append(load_container(paths, whole, "library"))
@@ -135,13 +146,18 @@ def load_library_snapshots(paths: StatePaths, pair: PairConfig, manifest: dict |
     return out
 
 
-def _library_refs(paths: StatePaths, pair: PairConfig) -> list[ContainerRef]:
-    """The library-role container refs `load_library_snapshots` would load for `pair`,
-    minus the manifest crates (`discover_crates` re-fetches those wholesale): the pair's
-    own library container, plus the whole-library container when a snapshot for it exists."""
-    prov = pair.library.provider
-    refs = [pair.library]
-    if paths.snapshot_path(prov.name, "library", "*").exists() and pair.library.container_id != "*":
+def _library_refs(paths: StatePaths, pairs: list[PairConfig]) -> list[ContainerRef]:
+    """The library-role container refs `load_library_snapshots` would load for `pairs`,
+    minus the manifest crates (`discover_crates` re-fetches those wholesale): every pair's
+    own library container, plus the whole-library container when a snapshot for it exists.
+    Mirrors `load_library_snapshots`'s union — settle must re-fetch every snapshot the plan
+    was judged over, or the next run refuses as stale on the one it left behind."""
+    prov = pairs[0].library.provider
+    refs: list[ContainerRef] = []
+    for p in pairs:
+        if p.library not in refs:
+            refs.append(p.library)
+    if paths.snapshot_path(prov.name, "library", "*").exists() and not any(r.container_id == "*" for r in refs):
         refs.append(ContainerRef(prov, "library", "*"))
     return refs
 
@@ -501,6 +517,59 @@ class SettleOutcome:
     notices: list[str] = field(default_factory=list)
 
 
+@dataclass
+class Pass:
+    """One `crates` pass: everything scoped to a single library provider.
+
+    `crates` runs one pass per DISTINCT library provider among the pairs the invocation
+    covers (every enabled pair by default), never one per pair. The split is per provider
+    because `CratesInputs` and `write_crates` are each single-provider by construction — a
+    plan is judged against one adapter's library snapshots, and a crate can only be written
+    through the adapter that owns it. Two enabled pairs sharing a library provider are
+    therefore one pass over the union of their library containers, not two."""
+    provider: ProviderConfig
+    adapter: Adapter
+    pairs: list[PairConfig]
+    plan: CratePlan
+    outcome: "WriteOutcome | None" = None
+
+
+def combine(passes: list[Pass]) -> WriteOutcome:
+    """The run's outcome across every pass, for the report and the unsettled paper trail.
+
+    A pass that never ran has no outcome and contributes nothing. Restore points are per
+    provider — there is no single one — so with more than one pass each is named by its
+    provider rather than collapsed into a string the owner cannot act on."""
+    ran = [p for p in passes if p.outcome is not None]
+    points = [(p.provider.name, p.outcome.restore_point) for p in ran if p.outcome.restore_point]
+    if len(ran) == 1:
+        restore_point = ran[0].outcome.restore_point
+    else:
+        restore_point = "; ".join(f"{name}: {rp}" for name, rp in points) or None
+    return WriteOutcome(writes=[w for p in ran for w in p.outcome.writes],
+                        written=[n for p in ran for n in p.outcome.written],
+                        mutations=[m for p in ran for m in p.outcome.mutations],
+                        restore_point=restore_point,
+                        dry_run=bool(ran) and all(p.outcome.dry_run for p in ran))
+
+
+def merge_rollups(plans: list[CratePlan]) -> dict[str, tuple[int, int]]:
+    """Each rule's roll-up across every pass, as DISTINCT songs.
+
+    `plan_crates` already computes a rule's roll-up as the size of the distinct-song union
+    across that rule's crates; with one pass per library provider the same rule may generate
+    crates in several providers, so the number written to the rule note is that same union
+    taken one level up — across passes. Never a sum: a song a rule places in two providers'
+    crates is one song, and summing would report it twice."""
+    members: dict[str, set[str]] = {}
+    missing: dict[str, set[str]] = {}
+    for plan in plans:
+        for m in plan.memberships:
+            members.setdefault(m.crate.rule, set()).update(s.identity for s in m.members)
+            missing.setdefault(m.crate.rule, set()).update(s.identity for s in m.missing)
+    return {rule: (len(members[rule]), len(missing.get(rule, ()))) for rule in sorted(members)}
+
+
 def _unsettled(reason: str, outcome: WriteOutcome, phase: str) -> UnsettledApplyError:
     err = UnsettledApplyError(
         f"crates written, backend not settled: {phase} failed after the crate writes committed ({reason}); the library provider "
@@ -517,8 +586,15 @@ def _unsettled(reason: str, outcome: WriteOutcome, phase: str) -> UnsettledApply
     return err
 
 
-def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome: WriteOutcome, out: Callable[[str], None]) -> SettleOutcome:
+def settle(session, passes: list[Pass], out: Callable[[str], None]) -> SettleOutcome:
     """§6.3 phases 2 and 3 plus the count writes, inside the caller's lock hold.
+
+    Runs ONCE for the whole invocation, after every pass has written — never once per
+    pass. Phase 2 is per provider (each pass re-fetches its own snapshots through its own
+    adapter), but phase 3 is global: one `run_sync` over every enabled pair, one roll-up
+    per rule across all passes, and one Crates widget. Settling inside the per-pass loop
+    would re-sync the whole library once per provider and rebuild the widget from roll-ups
+    that were still missing the passes yet to run.
 
     Ruling R3 (widget freshness): the rule roll-up ops (`SetSystemAttributes` +
     `SetMemberships` on each rule) are applied FIRST, in their own `backend.apply`;
@@ -526,7 +602,7 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
     `SetSystemNote` written, in a second `backend.apply` — otherwise the widget would
     be built from the stale, pre-roll-up rule records still held in memory."""
     result = SettleOutcome()
-    provider = pair.library.provider
+    outcome = combine(passes)
     try:
         session.renew_lock()
         # Final review I3: re-fetch EVERY library-role snapshot the plan was judged over,
@@ -536,11 +612,12 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
         # snapshot against the provider store's mtime — which `set-tracks` has just moved.
         # Leaving one of them behind means the very next `crates plan`/`prune plan`
         # refuses as stale until a full `fetch`, which §6.3 calls "settled".
-        refs = _library_refs(session.paths, pair)
-        for ref in refs:
-            fetch_container(session.paths, adapter, ref, "library", out)
-        skip = frozenset(r.container_id for r in refs if r.noun == "crate")
-        discover_crates(session.paths, adapter, provider, skip, out)
+        for ps in passes:
+            refs = _library_refs(session.paths, ps.pairs)
+            for ref in refs:
+                fetch_container(session.paths, ps.adapter, ref, "library", out)
+            skip = frozenset(r.container_id for r in refs if r.noun == "crate")
+            discover_crates(session.paths, ps.adapter, ps.provider, skip, out)
         result.refetched = True
     except Exception as exc:  # noqa: BLE001 — every failure here is an unsettled backend, by definition
         raise _unsettled(f"{type(exc).__name__}: {exc}", outcome, "re-fetch") from exc
@@ -561,42 +638,47 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
         for c in session.backend.list("library_container"):
             if c.memberships.generated_by is not None:
                 rule_crates.setdefault(c.memberships.generated_by.identity, []).append(c.ref)
-        for w in outcome.writes:
-            m = w.membership
-            cid = w.container_id or (str(m.existing.attributes.get("containerId")) if m.existing is not None else None)
-            if cid is None:
-                result.notices.append(f"{m.crate.name!r}: no container id after the write; counts not written")
-                continue
-            # Fix 6a: this used to hard-code the noun as "crate" regardless of what the
-            # existing container record (when there is one) actually says. `write_crates`
-            # defaults to "crate" too, so that stays the fallback for a brand-new
-            # container with no prior record to read a noun from — but an existing
-            # record's own `containerNoun` is always the more faithful source.
-            noun = str(m.existing.attributes.get("containerNoun")) if m.existing is not None and m.existing.attributes.get("containerNoun") else "crate"
-            ref = Ref("library_container", container_identity(provider.name, noun, cid))
-            cur = session.backend.find("library_container", ref.identity)
-            if cur is None:
-                # R29: this is a canonical-string lookup of a stored note, so it degrades
-                # exactly like this during the container-identity migration window — a
-                # container note still on the pre-R29 notation (`provider:containerId`,
-                # no noun) renders a different string here and is invisible to `find()`
-                # even though the triple it carries is this very one.
-                result.notices.append(f"{ref.identity}: container note not found after sync; counts not written "
-                                      "(a container note still carrying the pre-migration legacy notation, "
-                                      "rather than this canonical identity, may be the cause — see "
-                                      "`tinkertune reidentify plan`)")
-                continue
-            attrs = {**V.system_attributes("library_container", cur.attributes), "segments": list(m.crate.segments), "depth": len(m.crate.segments),
-                     "members": len(m.members), "missing": len(m.missing)}
-            mem = replace(cur.memberships, generated_by=Ref("crate_rule", m.crate.rule))
-            desired[ref] = Desired(ref, cur.title, "", attrs, mem)
-            ops.append(SetSystemAttributes(ref, attrs))
-            if cur.memberships != mem:
-                ops.append(SetMemberships(ref, mem))
-            rule_crates.setdefault(m.crate.rule, [])
-            if ref not in rule_crates[m.crate.rule]:
-                rule_crates[m.crate.rule].append(ref)
-            result.containers_written.append(ref.identity)
+        # Each write is mapped back through ITS OWN pass's provider: the container identity
+        # is `provider:noun:id`, so resolving a second provider's write against the first
+        # provider's name would look up — or worse, write to — the wrong container note.
+        for ps in passes:
+            provider = ps.provider
+            for w in (ps.outcome.writes if ps.outcome else []):
+                m = w.membership
+                cid = w.container_id or (str(m.existing.attributes.get("containerId")) if m.existing is not None else None)
+                if cid is None:
+                    result.notices.append(f"{m.crate.name!r}: no container id after the write; counts not written")
+                    continue
+                # Fix 6a: this used to hard-code the noun as "crate" regardless of what the
+                # existing container record (when there is one) actually says. `write_crates`
+                # defaults to "crate" too, so that stays the fallback for a brand-new
+                # container with no prior record to read a noun from — but an existing
+                # record's own `containerNoun` is always the more faithful source.
+                noun = str(m.existing.attributes.get("containerNoun")) if m.existing is not None and m.existing.attributes.get("containerNoun") else "crate"
+                ref = Ref("library_container", container_identity(provider.name, noun, cid))
+                cur = session.backend.find("library_container", ref.identity)
+                if cur is None:
+                    # R29: this is a canonical-string lookup of a stored note, so it degrades
+                    # exactly like this during the container-identity migration window — a
+                    # container note still on the pre-R29 notation (`provider:containerId`,
+                    # no noun) renders a different string here and is invisible to `find()`
+                    # even though the triple it carries is this very one.
+                    result.notices.append(f"{ref.identity}: container note not found after sync; counts not written "
+                                          "(a container note still carrying the pre-migration legacy notation, "
+                                          "rather than this canonical identity, may be the cause — see "
+                                          "`tinkertune reidentify plan`)")
+                    continue
+                attrs = {**V.system_attributes("library_container", cur.attributes), "segments": list(m.crate.segments), "depth": len(m.crate.segments),
+                         "members": len(m.members), "missing": len(m.missing)}
+                mem = replace(cur.memberships, generated_by=Ref("crate_rule", m.crate.rule))
+                desired[ref] = Desired(ref, cur.title, "", attrs, mem)
+                ops.append(SetSystemAttributes(ref, attrs))
+                if cur.memberships != mem:
+                    ops.append(SetMemberships(ref, mem))
+                rule_crates.setdefault(m.crate.rule, [])
+                if ref not in rule_crates[m.crate.rule]:
+                    rule_crates[m.crate.rule].append(ref)
+                result.containers_written.append(ref.identity)
         if ops:
             session.backend.apply(ops, session.index.known_ids(), IndexObserver(session.index, desired))
             session.index.save()
@@ -604,9 +686,15 @@ def settle(session, pair: PairConfig, adapter: Adapter, plan: CratePlan, outcome
         # re-list that feeds the widget — never combined into the same batch as the
         # widget write, or the widget would render the pre-roll-up counts.
         rule_ops: list = []
-        if plan.scoped_rules:
-            for rule_id in sorted(plan.scoped_rules):
-                members, missing = plan.rollups.get(rule_id, (0, 0))
+        # A rule is global, so its roll-up spans every pass. `scoped_rules` is the union,
+        # which costs nothing to take: every pass shares this run's `--rule`/`--crate`
+        # filters, so a `--crate`-scoped run has it empty on all of them, exactly as a
+        # single-pass run does, and still skips the roll-ups with the notice below.
+        scoped_rules = frozenset().union(*(ps.plan.scoped_rules for ps in passes)) if passes else frozenset()
+        rollups = merge_rollups([ps.plan for ps in passes])
+        if scoped_rules:
+            for rule_id in sorted(scoped_rules):
+                members, missing = rollups.get(rule_id, (0, 0))
                 rule_ref = Ref("crate_rule", rule_id)
                 rule_ops.append(SetSystemAttributes(rule_ref, {"members": members, "missing": missing}))
                 rule_ops.append(SetMemberships(rule_ref, Memberships(generated_crates=tuple(sorted(rule_crates.get(rule_id, []))))))
