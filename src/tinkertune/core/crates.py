@@ -3,6 +3,7 @@ the library, decide one Mixxx row per matching song, and compare with what Mixxx
 Pure over records and snapshot files; the CLI runs the guards and the adapter."""
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 from tinkertune.config.records import ContainerRef, PairConfig, ProviderConfig
@@ -612,6 +613,15 @@ def settle(session, passes: list[Pass], out: Callable[[str], None]) -> SettleOut
         # snapshot against the provider store's mtime — which `set-tracks` has just moved.
         # Leaving one of them behind means the very next `crates plan`/`prune plan`
         # refuses as stale until a full `fetch`, which §6.3 calls "settled".
+        # The re-fetch below exists to clear the store mtime that `set-tracks` just moved
+        # (see the comment above), but a snapshot records `fetched_at` at WHOLE-SECOND
+        # precision (`guards._FMT`) while the store's mtime carries microseconds. Re-fetching
+        # inside the same wall-clock second as the write therefore stamps a `fetched_at` that
+        # floors BELOW that mtime - so `refuse_if_snapshot_stale` reads the fresh snapshot as
+        # stale and every subsequent `crates plan`/`crates apply`/`prune plan` refuses, which
+        # is the exact condition this re-fetch is here to prevent. Writes land a few hundred
+        # milliseconds before this point, so wait for the second to turn before snapshotting.
+        time.sleep(1.0 - (time.time() % 1.0) + 0.01)
         for ps in passes:
             refs = _library_refs(session.paths, ps.pairs)
             for ref in refs:
