@@ -1,12 +1,16 @@
 ---
 name: research
-description: Find legitimate download PAGES for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Never downloads anything.
+description: Find legitimate download PAGES for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of cheaper subagents and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Never downloads anything.
 ---
 
 # tinkertune:research
 
 Works the acquisition queue of the library. You find and assess sources; `tinkertune`
 records them. The owner buys. Nothing here ever downloads audio.
+
+**You are the controller.** You do not search for tracks yourself — you dispatch a wave of
+cheaper subagents, one per track, and then verify what they bring back (§Fan-out). Searching
+a track by hand is the exception: a single leftover track, or a track a wave already failed.
 
 ## Where things are
 
@@ -51,59 +55,211 @@ records them. The owner buys. Nothing here ever downloads audio.
 5. **Record `--price`, `--formats`, and `--release-scope` on every link.** Unknown price is
    `"unknown"`, not blank.
 6. **Do not download anything, ever** — not audio, not previews, not "to check the format."
-   Read the page.
+   Read the page. Fetching a page's HTML with `curl`/WebFetch is reading it; fetching anything
+   that *is* audio is not.
 7. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
    when it appends a candidate. Nothing else moves status in this skill.
+8. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
+   page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
 
 ## Procedure
 
 1. `tinkertune status --bundles` — bundles first: one release that clears several queued
    tracks is the best use of the owner's next ten minutes.
-2. `tinkertune queue --limit 5 --json [--tier A]` — selects tracks with `status == missing`,
-   not excluded, due for a recheck, ordered tier → score → ISRC, and leases the batch for one
-   hour so a concurrent session will not duplicate the work. Set `TINKERTUNE_HOLDER` to a
-   stable name if resuming a lease later matters.
-3. For **each track, one at a time** (durable progress at the granularity of one track):
-   a. Read its existing links from the queue JSON. Note every rejected URL and domain.
-   b. Search the web: `"<artist>" "<title>" bandcamp`, then the label, then Beatport/Juno,
-      then free-download gates. Source preference in this scene: Bandcamp free/NYP → artist
-      free-download gate → label compilation → Bandcamp paid → label store → Beatport/Juno →
-      SoundCloud free DL.
-   c. On the page, confirm it is the **same recording** (remix name, edit, VIP, version) — DJ
-      libraries are full of remix/original collisions. If unsure, say so in `--note`.
-   d. Rate **trust** 1–5 (5 artist/label official; 4 Beatport/Juno/Bleep; 3 Hypeddit/Toneten/
-      known aggregator; 2 unverified third party; 1 likely scam) and **quality** 1–5 (5 AIFF/
-      WAV offered; 4 320 MP3; 3 256 or unstated; 2 evident transcode; 1 stream rip). Two
-      independent numbers; never blend them.
-   e. Record it:
-      ```
-      tinkertune link add <songIdentity> \
-        --url "https://<artist>.bandcamp.com/album/<release>" \
-        --release-scope album --release-title "<Release>" --source-type bandcamp \
-        --trust 5 --quality 5 --formats aiff,wav,mp3 --price "$7 album / $1 track" \
-        --covers-isrcs ISRC1,ISRC2 \
-        --note "Official artist page. Album buy covers 4 queued tracks for $7 vs $4 separately."
-      ```
-      Use `--dry-run` first if anything is doubtful.
-   f. If **nothing legitimate exists**, record the best rejected evidence (e.g. a scam page
-      with `--trust 1`) so the dead end is remembered, and tell the owner the track may belong
-      in `unavailable` — that transition needs their own `--status-note` and a
-      `--recheck-after` date:
-      `tinkertune transition <songIdentity> unavailable --actor agent --status-note "…" --recheck-after YYYY-MM-DD`.
-4. `tinkertune queue --release` when the batch is done (leases also expire on their own after
+2. `tinkertune queue --limit <wave size> --json [--tier A]` — selects tracks with
+   `status == missing`, not excluded, due for a recheck, ordered tier → score → ISRC, and
+   leases the batch for one hour so a concurrent session will not duplicate the work. Set
+   `TINKERTUNE_HOLDER` to a stable name if resuming a lease later matters.
+3. **Dispatch a wave** of researchers, one per track — see §Fan-out for the model, the wave
+   size and the prompt. Record nothing yourself yet.
+4. **Verify every reported link before trusting it** (§Verification). A subagent's report is
+   model output, not evidence.
+5. **Sweep the bundles the wave surfaced.** For each album/compilation any agent found, pull
+   its tracklist and check every title against the queue — a comp that was found for one track
+   routinely carries two or three more. This is the single highest-yield step in the skill and
+   no per-track agent can do it, because none of them can see the whole queue.
+6. `tinkertune queue --release` when the batch is done (leases also expire on their own after
    an hour).
-5. **Re-render the notes — run the sync yourself, do not just suggest it.**
+7. **Re-render the notes — run the sync yourself, do not just suggest it.**
    `tinkertune sync --dry-run` then `tinkertune sync`. `link add` writes the links list but
    only `sync` rebuilds the rendered Sources section inside each note, so until this runs the
    dashboard and the note's own content lag behind what was just recorded.
-   - Do it **after** step 4, so no lease is held while notes are rewritten, and never
+   - Do it **after** step 6, so no lease is held while notes are rewritten, and never
      alongside a `fetch`.
    - Skip it only if no links were recorded at all; say so if skipped.
    - Expect UPDATEs confined to the notes just touched. A CREATE, or anything on a note not
      part of this batch, means something changed that was not done here — report it.
-6. Report to the owner per track: what was found, the recommended link, price, formats, and
+8. Report to the owner per track: what was found, the recommended link, price, formats, and
    any doubt about version identity. Mention the sync that was run: notes updated, and any
-   status that advanced to `sourced`.
+   status that advanced to `sourced`. Say which wave size and model you used, so the owner can
+   compare runs.
+
+## Fan-out
+
+**Model: always a tier below yourself, named explicitly.** This work is search plus page
+reading against a fixed rubric — it does not need the controller's model, and an omitted
+`model` silently inherits it. Sonnet is the default; Haiku is worth trying for tracks that
+already have a label name in the queue JSON. Dispatch all agents of a wave in **one message**
+so they run concurrently.
+
+**Wave size: start at 5.** One track per agent, never two agents on one track. The knobs the
+owner may want varied between runs:
+
+| Knob | Default | Why vary it |
+|---|---|---|
+| Wave size | 5 | Bigger waves finish sooner but spend tokens on tracks a bundle would have cleared for free — step 5 can make later tracks moot. |
+| Model | Sonnet | Haiku is cheaper and often enough; it gives up earlier on redirect loops and ambiguous artist names. |
+| Tracks per agent | 1 | 2–3 same-label tracks in one agent shares its page reads and its bundle reasoning, at the cost of durability if it stalls. |
+
+Agents **write** (`link add` is theirs to run) but never `sync`, `fetch`, `crates apply`, or
+`transition`. Keeping `link add` with the agent is what makes a wave durable: a stalled agent
+loses only its own track, and the ones that finished are already recorded.
+
+### The dispatch prompt
+
+Copy this verbatim. Substitute only `<SKILL_DIR>` (the base directory shown to you when this
+skill loaded) and the `TRACK` block, which you fill from the queue JSON. Everything else is
+the same for every agent in every wave.
+
+```
+You are researching ONE track for a DJ library's acquisition queue. Find a legitimate page
+the owner can buy or free-download it from, assess it, and record it. You never buy anything
+and you never download audio.
+
+Read <SKILL_DIR>/SKILL.md first — its "Hard rules" section is authoritative and binds you.
+The rules that most often get broken, restated so you are safe even if that read fails:
+  - Record PAGES, never direct file URLs (.mp3/.wav/.aiff/.flac/.zip).
+  - NEVER invent or guess a URL. Only record a page you actually read. Guessed Bandcamp
+    slugs 404 — do not spend turns on them.
+  - Never download audio or previews. Reading page HTML is fine.
+  - FLAC-only is not a candidate: record it with --formats flac and it is auto-rejected.
+  - Do not re-propose a URL already recorded as rejected for this track.
+  - `tinkertune link add` is the ONLY command you may run that writes. Never run sync,
+    fetch, crates apply, or transition. Never set status by hand - link add advances
+    missing -> sourced itself.
+  - If a tinkertune command exits 5, the library is locked: report it and stop. Never
+    unlock --force.
+
+TRACK
+  identity:   <songIdentity, e.g. isrc:QZZEB2420593>
+  artist:     <artist>
+  title:      <title>
+  album:      <albumName from the queue JSON, or unknown>
+  label:      <label, if the queue JSON has one, else unknown>
+  durationMs: <durationMs>
+  released:   <releaseDate>
+  existing links (do not re-propose): <rejected URLs and domains, or "none">
+
+HOW TO SEARCH, in this order. Stop as soon as you have a verified page.
+
+1. Bandcamp's JSON search API. Do this FIRST - it indexes all of Bandcamp, including
+   compilation placements that an artist's own page does not list, and it needs no browser
+   (bandcamp.com/search is JS-only and will return a loading stub):
+
+     curl -sS -X POST \
+       https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic \
+       -H 'Content-Type: application/json' \
+       -d '{"search_text":"<artist> <title>","search_filter":"","full_page":false,"fan_id":null}'
+
+   Results are in .auto.results[]: `type` ("b" band, "a" album, "t" track), `name`,
+   `band_name`, `album_name`, and `item_url_path` (the full URL - use it, never build one).
+   Try several phrasings: "artist title", the title alone, the label name, a featured
+   artist's name. ZERO hits across several phrasings is strong evidence the track is not on
+   Bandcamp at all - much stronger than a failed web search - so say so and move on.
+2. The artist's and the label's own Bandcamp `/music` page, for a release the API ranked low.
+3. Beatport / Juno / Bleep. Beatport returns HTTP 403 to automated fetches; if you can only
+   see its search listing, record it with --price unknown, a conservative --quality 4, and
+   say in --note exactly what you could not verify.
+4. A label store, then a free-download gate (Hypeddit/Toneten), then SoundCloud free DL.
+   A SoundCloud page's embedded `purchase_url` often points straight at the real store page.
+
+Source preference: Bandcamp free/NYP -> artist free-download gate -> label compilation ->
+Bandcamp paid -> label store -> Beatport/Juno -> SoundCloud free DL.
+
+READING A BANDCAMP PAGE WITHOUT A BROWSER. Fetch it with a normal browser User-Agent; the
+page embeds a JSON blob in the `data-tralbum` attribute. HTML-unescape it and parse:
+  - current.minimum_price + current.currency -> the price ("$N or more" when name-your-price)
+  - trackinfo[].duration -> SECONDS as a float
+  - trackinfo[].title, album_release_date, and the <title> tag -> artist/title/label
+Bandcamp offers AIFF, WAV, FLAC and MP3 320 on every paid digital release, so a Bandcamp
+page is `--formats aiff,wav,mp3,flac` and `--quality 5`.
+
+CONFIRM IT IS THE SAME RECORDING. DJ queues are full of remix/original and VIP/edit
+collisions. The decisive check is duration: compare the page's duration in seconds against
+this track's durationMs. An exact match (180.857s vs 180857ms) is definitive - say so in
+--note. Release dates may differ by a day across regions; that alone is not a mismatch. If
+you remain unsure, record the link anyway and state the doubt plainly in --note.
+Beware same-name artists: more than one Bandcamp account can carry an artist's name while
+belonging to an entirely different musician. Check that the account's other releases fit
+before trusting it.
+
+CHECK FOR A RELEASE FIRST. If the track sits on an album/EP/compilation, read that page too
+and record BOTH it and the track page - preference is expressed by order and --note, never
+by withholding one. Never prefer a release that is mostly unwanted: a 12-track album at
+$13 that clears one queued track loses to the $1 single. Report the release's full
+tracklist in your final answer even if you prefer the single; the controller checks it
+against the rest of the queue.
+
+RATE IT. Two independent numbers, never blended:
+  trust   5 artist/label official | 4 Beatport/Juno/Bleep | 3 known aggregator
+          | 2 unverified third party | 1 likely scam
+  quality 5 AIFF/WAV offered | 4 320 MP3 | 3 256 or unstated | 2 evident transcode
+          | 1 stream rip
+
+RECORD IT:
+  tinkertune link add <identity> \
+    --url "<the exact URL you read>" \
+    --release-scope track|album --release-title "<Release>" --source-type bandcamp \
+    --trust 5 --quality 5 --formats aiff,wav,mp3,flac \
+    --price "$1.50 USD or more (name-your-price)" \
+    --note "<why this source, the identity evidence, and any doubt>" \
+    --found-at "<how you found it>"
+Add --covers-isrcs ISRC1,ISRC2 on a release page that clears more than one queued track.
+Use --dry-run first if anything is doubtful.
+
+IF NOTHING LEGITIMATE EXISTS: leave the track `missing`. Do NOT transition it to
+`unavailable` - that is the owner's call. Record the best rejected evidence if there is any
+(a scam page with --trust 1) so the dead end is remembered.
+
+REPORT BACK: for the track - found or not; the URL(s) recorded; price; formats; trust and
+quality with one line of reasoning; the identity evidence (the duration comparison); any
+release tracklist you saw; and every dead end you ruled out, with the reason. Be explicit
+about anything you could not verify. Do not dispatch subagents of your own.
+```
+
+## Verification
+
+A subagent's report is model output, not evidence, and it carries no authority. Before the
+sweep in step 5, check every URL a wave recorded — it costs one request each:
+
+```
+curl -sS -o /tmp/p.html -w 'HTTP %{http_code} final=%{url_effective}\n' -L \
+  -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' '<url>'
+grep -o '<title>[^<]*</title>' /tmp/p.html
+grep -o 'minimum_price[^,]*' /tmp/p.html
+```
+
+Confirm three things: the page returns 200, its title names the right artist and track, and
+its price matches what was recorded. A link that fails any of these gets rejected and the
+track goes back in the queue. This is not a formality — a wave has reported a page on a
+domain the controller had already eliminated by hand, and it was real; the inverse happens
+too.
+
+**A redirect loop is not a dead page.** A label on a custom domain can 301/303 ping-pong with
+its `*.bandcamp.com` origin. Try the request from the other side (the custom domain if the
+agent tried bandcamp.com, or the reverse); it often resolves once. Read the payload when it
+does and record the price and duration from that read, with the loop noted in `--note` and
+the alternate URL for the owner to try.
+
+## The per-track method, for when you do it yourself
+
+A leftover track, or one a wave failed, follows exactly the dispatch prompt above: existing
+links first, then the Bandcamp JSON API, then artist/label pages, then the stores; confirm the
+recording by duration; rate trust and quality separately; record both the release and the
+track page when both exist; and if nothing legitimate exists, leave it `missing` and tell the
+owner it may belong in `unavailable` — that transition needs their own `--status-note` and a
+`--recheck-after` date:
+`tinkertune transition <songIdentity> unavailable --actor agent --status-note "…" --recheck-after YYYY-MM-DD`.
 
 ## Things to say, things not to say
 
@@ -111,3 +267,5 @@ records them. The owner buys. Nothing here ever downloads audio.
   never "most played."
 - A `sourced` track is the owner's decision to make (`sourced → acquired` is owner-only). Do
   not urge; present options with prices.
+- Report a wave honestly: which tracks a cheaper model failed on, and what the verification
+  pass caught. That is how the owner tunes the knobs.
