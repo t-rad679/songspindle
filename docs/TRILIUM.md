@@ -120,6 +120,13 @@ until this runs, naming the three missing roles), then `tinkertune sync` to fill
 Then open the dashboard and arrange the new card once (owner arrangement, never touched by
 the tool).
 
+Because the render sandbox cannot be reached from automation, the widget's JavaScript is
+exercised by executing it under a jQuery/DOM shim in node:
+`.venv/bin/python docs/superpowers/spikes/sources_js_check.py` drives six models through
+every control and checks that no `undefined` leaks, no markup escapes, no non-http(s)
+`href` is rendered, and every row's drawer is reachable in the default mode. It is not part
+of the pytest suite (the suite needs no node); run it after touching `sources.js`.
+
 The widget touches one Trilium API, `api.$container`; it never searches, never calls the
 backend, never writes. The transition-command copy button hands the owner a `tinkertune
 transition … acquired --actor owner` line for a terminal.
