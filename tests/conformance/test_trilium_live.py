@@ -136,3 +136,30 @@ def test_live_delete_removes_note_and_children_and_is_not_repeatable(live_backen
     assert e.value.status == 404, "deleting an already-deleted note is a 404, not a silent success"
     for ref in (suite.ALBUM, suite.ARTIST, suite.SRC, suite.LIB):
         assert live_backend.find(ref.type, ref.identity) is not None
+
+
+def test_live_sources_widget_structure_and_repair(live_backend):
+    """Design 2026-10-20 §3, §6.3, §8: the three-note structure as real ETAPI stores it —
+    types, the `;env=frontend` mime round-trip, nesting, the relation, the archived
+    labels and the byte-identical script — and `refresh`'s repair of a deleted script and
+    a retyped render note. Throwaway library, deleted by the fixture."""
+    from tinkertune.core import sources as SRC
+    lib = live_backend.open()
+    c = live_backend.c
+    src, view, script = (c.get_note(lib.roles[r]) for r in SRC.SOURCES_ROLES)
+    assert src["type"] == "render" and src["parentNoteIds"] == [lib.library_id]
+    assert view["type"] == "code" and view["mime"] == "text/html" and view["parentNoteIds"] == [src["noteId"]]
+    assert script["type"] == "code" and script["mime"] == SRC.SOURCES_SCRIPT_MIME and script["parentNoteIds"] == [view["noteId"]]
+    owned = lambda n: {(a["type"], a["name"], a["value"]) for a in n["attributes"] if a["noteId"] == n["noteId"]}
+    assert ("relation", "renderNote", view["noteId"]) in owned(src)
+    assert ("label", "archived", "") in owned(view) and ("label", "archived", "") in owned(script)
+    assert c.get_content(script["noteId"]) == S.sources_script()
+    assert live_backend.refresh_views() == [], "nothing to repair on a fresh library"
+    c.delete_note(script["noteId"])
+    assert SRC.SOURCES_SCRIPT_ROLE in live_backend.refresh_views()
+    roles = live_backend.open().roles
+    assert c.get_note(roles[SRC.SOURCES_SCRIPT_ROLE])["parentNoteIds"] == [view["noteId"]]
+    c.patch_note(src["noteId"], type="text", mime="text/html")
+    assert live_backend.refresh_views() == [SRC.SOURCES_ROLE]
+    assert c.get_note(src["noteId"])["type"] == "render"
+    assert live_backend.refresh_views() == []
