@@ -46,9 +46,19 @@
   function cmp(a, b) { if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1; return a < b ? -1 : a > b ? 1 : 0; }
   function isBundle(link) { return BUNDLE_SCOPES.indexOf(link.scope) >= 0; }
   function noteLink(id, text) { return id ? '<a href="#root/' + esc(id) + '">' + esc(text) + "</a>" : esc(text); }
+  // Link URLs come off the song notes, written by the research stage from pages it read
+  // on the web. `esc` makes the attribute safe to interpolate but would still leave a
+  // `javascript:`/`data:` URL live on click, so only http(s) becomes an anchor; anything
+  // else is shown as plain text with the URL visible, which is honest rather than silent.
+  function safeUrl(u) {
+    var t = String(u == null ? "" : u).trim();
+    return /^https?:\/\//i.test(t) ? t : "";
+  }
   function extLink(link, text) {
     var label = text || link.title || link.source_type || link.url;
-    return '<a href="' + esc(link.url) + '" target="_blank" rel="noopener">' + esc(label) + "</a>";
+    var href = safeUrl(link.url);
+    if (!href) return esc(label) + ' <small>(not a web link: ' + esc(link.url) + ")</small>";
+    return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + "</a>";
   }
   function copyBtn(text, label) { return '<button type="button" class="tt-copy" data-copy="' + esc(text) + '">' + esc(label || "copy") + "</button>"; }
   function priceCell(link) { return link.price ? esc(link.price) : "unknown"; }
@@ -194,18 +204,32 @@
   }
 
   /* ---- bundles table (§5.5) ---- */
+  // Each cleared track carries its own caret here, not just in the main table. With
+  // "Separate bundles" on — the default — a bundle-sourced row is filtered OUT of the
+  // main table, so without this the drawer (the source note, the other candidates, the
+  // rejected links and the copy-transition button) was unreachable for exactly the
+  // tracks an album purchase clears. Shares `state.open` with the main table, so a row
+  // opened in one place is open in the other.
   function bundleRow(b) {
     var tracks = b.clears.map(function (id) {
       var r = byId[id];
       if (!r) return esc(id);
-      return noteLink(r.note, r.label) + (r.single ? " <small>(" + extLink(r.single, "also as a single") + ")</small>" : "");
-    }).join(", ");
+      return '<button type="button" class="tt-caret" data-id="' + esc(r.id) + '">' + (state.open[r.id] ? "\u25be" : "\u25b8") + "</button> " +
+        noteLink(r.note, r.label) + (r.single ? " <small>(" + extLink(r.single, "also as a single") + ")</small>" : "");
+    }).join("<br>");
     var clears = "clears " + b.clears.length + " listed · " + b.covered_not_listed.length + " not listed";
-    return "<tr><td>" + extLink(b) + " " + copyBtn(b.url) + "<br><small>" + esc(b.seller) + (b.note ? " · " + esc(b.note) : "") + "</small></td>" +
+    var html = "<tr><td>" + extLink(b) + " " + copyBtn(b.url) + "<br><small>" + esc(b.seller) + (b.note ? " · " + esc(b.note) : "") + "</small></td>" +
       "<td>" + priceCell(b) + "</td><td>" + (b.cost_per_track == null ? "—" : money(b.cost_per_track)) + "</td>" +
       "<td>" + clears + (b.covered_not_listed.length ? "<br><small>" + esc(b.covered_not_listed.join(", ")) + "</small>" : "") + "</td>" +
       "<td>" + esc(b.formats.join(" ")) + " · trust " + esc(b.trust) + " · quality " + esc(b.quality) + "</td>" +
       "<td>" + tracks + "</td></tr>";
+    b.clears.forEach(function (id) {
+      var r = byId[id];
+      if (r && state.open[id]) {
+        html += '<tr class="tt-details"><td colspan="6"><b>' + esc(r.label) + "</b>" + details(r) + "</td></tr>";
+      }
+    });
+    return html;
   }
   function bundlesTable(list) {
     var head = "<thead><tr>" + th("bundles", "release", "Release") + th("bundles", "price", "Price") + th("bundles", "cost", "Cost / track") +
@@ -230,7 +254,15 @@
     var shown = rows.filter(passes);
     $root.find(".tt-summary").text(summaryText(shown));
     var $empty = $root.find(".tt-empty"), $main = $root.find(".tt-main"), $bund = $root.find(".tt-bundles");
-    if (!rows.length) { $empty.show(); $main.hide(); $bund.hide(); return; }
+    // Two different empty states. `.tt-empty` used to fire only when the MODEL was
+    // empty, so a search matching nothing left both tables as bare headers with no
+    // explanation of why.
+    if (!rows.length || !shown.length) {
+      $empty.html(rows.length ? "No track matches the search and the filters."
+                              : "Nothing sourced. Run <code>tinkertune research</code>.");
+      $empty.show(); $main.hide(); $bund.hide();
+      return;
+    }
     $empty.hide();
     var mainRows = shown;
     if (state.separate) {
