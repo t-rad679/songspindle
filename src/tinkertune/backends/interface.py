@@ -209,6 +209,13 @@ class StorageBackend(ABC):
         raising."""
         return {}
 
+    def tool_note_shapes(self) -> dict[str, dict[str, Any]]:
+        """Role → `{"type": note type, "mime": mime, "labels": {name: value}, "relations":
+        {name: [target note ids]}}` for every tool-owned note, for `validate`'s Sources
+        widget checks (design 2026-10-20 §7). Not abstract: the default of "nothing"
+        makes validate skip those checks for a backend that has no note shapes to report."""
+        return {}
+
     # ── conformance-suite hooks (§14) ──
     # Every backend must provide these so tests/conformance/suite.py can exercise it;
     # they are test-only windows into backend state, not part of the write-plan API.

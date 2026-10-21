@@ -14,7 +14,7 @@ exactly which song and why, so sync's own silence does not go unnoticed.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,6 +29,8 @@ from tinkertune.core.features import Capability
 from tinkertune.core.links import validate_link
 from tinkertune.core.plan import INVALID_TAG
 from tinkertune.core.records import Record, container_identity
+from tinkertune.core.render import extract_dashboard_data
+from tinkertune.core import sources as SRC
 from tinkertune.core import snapshots as SNAP
 from tinkertune.core.state_machine import STATES, is_owner_edge
 from tinkertune.core.values import CONTAINER_TYPES, CONTENT_TYPES
@@ -85,6 +87,8 @@ class ValidateContext:
     allow_large_expansion: bool = False
     library_provider: "str | None" = None
     missing_snapshots: list = ()                    # identities with no snapshot file (Cycle 2 §10)
+    roles_shapes: dict = field(default_factory=dict)   # role → {type, mime, labels, relations} (design 2026-10-20 §7)
+    body_reader: "Callable[[str], str | None] | None" = None
 
 
 def context_from_session(session, allow_large_expansion: bool = False) -> ValidateContext:
@@ -96,14 +100,17 @@ def context_from_session(session, allow_large_expansion: bool = False) -> Valida
         snapshots, manifest_crate_ids, missing_snapshots = [], None, []
     enabled = session.config.enabled_pairs()
     library_provider = enabled[0].library.provider.name if enabled else None
+    shapes = session.backend.tool_note_shapes()
+    roles_labels = {role: shape["labels"] for role, shape in shapes.items()} if shapes else session.backend.tool_note_labels()
     return ValidateContext(records=records, config=session.config, capabilities=session.library.capabilities, version=session.library.version,
                            recorded_version=session.marker.backend_version if session.marker else None,
-                           roles_labels=session.backend.tool_note_labels(), links_reader=session.backend.read_links,
+                           roles_labels=roles_labels, links_reader=session.backend.read_links,
                            parents_reader=session.backend.parents_of,
                            note_ids={f"{t}:{r.identity}": r.note_id for t in records for r in records[t]}, index_status=idx_status,
                            roles=session.library.roles, config_titles=canonical_config_titles(session.backend),
                            snapshots=snapshots, manifest_crate_ids=manifest_crate_ids, allow_large_expansion=allow_large_expansion,
-                           library_provider=library_provider, missing_snapshots=missing_snapshots)
+                           library_provider=library_provider, missing_snapshots=missing_snapshots,
+                           roles_shapes=shapes, body_reader=session.backend.read_body)
 
 
 def run_checks(ctx: ValidateContext) -> list[Finding]:
@@ -247,6 +254,7 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     out += _cycle2_container_findings(ctx, expansion, rules)
     out += _cycle2_library_findings(ctx)
     out += _container_identity_findings(ctx.records)
+    out += _sources_widget_findings(ctx)
 
     out.sort(key=lambda f: (f.ref, f.check, f.message))
     return out
@@ -426,6 +434,41 @@ def _container_identity_findings(records: dict[str, list[Record]]) -> list[Findi
                                f"identity {identity!r} is claimed by {len(members)} notes "
                                f"({', '.join(m.note_id or '?' for m in members)}); the index is keyed on it, so "
                                "one note's entry silently shadows the other"))
+    return out
+
+
+def _sources_widget_findings(ctx: ValidateContext) -> list[Finding]:
+    """Design 2026-10-20 §7: four report-only warnings on the Sources dashboard's three
+    notes. Skipped entirely when the backend reports no note shapes."""
+    if not ctx.roles_shapes:
+        return []
+    remedy = "; run `tinkertune setup --refresh-views`"
+    out: list[Finding] = []
+    for role, (want_type, want_mime) in SRC.SOURCES_NOTE_SHAPES.items():
+        ref = f"widget {SRC.SOURCES_TITLES[role]}"
+        shape = ctx.roles_shapes.get(role)
+        if shape is None:
+            out.append(Finding(ref, "sources-widget-shape", f"tool-owned note is missing{remedy}", "warning"))
+        elif shape.get("type") != want_type or (want_mime is not None and shape.get("mime") != want_mime):
+            want = f"type {want_type!r}" + (f" mime {want_mime!r}" if want_mime else "")
+            out.append(Finding(ref, "sources-widget-shape",
+                               f"note is type {shape.get('type')!r} mime {shape.get('mime')!r}; expected {want}{remedy}", "warning"))
+    src = ctx.roles_shapes.get(SRC.SOURCES_ROLE)
+    view_id, script_id = ctx.roles.get(SRC.SOURCES_VIEW_ROLE), ctx.roles.get(SRC.SOURCES_SCRIPT_ROLE)
+    if src is not None and view_id:
+        have = src.get("relations", {}).get("renderNote", [])
+        if have != [view_id]:
+            out.append(Finding(f"widget {SRC.SOURCES_TITLES[SRC.SOURCES_ROLE]}", "sources-widget-relation",
+                               f"~renderNote is {have or 'absent'}; it must point at the Sources view note {view_id}{remedy}", "warning"))
+    if SRC.SOURCES_SCRIPT_ROLE in ctx.roles_shapes and view_id and script_id and ctx.parents_reader(script_id) != {view_id}:
+        out.append(Finding(f"widget {SRC.SOURCES_TITLES[SRC.SOURCES_SCRIPT_ROLE]}", "sources-widget-nesting",
+                           f"must be a direct child of the Sources view note {view_id} and of nothing else{remedy}", "warning"))
+    if SRC.SOURCES_VIEW_ROLE in ctx.roles_shapes and view_id and ctx.body_reader is not None:
+        try:
+            extract_dashboard_data(ctx.body_reader(view_id) or "")
+        except ValueError as exc:
+            out.append(Finding(f"widget {SRC.SOURCES_TITLES[SRC.SOURCES_VIEW_ROLE]}", "sources-widget-data",
+                               f"embedded data block does not parse ({exc}); run `tinkertune sync`{remedy}", "warning"))
     return out
 
 

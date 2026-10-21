@@ -343,6 +343,18 @@ class FakeBackend(StorageBackend):
         return {role: {name: value for name, value, _ in self.notes[nid].labels}
                 for role, nid in self.roles.items() if not role.startswith("template:")}
 
+    def tool_note_shapes(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for role, nid in self.roles.items():
+            n = self.notes.get(nid)
+            if n is None:
+                continue
+            relations: dict[str, list[str]] = {}
+            for name, target in n.relations:
+                relations.setdefault(name, []).append(target)
+            out[role] = {"type": n.type, "mime": n.mime, "labels": {name: v for name, v, _ in n.labels}, "relations": relations}
+        return out
+
     def remove_branch(self, note_id: str, parent_id: str) -> None:
         n = self.notes[note_id]
         if parent_id in n.parents:
