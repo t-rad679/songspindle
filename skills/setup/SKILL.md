@@ -49,9 +49,10 @@ notes; every other skill assumes a library and at least one enabled pair already
    widgets), and writes `~/.config/tinkertune/TINKERTUNE.md`.
 4. **Relay the manual dashboard step from `docs/TRILIUM.md`.** Widget layout and Table view
    columns are owner arrangement, made once and never touched by the tool again — tell the
-   owner to open the library note, confirm the six text widgets are there (Burn-down, Next up,
-   Bundles, Last sync, Validation findings, Quick links; the first three show empty states
-   until the first sync), and arrange the layout once.
+   owner to open the library note, confirm the eight widgets are there (Burn-down, Next up,
+   Bundles, Last sync, Validation findings, Quick links, Crates, and the Sources render
+   widget; the derived ones show empty states until the first sync), and arrange the layout
+   once.
 5. **Ask for the first provider** (name, adapter `spotify`|`mixxx`, the role it plays, and the
    container nouns it exposes), then create it:
    ```

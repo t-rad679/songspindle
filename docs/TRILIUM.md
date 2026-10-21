@@ -33,8 +33,9 @@ post-teardown search sweep. This proved, against the real server, not `FakeEtapi
 1. Create an ETAPI token (Options → ETAPI), store it at `~/.config/tinkertune/etapi-token`.
 2. `tinkertune setup --parent <noteId> --etapi-url http://127.0.0.1:37840/etapi`
 3. Open the library note: it must show the dashboard with seven text widgets — Burn-down,
-   Next up, Bundles, Last sync, Validation findings, Quick links, Crates. Before the first
-   sync the derived ones show their empty states.
+   Next up, Bundles, Last sync, Validation findings, Quick links, Crates — and the Sources
+   render widget. Before the first sync the derived ones show their empty states and Sources
+   reads `Nothing sourced. Run tinkertune research.`
 4. Arrange widget layout and Table view columns once (§5.3: these are attachments/owner
    arrangement, never touched by the tool).
 5. Run `tinkertune setup --refresh-views` and confirm the arrangement from step 4 survived.
@@ -102,6 +103,26 @@ appears there with an **Undelete** action. If Undelete is *not* offered, the pre
 (§7.1) is the only recovery path, and the `prune` skill must say so.
 
 **Outcome:** pending — owner runs the command above and records the result and date here.
+
+## The Sources dashboard (design 2026-10-20, revision 8)
+
+`setup --refresh-views` creates (or repairs, on a library predating it) the `Sources` render
+note, role `widget:sources`, with two archived children: `Sources view` (`widget:sources:view`,
+a `text/html` code note `sync` rewrites on every run through `core/render.sources_dashboard_html`)
+and, under the view, `Sources script` (`widget:sources:script`, mime
+`application/javascript;env=frontend`, the shipped file `src/tinkertune/backends/trilium/sources.js`).
+The render note's `~renderNote` points at the view. `refresh` repairs a retyped note, a lost
+relation, a deleted child and a script that drifted from the file; `validate` reports the
+same four conditions as `sources-widget-*` warnings.
+
+Migrating the live library: `tinkertune setup --refresh-views` (every other command refuses
+until this runs, naming the three missing roles), then `tinkertune sync` to fill the view.
+Then open the dashboard and arrange the new card once (owner arrangement, never touched by
+the tool).
+
+The widget touches one Trilium API, `api.$container`; it never searches, never calls the
+backend, never writes. The transition-command copy button hands the owner a `tinkertune
+transition … acquired --actor owner` line for a terminal.
 
 ## The Sources dashboard spike (design 2026-10-20 §9)
 
