@@ -1,0 +1,155 @@
+"""The Sources dashboard model (design 2026-10-20, §4–§5): which sourced songs are shown,
+each song's top source, the bundles those top sources form, and the known/free/unknown
+cost split. Pure — records and link dicts in, one JSON-serialisable dict out. `core/render.py`
+embeds the dict in the `Sources view` note; the widget's frontend script renders it.
+
+The constants at the top are the one definition of the widget's roles, titles, mimes and
+expected note shapes; both backends and `validate` import them from here, because `core/`
+may not import a backend.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urlsplit
+
+from tinkertune.core import status as ST
+from tinkertune.core.links import normalize_url
+from tinkertune.core.records import Record
+from tinkertune.core.score import order_key
+
+SOURCES_ROLE = "widget:sources"
+SOURCES_VIEW_ROLE = "widget:sources:view"
+SOURCES_SCRIPT_ROLE = "widget:sources:script"
+SOURCES_ROLES = (SOURCES_ROLE, SOURCES_VIEW_ROLE, SOURCES_SCRIPT_ROLE)
+SOURCES_TITLES = {SOURCES_ROLE: "Sources", SOURCES_VIEW_ROLE: "Sources view", SOURCES_SCRIPT_ROLE: "Sources script"}
+SOURCES_SCRIPT_MIME = "application/javascript;env=frontend"
+# role → (note type, mime or None when the mime is not checked). §3; validate §7 check 1.
+SOURCES_NOTE_SHAPES: dict[str, tuple[str, str | None]] = {
+    SOURCES_ROLE: ("render", None), SOURCES_VIEW_ROLE: ("code", "text/html"), SOURCES_SCRIPT_ROLE: ("code", SOURCES_SCRIPT_MIME),
+}
+DATA_BLOCK_ID = "tinkertune-data"
+
+ROW_STATUSES = ("sourced", "acquired")            # §4, D3: a bought-but-not-imported track is a real gap
+BUNDLE_SCOPES = ("album",)                        # §5.4: the top source is a bundle when its scope is `album`
+_TIERS = ("A", "B", "C", "D")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_FREE_WORDS = ("free",)
+
+
+def parse_price(text: Any) -> float | None:
+    """Best-effort (§5.1): the first number in the string, or None when there is none.
+    `"$1.50 USD or more (name-your-price)"` → 1.5; `"$0 or more"` → 0.0; the bare word
+    `"free"` → 0.0; `"unknown"`, `""`, None → None. A comma decimal is accepted. Anything
+    unparseable is reported as unknown, never guessed at."""
+    if text is None:
+        return None
+    s = str(text).strip()
+    if not s:
+        return None
+    m = _NUMBER.search(s)
+    if m:
+        return float(m.group(0).replace(",", "."))
+    return 0.0 if s.lower() in _FREE_WORDS else None
+
+
+def seller_domain(url: Any) -> str:
+    """The host a checkout happens at (§5.2 "group by seller"): lower-cased, `www.` dropped."""
+    host = urlsplit(str(url or "").strip()).netloc.lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _link_view(l: dict[str, Any]) -> dict[str, Any]:
+    url = str(l.get("url") or "")
+    return {"url": url, "key": normalize_url(url), "title": str(l.get("release_title") or ""), "scope": str(l.get("release_scope") or ""),
+            "source_type": str(l.get("source_type") or ""), "seller": seller_domain(url), "price": str(l.get("price") or ""),
+            "price_value": parse_price(l.get("price")), "formats": [str(f).lower() for f in (l.get("formats") or [])],
+            "trust": l.get("trust"), "quality": l.get("quality"), "note": str(l.get("note") or ""),
+            "covers_isrcs": [str(i) for i in (l.get("covers_isrcs") or [])]}
+
+
+def _rows(songs: list[Record], albums: list[Record], links_by_song: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    album_names = {a.identity: str(a.attributes.get("albumName") or a.title) for a in albums}
+    rows: list[dict[str, Any]] = []
+    for s in ST.wanted(songs):
+        a = s.attributes
+        if a.get("status") not in ROW_STATUSES:
+            continue
+        links = [l for l in (links_by_song.get(s.identity) or []) if isinstance(l, dict)]
+        cands = [_link_view(l) for l in links if l.get("status") == "candidate"]
+        if not cands:
+            continue
+        top = cands[0]                                                       # §5.4: first candidate in Links order
+        single = next((c for c in cands[1:] if c["scope"] not in BUNDLE_SCOPES), None) if top["scope"] in BUNDLE_SCOPES else None
+        album = album_names.get(s.memberships.album.identity) if s.memberships.album else None
+        tier = a.get("tier") if a.get("tier") in _TIERS else "D"
+        rows.append({
+            "id": s.identity, "note": s.note_id, "isrc": a.get("isrc"), "label": s.title,
+            "artist": ", ".join(str(x) for x in (a.get("artistNames") or [])), "title": str(a.get("title") or ""),
+            "album": album or str(a.get("albumName") or ""), "tier": tier, "score": a.get("score"), "status": a.get("status"),
+            "bpm": a.get("bpm"), "key": a.get("key"), "top": top, "single": single, "candidates": cands,
+            "rejected": [{"url": str(l.get("url") or ""), "title": str(l.get("release_title") or ""), "reason": str(l.get("rejected_reason") or "")}
+                         for l in links if l.get("status") == "rejected"],
+        })
+    rows.sort(key=lambda r: order_key(int(r["score"] or 0), r["tier"], r["isrc"], r["id"]))
+    return rows
+
+
+def _bundles(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per release, deduplicated by `normalize_url` (§5.5, D4). `clears` lists the
+    dashboard rows the release covers — those whose top source it is, plus those its
+    `covers_isrcs` name — in row order; `covered_not_listed` is the rest of `covers_isrcs`."""
+    by_isrc = {r["isrc"]: r["id"] for r in rows if r.get("isrc")}
+    bundles: dict[str, dict[str, Any]] = {}
+    covers: dict[str, set[str]] = {}
+    for r in rows:
+        top = r["top"]
+        if top["scope"] not in BUNDLE_SCOPES:
+            continue
+        b = bundles.get(top["key"])
+        if b is None:
+            b = bundles[top["key"]] = {k: top[k] for k in ("url", "key", "title", "seller", "price", "price_value", "formats", "trust", "quality", "note", "source_type")}
+            b["clears"] = []
+        b["clears"].append(r["id"])
+        covers.setdefault(top["key"], set()).update(top["covers_isrcs"])
+    order = {r["id"]: i for i, r in enumerate(rows)}
+    for key, b in bundles.items():
+        not_listed: list[str] = []
+        for isrc in sorted(covers.get(key, ())):
+            rid = by_isrc.get(isrc)
+            if rid is None:
+                not_listed.append(isrc)
+            elif rid not in b["clears"]:
+                b["clears"].append(rid)
+        b["clears"].sort(key=order.__getitem__)
+        b["covered_not_listed"] = not_listed
+        n = len(b["clears"])
+        b["cost_per_track"] = round(b["price_value"] / n, 2) if b["price_value"] is not None and n else None
+    return sorted(bundles.values(), key=lambda b: (-len(b["clears"]), b["cost_per_track"] if b["cost_per_track"] is not None else float("inf"),
+                                                   b["title"].casefold(), b["key"]))
+
+
+def _totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """§5.1: known sums top-source prices with each bundle counted once; free counts top
+    sources whose price parses to zero; unknown counts those with no number."""
+    known, free, unknown, seen = 0.0, 0, 0, set()
+    for r in rows:
+        top = r["top"]
+        if top["scope"] in BUNDLE_SCOPES:
+            if top["key"] in seen:
+                continue
+            seen.add(top["key"])
+        v = top["price_value"]
+        if v is None:
+            unknown += 1
+        elif v == 0:
+            free += 1
+        else:
+            known += v
+    return {"shown": len(rows), "known": round(known, 2), "free": free, "unknown": unknown}
+
+
+def sources_model(songs: list[Record], albums: list[Record], links_by_song: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    rows = _rows(songs, albums, links_by_song)
+    return {"version": 1, "rows": rows, "bundles": _bundles(rows), "totals": _totals(rows),
+            "statuses": list(ROW_STATUSES), "bundle_scopes": list(BUNDLE_SCOPES)}
