@@ -249,6 +249,21 @@ def check_system_note(b: StorageBackend):
     assert b.read_system_note(LIBRARY_REF, "Last sync") == "<p>never</p>"
 
 
+def check_sources_view_resolves_by_role(b: StorageBackend):
+    """Design 2026-10-20 §6.2 point 2: the Sources view is a grandchild of the library
+    note, so a library-level `SetSystemNote` must find it through its role, never create
+    a stray direct child with the same title."""
+    from tinkertune.core import sources as SRC
+    lib = b.open()
+    view_id = lib.roles[SRC.SOURCES_VIEW_ROLE]
+    rep = b.apply([SetSystemNote(LIBRARY_REF, "Sources view", "<p>probe</p>")], {}, None)
+    assert rep[0].action == "updated" and rep[0].note_id == view_id, rep[0]
+    assert b.read_system_note(LIBRARY_REF, "Sources view") == "<p>probe</p>"
+    rep = b.apply([SetSystemNote(LIBRARY_REF, "Sources view", "<p>probe</p>")], {}, None)
+    assert rep[0].action == "unchanged"
+    assert b.open().roles == lib.roles, "no note was created or re-registered"
+
+
 def check_links_append_only_and_refusal(b: StorageBackend):
     b.open()
     b.apply(_seed_plan(), {}, None)
@@ -853,7 +868,8 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_known_map_resumes_without_find, check_create_resumes_via_known_without_find,
               check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
-              check_memberships_refuses_unresolvable_target, check_system_note, check_links_append_only_and_refusal,
+              check_memberships_refuses_unresolvable_target, check_system_note,
+              check_sources_view_resolves_by_role, check_links_append_only_and_refusal,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone,
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,
