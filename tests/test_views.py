@@ -179,3 +179,13 @@ def test_refresh_recreates_role_notes_that_do_not_exist_at_all():
     body = etapi.get_content(roles["widget:crates"])
     assert body != views.WIDGET_PLACEHOLDER and "crate" in body.lower()
     assert b.refresh_views() == [], "and the repair is idempotent"
+
+
+def test_sources_script_is_a_shipped_file_that_touches_only_the_container_api():
+    from tinkertune.backends.trilium import schema as S
+    text = S.sources_script()
+    assert S.SOURCES_SCRIPT_PATH.name == "sources.js" and text == S.SOURCES_SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "api.$container" in text and "#tinkertune-data" in text and "#tt-root" in text
+    for forbidden in ("api.searchForNotes", "api.runOnBackend", "require(", "import "):
+        assert forbidden not in text, f"the dashboard touches no API but api.$container (§4): {forbidden}"
+    assert "navigator.clipboard" in text and "execCommand" in text, "§5.3: clipboard with the execCommand fallback"

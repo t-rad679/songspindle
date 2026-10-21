@@ -19,7 +19,7 @@ tinkertune = "tinkertune.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"tinkertune.backends.trilium" = ["templates/*.json"]
+"tinkertune.backends.trilium" = ["templates/*.json", "*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
