@@ -14,7 +14,7 @@ from tinkertune.core.guards import refuse_if_library_root_unavailable as _refuse
 from tinkertune.core.guards import refuse_if_snapshot_stale
 from tinkertune.core.plan import IndexObserver, PlanInputs, PlanReport, SetSystemNote, build_plan, summary
 from tinkertune.core.records import LIBRARY_REF
-from tinkertune.core.render import bundles_html, burn_down_html, crates_html, last_sync_html, next_up_html, validation_html
+from tinkertune.core.render import bundles_html, burn_down_html, crates_html, last_sync_html, next_up_html, sources_dashboard_html, validation_html
 from tinkertune.core.report import SyncReport
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.providers.fetch import read_manifest
@@ -125,7 +125,12 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
                    SetSystemNote(LIBRARY_REF, "Bundles", bundles_html(albums, songs)),
                    SetSystemNote(LIBRARY_REF, "Last sync", last_sync_html(report)),
                    SetSystemNote(LIBRARY_REF, "Validation findings", validation_html([f.as_dict() for f in findings])),
-                   SetSystemNote(LIBRARY_REF, "Crates", crates_html(session.backend.list("crate_rule"), containers))]
+                   SetSystemNote(LIBRARY_REF, "Crates", crates_html(session.backend.list("crate_rule"), containers)),
+                   # Design 2026-10-20 §4: the Sources view, from the post-apply records and the Links
+                   # this run already read before `build_plan` (sync never writes Links, so they are
+                   # current; a song created in this run has none yet). Identical records produce
+                   # identical bytes, so the compare-before-write path reports it unchanged.
+                   SetSystemNote(LIBRARY_REF, "Sources view", sources_dashboard_html(songs, albums, links))]
         session.backend.apply(widgets, {}, None)
         out(f"report: {path.relative_to(session.paths.state_root)}")
     counts = summary(applied)
