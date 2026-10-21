@@ -102,3 +102,39 @@ appears there with an **Undelete** action. If Undelete is *not* offered, the pre
 (§7.1) is the only recovery path, and the `prune` skill must say so.
 
 **Outcome:** pending — owner runs the command above and records the result and date here.
+
+## The Sources dashboard spike (design 2026-10-20 §9)
+
+Run on 2026-10-20 against Trilium 0.106.0 on the **spellbook** machine with
+`docs/superpowers/spikes/sources_render_spike.py build` (throwaway subtree directly under
+`root`, every note labelled `#tinkertuneSpike`, removed with `teardown` and swept).
+
+The desktop instance has **Network access disabled** (`GET http://localhost:37840/` returns
+403 "Web access to this Trilium desktop instance is disabled"), so only ETAPI was reachable
+from the automated side. The storage-layer halves of Q3 and Q6 were therefore verified
+directly over ETAPI; the three questions that can only be answered by looking at a rendered
+card (Q1, Q2, Q5) and the sandbox clipboard question (Q4) were **not observed**.
+
+| Question | Answer |
+| --- | --- |
+| Q1 render note shows as a dashboard card | **not observed** — needs eyes on the Electron window |
+| Q2 `api.$container` + jQuery work on the vanilla path | **not observed** — see "Proceeding without Q2" below |
+| Q3 `application/javascript;env=frontend` loads as a child of the HTML note | **storage: yes** — the mime round-trips byte-identically and the script note's `parentNoteIds` is exactly `[<html note>]`; *execution* unobserved (implied by Q2) |
+| Q4 `navigator.clipboard.writeText` works in the sandbox | **not observed** — does not affect the code: `copyText` tries `navigator.clipboard` and falls back to `execCommand` regardless |
+| Q5 `target="_blank"` opens | **not observed** |
+| Q6 the `<script type="application/json">` block and an `<input>` survive in the HTML note | **storage: yes** — the HTML note's content round-trips byte-identically through ETAPI with the `<script type="application/json" id="tinkertune-data">` block intact (`code`/`text/html` notes are stored verbatim, not sanitised); *DOM injection* unobserved |
+
+Also confirmed over ETAPI: the render note stores as `type: "render"` and carries
+`~renderNote` pointing at the HTML child.
+
+**Proceeding without Q2.** The owner elected to implement without waiting on the visual
+answers ("go for it… if it sucks we'll delete the branch"). The implementation takes the
+design's primary path on the strength of the storage evidence above: the vanilla
+`api.$container` + jQuery render-note mechanism, with the `<script type="application/json">`
+data block rather than §9's `<pre hidden>` fallback (Q6 storage = yes makes the fallback
+unnecessary). The branch is `sources-dashboard` and is disposable.
+
+Consequences if Q2 later proves **no**: per §9 the design is withdrawn, and the loss is
+confined to `src/tinkertune/backends/trilium/sources.js` and the three notes' frontend
+behaviour. `core/sources.py`, `core/render.py`, the roles, the `sync` write and the
+`validate` checks are all backend-agnostic structure that stands either way.
