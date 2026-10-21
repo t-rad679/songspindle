@@ -3,6 +3,8 @@ Trilium text notes are HTML; the Fake stores the same string."""
 from __future__ import annotations
 
 import html
+import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from tinkertune.core.normalize import display_title
@@ -196,3 +198,41 @@ def bundles_html(albums: list[Record], songs: list[Record], limit: int = 15) -> 
     rows = "".join(f"<tr><td>{g['queued']}</td><td>{_note_link(by_id.get(g['identity']), g['album'] or g['title'])}</td>"
                    f"<td>{_e((by_id[g['identity']].attributes.get('knownTracks')) if g['identity'] in by_id else '')}</td></tr>" for g in groups)
     return f"<table><thead><tr><th>Queued</th><th>Release</th><th>Known tracks</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
+# ── the Sources dashboard (design 2026-10-20) ──
+# The view note is a `code` note of mime text/html under a `render` note. `sync` writes
+# this whole string through `SetSystemNote`, which compares before writing, so identical
+# records must produce identical bytes: the model is sorted throughout and the JSON is
+# dumped with sorted keys. The script child renders everything from the data block; the
+# only static markup is a boot line (replaced by the script, left standing if it never
+# runs) and the empty root the script fills.
+# `json` and `re` are imported at the top of this module with the rest of the stdlib.
+from tinkertune.core.sources import DATA_BLOCK_ID, sources_model   # noqa: E402
+
+_SOURCES_BOOT = ('<p id="tt-boot">Loading the Sources dashboard… If this line stays, the widget script did not run; every '
+                 'song\'s <i>Sync details</i> note still lists its sources (Options → Appearance → Show archived notes).</p>')
+_DATA_BLOCK = re.compile(r'<script type="application/json" id="' + re.escape(DATA_BLOCK_ID) + r'">(.*?)</script>', re.S)
+
+
+def _data_block(model: dict[str, Any]) -> str:
+    text = json.dumps(model, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    # `<`, `>` and `&` can only occur inside JSON strings, where `\uXXXX` is a legal
+    # spelling, so a `release_title` of `</script>` cannot close the block early.
+    text = text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return f'<script type="application/json" id="{DATA_BLOCK_ID}">{text}</script>'
+
+
+def sources_dashboard_html(songs: list[Record], albums: list[Record], links_by_song: dict[str, list[dict[str, Any]]]) -> str:
+    return _SOURCES_BOOT + _data_block(sources_model(songs, albums, links_by_song)) + '<div id="tt-root"></div>'
+
+
+def extract_dashboard_data(text: str) -> dict[str, Any]:
+    """The model embedded by `sources_dashboard_html`, or ValueError (validate §7 check 4)."""
+    m = _DATA_BLOCK.search(text or "")
+    if not m:
+        raise ValueError(f"no #{DATA_BLOCK_ID} block")
+    data = json.loads(m.group(1))
+    if not isinstance(data, dict):
+        raise ValueError("data block is not a JSON object")
+    return data

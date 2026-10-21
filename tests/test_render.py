@@ -98,3 +98,36 @@ def test_crates_html_escapes_lt_in_criteria_but_not_gte():
     assert "bpm &lt; 120 AND tag:a" in html
     code_cell = html[html.index("<code>"):html.index("</code>") + len("</code>")]
     assert "<" not in code_cell.replace("<code>", "").replace("</code>", ""), "no raw '<' leaks into the cell's content"
+
+
+def test_sources_dashboard_html_is_boot_line_data_block_and_root():
+    from tinkertune.core.render import extract_dashboard_data, sources_dashboard_html
+    html = sources_dashboard_html([], [], {})
+    assert html.startswith('<p id="tt-boot">') and "Sync details" in html, "a reader with no script still learns where the links are"
+    assert html.endswith('<div id="tt-root"></div>')
+    assert html.count('<script type="application/json" id="tinkertune-data">') == 1
+    data = extract_dashboard_data(html)
+    assert data["rows"] == [] and data["totals"]["shown"] == 0
+
+
+def test_sources_dashboard_html_escapes_script_breakers_and_is_deterministic():
+    from tinkertune.core.render import extract_dashboard_data, sources_dashboard_html
+    s = _song("isrc:A", "nA", "A - One", "A", 90, status="sourced", isrc="A")
+    links = {"isrc:A": [{"url": "https://x.example/a?q=</script><b>", "release_title": "</script><b>boom & bust", "release_scope": "track",
+                         "source_type": "other", "price": "$1", "formats": ["wav"], "trust": 4, "quality": 4, "status": "candidate"}]}
+    html = sources_dashboard_html([s], [], links)
+    assert html.count("</script>") == 1, "the data block's own closing tag must be the only one in the note"
+    assert "<b>" not in html
+    data = extract_dashboard_data(html)
+    assert data["rows"][0]["top"]["title"] == "</script><b>boom & bust", "escaping is lossless"
+    assert html == sources_dashboard_html([s], [], links), "compare-before-write needs byte-identical output"
+    assert sources_dashboard_html(SONGS, ALBUMS, {}) == sources_dashboard_html(list(reversed(SONGS)), list(reversed(ALBUMS)), {})
+
+
+def test_extract_dashboard_data_refuses_a_note_without_a_block():
+    import pytest
+    from tinkertune.core.render import extract_dashboard_data
+    with pytest.raises(ValueError):
+        extract_dashboard_data("<p>hand-edited</p>")
+    with pytest.raises(ValueError):
+        extract_dashboard_data('<script type="application/json" id="tinkertune-data">{not json</script>')
