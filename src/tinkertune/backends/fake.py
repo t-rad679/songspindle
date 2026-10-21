@@ -17,6 +17,8 @@ from tinkertune.core.features import Capability
 from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
                                   SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
+from tinkertune.core import sources as SRC
+from tinkertune.core.render import sources_dashboard_html
 from tinkertune.errors import LockedError, NoLibraryError, UsageError
 
 ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceContainers": "source_container",
@@ -25,6 +27,16 @@ ROLE_TYPES = {"songs": "song", "albums": "album", "artists": "artist", "sourceCo
 TYPE_ROLES = {v: k for k, v in ROLE_TYPES.items()}
 LINK_KEY_URL = "url"
 LINKS_TITLE = SYSTEM_CHILD_TITLES[1]
+TEXT_WIDGETS = (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles"),
+                ("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links"),
+                ("widget:crates", "Crates"))
+# Title → role for every library-level note a `SetSystemNote(LIBRARY_REF, title, …)` may
+# target. The Sources view is a grandchild of the library note, so `_child_by_title`
+# alone cannot find it (design 2026-10-20 §6.2 point 2).
+WIDGET_ROLE_BY_TITLE = {t: r for r, t in TEXT_WIDGETS} | {SRC.SOURCES_TITLES[SRC.SOURCES_VIEW_ROLE]: SRC.SOURCES_VIEW_ROLE}
+# This backend renders nothing, so the script note's body is a stub; the real script is
+# the rendering backend's shipped file.
+FAKE_SOURCES_SCRIPT = "// the Sources dashboard script is shipped by the backend that renders it\n"
 
 
 @dataclass
@@ -136,6 +148,14 @@ class FakeBackend(StorageBackend):
             if n.title == title and n.label_values(V.SYSTEM_LABEL) != []:
                 return n
         return None
+
+    def _system_child(self, owner: str, ref: Ref, title: str) -> FakeNote | None:
+        c = self._child_by_title(owner, title)
+        if c is None and ref == LIBRARY_REF:
+            role = WIDGET_ROLE_BY_TITLE.get(title)
+            if role is not None and role in self.roles:
+                c = self.notes.get(self.roles[role])
+        return c
 
     # ── interface: open / read ──
     def open(self, *, repairing: bool = False) -> Library:
@@ -298,7 +318,7 @@ class FakeBackend(StorageBackend):
 
     def read_system_note(self, ref: Ref, title: str) -> str | None:
         owner = self._resolve(ref, {})
-        c = self._child_by_title(owner, title) if owner else None
+        c = self._system_child(owner, ref, title) if owner else None
         return c.content if c else None
 
     def corrupt_links(self, ref: Ref) -> None:
@@ -634,7 +654,7 @@ class FakeBackend(StorageBackend):
         owner = self._resolve(op.ref, known)
         if owner is None:
             return OpResult(op, "refused", None, f"no owner note for {op.ref}")
-        c = self._child_by_title(owner, op.title)
+        c = self._system_child(owner, op.ref, op.title)
         if c is None:
             c = self._new(op.title, owner, "code" if op.mime == "application/json" else "text", op.mime, op.content)
             self._set_label(c, V.SYSTEM_LABEL, "")
@@ -810,12 +830,21 @@ class FakeBackend(StorageBackend):
         else:
             p = self._new("Pipeline", lib.note_id)
         self.roles["pipeline"] = p.note_id
-        for role, title in (("widget:burnDown", "Burn-down"), ("widget:nextUp", "Next up"), ("widget:bundles", "Bundles"),
-                            ("widget:lastSync", "Last sync"), ("widget:validation", "Validation findings"), ("widget:quickLinks", "Quick links"),
-                            ("widget:crates", "Crates")):
+        for role, title in TEXT_WIDGETS:
             n = self._new(title, lib.note_id, content="<p>not yet</p>")
             self._set_label(n, V.SYSTEM_LABEL, "")
             self.roles[role] = n.note_id
+        src = self._new(SRC.SOURCES_TITLES[SRC.SOURCES_ROLE], lib.note_id, type_="render", mime="")
+        self._set_label(src, V.SYSTEM_LABEL, "")
+        view = self._new(SRC.SOURCES_TITLES[SRC.SOURCES_VIEW_ROLE], src.note_id, type_="code", mime="text/html",
+                         content=sources_dashboard_html([], [], {}))
+        script = self._new(SRC.SOURCES_TITLES[SRC.SOURCES_SCRIPT_ROLE], view.note_id, type_="code", mime=SRC.SOURCES_SCRIPT_MIME,
+                           content=FAKE_SOURCES_SCRIPT)
+        for n in (view, script):
+            self._set_label(n, V.SYSTEM_LABEL, "")
+            self._set_label(n, "archived", "")
+        src.relations.append(("renderNote", view.note_id))
+        self.roles[SRC.SOURCES_ROLE], self.roles[SRC.SOURCES_VIEW_ROLE], self.roles[SRC.SOURCES_SCRIPT_ROLE] = src.note_id, view.note_id, script.note_id
         for role in REQUIRED_ROLES:
             assert role in self.roles, role
         self._save()

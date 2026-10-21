@@ -66,9 +66,9 @@ def test_capabilities_off_actually_change_what_setup_creates():
 @pytest.mark.parametrize("caps", [frozenset(), frozenset(Capability)], ids=["no-caps", "all-caps"])
 def test_widgets_are_never_render_notes(caps):
     # Unconditional invariant (post §4.4 revision 7, out-of-band fix KMnwA76udYNE):
-    # all seven dashboard widgets are tool-written text notes regardless of capability
-    # set — there is no capability left that turns a widget into a live `render`
-    # note, because nothing the tool writes needs a view that runs code any more.
+    # the seven derived/report widgets are tool-written text notes regardless of
+    # capability set. The eighth, `widget:sources` (design 2026-10-20, revision 8), is
+    # deliberately a render note on the vanilla path and is not listed here.
     b = FakeBackend(capabilities=caps)
     lib = b.setup(suite.SPEC)
     for role in ("widget:burnDown", "widget:nextUp", "widget:bundles", "widget:lastSync", "widget:validation", "widget:quickLinks", "widget:crates"):

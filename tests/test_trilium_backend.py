@@ -175,3 +175,15 @@ def test_ensure_template_relation_skips_an_already_auto_applied_one():
     note = etapi.get_note(rep[0].note_id)
     templates = [a for a in note["attributes"] if a["name"] == "template" and a["noteId"] == rep[0].note_id]
     assert len(templates) == 1, "the auto-applied relation must not be duplicated by _ensure_template_relation"
+
+
+def test_load_roles_finds_the_sources_view_and_script_by_walking_not_searching():
+    """§6.2 point 1: the role walk must descend through `widget:sources` and
+    `widget:sources:view`, or `refresh` would recreate the view and script every run
+    once search lag hides them. Make search unavailable and walk."""
+    from tinkertune.core import sources as SRC
+    b, etapi = _backend()
+    lib = b.open()
+    etapi.search = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the walk must not fall back to search"))
+    roles = b._load_roles(etapi.get_note(lib.library_id))
+    assert all(roles[r] == lib.roles[r] for r in SRC.SOURCES_ROLES)

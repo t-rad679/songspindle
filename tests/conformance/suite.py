@@ -53,9 +53,9 @@ def check_capabilities_declared(b: StorageBackend):
     lib = b.open()
     assert isinstance(lib.capabilities, frozenset) and all(isinstance(c, Capability) for c in lib.capabilities)
     assert lib.library_id
-    # All twenty REQUIRED_ROLES, including the seven widget:* roles — a backend that
-    # registers no widget roles must fail here, not three tasks later as a KeyError
-    # on Task 23's dashboard.
+    # All twenty-three REQUIRED_ROLES, including the seven text widget:* roles and the
+    # three Sources roles — a backend that registers no widget roles must fail here,
+    # not three tasks later as a KeyError on Task 23's dashboard.
     for role in REQUIRED_ROLES:
         assert lib.roles.get(role), role
 

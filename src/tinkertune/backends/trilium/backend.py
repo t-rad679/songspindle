@@ -16,6 +16,7 @@ from tinkertune.core.links import normalize_url
 from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
                                   SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
+from tinkertune.core import sources as SRC
 from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError, UsageError
 
 
@@ -100,8 +101,11 @@ class TriliumBackend(StorageBackend):
     # Roles whose children are themselves structural (worth recursing into) rather
     # than content/config instances (never recursed into — `providers`, `pairs`,
     # `songs`, `albums`, … can hold arbitrarily many real notes, and walking into
-    # them would defeat the whole point of a bounded tree walk).
-    _RECURSE_ROLES = frozenset({"config", "templates"})
+    # them would defeat the whole point of a bounded tree walk). The Sources render
+    # note and its view child are structural too (design 2026-10-20 §6.2): the view
+    # and script notes live two levels down and must be found by the walk, at the
+    # cost of two extra `get_note` calls per command.
+    _RECURSE_ROLES = frozenset({"config", "templates", SRC.SOURCES_ROLE, SRC.SOURCES_VIEW_ROLE})
 
     def _load_roles(self, lib: dict) -> dict[str, str]:
         """Fix round 2, finding 2: a structural walk of the library's own tree via

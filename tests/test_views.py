@@ -189,3 +189,84 @@ def test_sources_script_is_a_shipped_file_that_touches_only_the_container_api():
     for forbidden in ("api.searchForNotes", "api.runOnBackend", "require(", "import "):
         assert forbidden not in text, f"the dashboard touches no API but api.$container (§4): {forbidden}"
     assert "navigator.clipboard" in text and "execCommand" in text, "§5.3: clipboard with the execCommand fallback"
+
+
+def _fresh():
+    etapi = FakeEtapi()
+    parent, _ = etapi.create_note("root", "P", "text")
+    b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
+    return etapi, b, b.setup(LibrarySpec("L", parent["noteId"]))
+
+
+def test_setup_creates_the_sources_render_note_its_view_and_its_script():
+    from tinkertune.backends.interface import REQUIRED_ROLES
+    from tinkertune.backends.trilium import schema as S
+    from tinkertune.core import sources as SRC
+    from tinkertune.core.render import sources_dashboard_html
+    etapi, b, lib = _fresh()
+    for role in SRC.SOURCES_ROLES:
+        assert role in REQUIRED_ROLES and lib.roles[role]
+    src, view, script = (etapi.get_note(lib.roles[r]) for r in SRC.SOURCES_ROLES)
+    assert src["title"] == "Sources" and src["type"] == "render" and src["parentNoteIds"] == [lib.library_id]
+    assert view["title"] == "Sources view" and view["type"] == "code" and view["mime"] == "text/html" and view["parentNoteIds"] == [src["noteId"]]
+    assert script["title"] == "Sources script" and script["type"] == "code" and script["mime"] == SRC.SOURCES_SCRIPT_MIME
+    assert script["parentNoteIds"] == [view["noteId"]], "the help's hard requirement: a direct child of the HTML note"
+    owned = lambda n: {(a["type"], a["name"], a["value"]) for a in n["attributes"] if a["noteId"] == n["noteId"]}
+    assert ("relation", "renderNote", view["noteId"]) in owned(src)
+    assert {("label", "tinkertuneSystem", ""), ("label", "archived", "")} <= owned(view) and {("label", "tinkertuneSystem", ""), ("label", "archived", "")} <= owned(script)
+    assert ("label", "archived", "") not in owned(src), "only Sources is visible in the tree"
+    assert etapi.get_content(view["noteId"]) == sources_dashboard_html([], [], {})
+    assert etapi.get_content(script["noteId"]) == S.sources_script(), "the note is the shipped file, byte for byte"
+    n = len(etapi.notes)
+    b.setup(LibrarySpec("L", etapi.get_note(lib.library_id)["parentNoteIds"][0]))
+    assert len(etapi.notes) == n and b.refresh_views() == [], "a second setup and a refresh have nothing to do"
+
+
+def test_refresh_creates_the_sources_notes_on_a_library_that_predates_them():
+    from tinkertune.core import sources as SRC
+    etapi, b, lib = _fresh()
+    etapi.delete_note(lib.roles[SRC.SOURCES_ROLE])                     # cascades to the view and the script
+    b.roles = b._load_roles(etapi.get_note(b.library_id))
+    assert not any(r in b.roles for r in SRC.SOURCES_ROLES)
+    touched = b.refresh_views()
+    assert set(SRC.SOURCES_ROLES) <= set(touched)
+    roles = b._load_roles(etapi.get_note(lib.library_id))
+    assert etapi.get_note(roles[SRC.SOURCES_SCRIPT_ROLE])["parentNoteIds"] == [roles[SRC.SOURCES_VIEW_ROLE]]
+    assert b.refresh_views() == []
+
+
+def test_refresh_repairs_a_deleted_script_a_retyped_note_a_lost_relation_and_a_drifted_script():
+    from tinkertune.backends.trilium import schema as S
+    from tinkertune.core import sources as SRC
+    etapi, b, lib = _fresh()
+    src_id, view_id, script_id = (lib.roles[r] for r in SRC.SOURCES_ROLES)
+    etapi.delete_note(script_id)
+    assert b.refresh_views() == [SRC.SOURCES_SCRIPT_ROLE]
+    new_script = b._load_roles(etapi.get_note(lib.library_id))[SRC.SOURCES_SCRIPT_ROLE]
+    assert new_script != script_id and etapi.get_note(new_script)["parentNoteIds"] == [view_id]
+    etapi.patch_note(src_id, type="text", mime="text/html")
+    assert b.refresh_views() == [SRC.SOURCES_ROLE] and etapi.get_note(src_id)["type"] == "render"
+    for a in [a for a in etapi.get_note(src_id)["attributes"] if a["name"] == "renderNote"]:
+        etapi.delete_attribute(a["attributeId"])
+    assert b.refresh_views() == [SRC.SOURCES_ROLE]
+    assert [a["value"] for a in etapi.get_note(src_id)["attributes"] if a["name"] == "renderNote"] == [view_id]
+    etapi.put_content(new_script, "// stale")
+    assert b.refresh_views() == [SRC.SOURCES_SCRIPT_ROLE] and etapi.get_content(new_script) == S.sources_script()
+    assert b.refresh_views() == []
+
+
+def test_sources_view_is_written_from_the_sourced_songs_links_at_setup_and_refresh():
+    from tinkertune.core.plan import AppendLink, SetStatus
+    from tinkertune.core.records import LIBRARY_REF
+    from tinkertune.core.render import extract_dashboard_data
+    from tinkertune.core import sources as SRC
+    from tests.conformance import suite
+    etapi, b, lib = _fresh()
+    b.apply(suite._seed_plan(), {}, None)
+    link = {"url": "https://apashe.bandcamp.com/album/majesty", "link_kind": "page", "release_scope": "album", "release_title": "Majesty",
+            "source_type": "bandcamp", "trust": 5, "quality": 5, "formats": ["aiff"], "price": "$7", "status": "candidate", "found_at": "search"}
+    rep = b.apply([AppendLink(suite.SONG, link), SetStatus(suite.SONG, "sourced", "agent", {}, "test")], {}, None)
+    assert [r.action for r in rep] == ["updated", "updated"]
+    assert SRC.SOURCES_VIEW_ROLE in b.refresh_views(), "refresh rewrites the view from the current links (plan decision P4)"
+    data = extract_dashboard_data(b.read_system_note(LIBRARY_REF, "Sources view"))
+    assert [r["id"] for r in data["rows"]] == [suite.SONG.identity] and data["bundles"][0]["price"] == "$7"
