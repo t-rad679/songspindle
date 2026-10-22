@@ -70,6 +70,16 @@ def test_parse_price_is_best_effort_and_honest():
     assert parse_price("free") == 0.0 and parse_price("Free") == 0.0
     assert parse_price("unknown") is None and parse_price("") is None and parse_price(None) is None
     assert parse_price("name your price") is None, "no number and not the word free: unknown, never guessed"
+    # Every spelling below is one the owner's real library actually uses (found by
+    # previewing the live data, docs/superpowers/spikes/sources_preview.py). A price with
+    # no number is free when it says free, whatever else it says around it.
+    assert parse_price("free / name your price") == 0.0
+    assert parse_price("free download") == 0.0
+    assert parse_price("name your price (free minimum)") == 0.0
+    assert parse_price("name your price (USD)") is None, "no number, no free: still unknown"
+    assert parse_price(" album") is None
+    assert parse_price("free / name your price (suggested $6)") == 6.0, "a number always beats the word"
+    assert parse_price("freeform jazz") is None, "matched as a whole word, not a substring"
 
 
 def test_seller_domain_folds_case_and_www():

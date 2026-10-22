@@ -34,14 +34,22 @@ ROW_STATUSES = ("sourced", "acquired")            # §4, D3: a bought-but-not-im
 BUNDLE_SCOPES = ("album",)                        # §5.4: the top source is a bundle when its scope is `album`
 _TIERS = ("A", "B", "C", "D")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
-_FREE_WORDS = ("free",)
+# A price with no number in it is free only when it SAYS free. Matched as a whole word
+# so "freeform" is not a price. The owner's real library spells it "free / name your
+# price", "free download" and "name your price (free minimum)" as well as bare "free";
+# all of those have a floor of nothing, so they belong in the free count, not the
+# unknown one. "name your price" with no "free" and no number stays unknown - there is
+# genuinely no price to report, and guessing zero would understate what a purchase costs.
+_FREE = re.compile(r"\bfree\b", re.I)
 
 
 def parse_price(text: Any) -> float | None:
     """Best-effort (§5.1): the first number in the string, or None when there is none.
-    `"$1.50 USD or more (name-your-price)"` → 1.5; `"$0 or more"` → 0.0; the bare word
-    `"free"` → 0.0; `"unknown"`, `""`, None → None. A comma decimal is accepted. Anything
-    unparseable is reported as unknown, never guessed at."""
+    `"$1.50 USD or more (name-your-price)"` → 1.5; `"$0 or more"` → 0.0; a string with no
+    number that says `"free"` anywhere → 0.0; `"unknown"`, `"name your price"`, `""`, None
+    → None. A comma decimal is accepted. A number always wins over the word, so
+    `"free / name your price (suggested $6)"` is 6.0, not 0.0. Anything unparseable is
+    reported as unknown, never guessed at."""
     if text is None:
         return None
     s = str(text).strip()
@@ -50,7 +58,7 @@ def parse_price(text: Any) -> float | None:
     m = _NUMBER.search(s)
     if m:
         return float(m.group(0).replace(",", "."))
-    return 0.0 if s.lower() in _FREE_WORDS else None
+    return 0.0 if _FREE.search(s) else None
 
 
 def seller_domain(url: Any) -> str:
