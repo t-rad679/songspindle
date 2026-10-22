@@ -212,10 +212,16 @@ from the page you actually read:
     on that store, and it is what a page nobody opened looks like.
   - NEVER reuse a --note across two URLs. If one sentence fits two pages, it describes
     neither. Each note describes the one page you read.
-  - Be most careful when the URL carries no words. An opaque id like `/_/default/p/3830140`
-    corroborates nothing, so your note is the only evidence that will ever exist for it; a
-    slug like `/track/footprints-comisar-remix` at least agrees with itself. On an opaque
-    URL the tracklist check above is not optional.
+  - THE WORDS IN A URL ARE NOT EVIDENCE. This was learned the hard way, after the opposite
+    was written here. A store serves its page by the numeric id and ignores the slug
+    completely: `beatport.com/release/vital-signs-remixed/4187062` renders "Bass Mode Pop
+    Punk" by Dj Nastypants, and `.../release/lszee-remixes/4984576` renders "Via d'uscita"
+    by Wave Mc. The slug is text nobody validates - including you, when you assembled it -
+    so a URL that reads exactly right tells you nothing at all. Twelve of the owner's links
+    were wrong this way and every one of them looked corroborated.
+    So: whenever a URL carries a numeric id - `/p/3830140`, `/release/<slug>/4187062`,
+    `/track/<slug>/19799400` - the tracklist check above is mandatory, and the slug counts
+    for nothing when you decide whether you have checked it.
 
 CHECK FOR A RELEASE FIRST. If the track sits on an album/EP/compilation, read that page too
 and record BOTH it and the track page - preference is expressed by order and --note, never
@@ -259,15 +265,26 @@ sweep in step 5, check every URL a wave recorded — it costs one request each:
 ```
 curl -sS -o /tmp/p.html -w 'HTTP %{http_code} final=%{url_effective}\n' -L \
   -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' '<url>'
+grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
 grep -o '<title>[^<]*</title>' /tmp/p.html
 grep -o 'minimum_price[^,]*' /tmp/p.html
-grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
 ```
 
-Confirm four things: the page returns 200; its title names the right artist and track; its
-price matches what was recorded; and **the page is selling the release the link claims** —
-the queued track's title appears in the page's own tracklist, and the recorded
-`--release-title` is the release the page actually offers.
+Confirm four things: the page returns 200; **the queued track's title appears on it**; the
+recorded `--release-title` is the release the page actually offers; and the price matches what
+was recorded.
+
+**The first grep is the one that decides**, and the `<title>` is the weakest of the four. On a
+JavaScript store there may not be a usable title at all — every Beatport page returns
+`<title>Play</title>` — while the tracklist still greps cleanly, because the data the page
+renders from is embedded in it. Measured against the owner's 16 Beatport links, the title check
+was useless on all 16 and the tracklist grep separated the 4 correct links from the 12 wrong
+ones with no ambiguity. A track page has no tracklist; there, grep for the artist instead.
+
+Run `.venv/bin/python tools/price_audit.py --library <id>` to do the price quarter of this in
+bulk: it fetches each page once, compares every recorded price against it, and prints the
+`link amend` or `link reject` command for each disagreement. It does not check the release —
+that part is still the four greps above.
 
 **Which failure you have decides which command fixes it**, and they are not interchangeable:
 
