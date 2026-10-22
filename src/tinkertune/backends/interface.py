@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from tinkertune.core.features import Capability
 from tinkertune.core.plan import Create, Op, OpResult, PlanReport
 from tinkertune.core.records import Record, Ref
+from tinkertune.core.sources import SOURCES_ROLES
 
 
 @dataclass(frozen=True)
@@ -109,11 +110,13 @@ class PlanObserver(Protocol):
         ...
 
 
-# Roles every backend's setup() must register in Library.roles
+# Roles every backend's setup() must register in Library.roles. The three Sources roles
+# (design 2026-10-20 §6.1, D5) follow the `widget:crates` precedent: a library that
+# predates them refuses every command until `setup --refresh-views` creates them.
 REQUIRED_ROLES = ("config", "templates", "providers", "pairs", "tagMappings", "crateRules", "bindings",
                   "songs", "pipeline", "albums", "artists", "sourceContainers", "libraryContainers",
                   "widget:burnDown", "widget:nextUp", "widget:bundles", "widget:lastSync", "widget:validation",
-                  "widget:quickLinks", "widget:crates")
+                  "widget:quickLinks", "widget:crates", *SOURCES_ROLES)
 
 SYSTEM_CHILD_TITLES = ("Sync details", "Links")
 
@@ -204,6 +207,13 @@ class StorageBackend(ABC):
         backend with no notion of labelled roles need not override it, and the default
         of "nothing" means validate simply skips the check for that backend rather than
         raising."""
+        return {}
+
+    def tool_note_shapes(self) -> dict[str, dict[str, Any]]:
+        """Role → `{"type": note type, "mime": mime, "labels": {name: value}, "relations":
+        {name: [target note ids]}}` for every tool-owned note, for `validate`'s Sources
+        widget checks (design 2026-10-20 §7). Not abstract: the default of "nothing"
+        makes validate skip those checks for a backend that has no note shapes to report."""
         return {}
 
     # ── conformance-suite hooks (§14) ──

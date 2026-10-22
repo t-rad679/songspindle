@@ -56,9 +56,13 @@ def test_sync_twice_second_applies_nothing(project):
     assert b.read_system_note(LIBRARY_REF, "Burn-down") == burn_down_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Next up") == next_up_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Bundles") == bundles_html(albums, songs)
-    from tinkertune.core.render import crates_html
+    from tinkertune.core.render import crates_html, extract_dashboard_data, sources_dashboard_html
     assert b.read_system_note(LIBRARY_REF, "Crates") == crates_html(b.list("crate_rule"), b.list("library_container"))
-    before = {t: b.read_system_note(LIBRARY_REF, t) for t in ("Burn-down", "Next up", "Bundles")}
+    links = {s.identity: b.read_links(s).links for s in songs if s.system_children.get("Links")}
+    view = b.read_system_note(LIBRARY_REF, "Sources view")
+    assert view == sources_dashboard_html(songs, albums, links), "sync writes the Sources view from the post-apply records"
+    assert extract_dashboard_data(view)["rows"] == [], "nothing is sourced in this fixture"
+    before = {t: b.read_system_note(LIBRARY_REF, t) for t in ("Burn-down", "Next up", "Bundles", "Sources view")}
     code, out, err = run(["sync"], project)
     assert code == 0, err
     b = _backend(project)
@@ -377,3 +381,23 @@ def test_pair_is_accepted_on_the_sync_subcommand_itself(project):
     assert "whole-library" not in out, "--pair narrows to the one pair"
     code, out, err = run(["--pair", "world-bass", "sync", "--dry-run"], project)
     assert code == 0, f"the root flag must keep working: {err}"
+
+
+def test_sync_puts_a_sourced_song_on_the_sources_dashboard(project):
+    from tinkertune.core.records import LIBRARY_REF
+    from tinkertune.core.render import extract_dashboard_data
+    assert run(["sync"], project)[0] == 0
+    b = _backend(project)
+    song = next(s for s in b.list("song") if s.attributes.get("status") == "missing")
+    code, out, err = run(["link", "add", song.identity, "--url", "https://apashe.bandcamp.com/album/majesty", "--trust", "5", "--quality", "5",
+                          "--release-scope", "album", "--release-title", "Majesty", "--source-type", "bandcamp", "--formats", "aiff,mp3", "--price", "$7",
+                          "--note", "exact duration match"], project)
+    assert code == 0, err
+    assert run(["sync"], project)[0] == 0
+    b = _backend(project)
+    data = extract_dashboard_data(b.read_system_note(LIBRARY_REF, "Sources view"))
+    assert [r["id"] for r in data["rows"]] == [song.identity] and data["rows"][0]["status"] == "sourced"
+    assert data["bundles"][0]["url"] == "https://apashe.bandcamp.com/album/majesty" and data["totals"] == {"shown": 1, "known": 7.0, "free": 0, "unknown": 0}
+    view = b.read_system_note(LIBRARY_REF, "Sources view")
+    assert run(["sync"], project)[0] == 0
+    assert _backend(project).read_system_note(LIBRARY_REF, "Sources view") == view, "unchanged links: byte-identical, so the op reports unchanged"

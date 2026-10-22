@@ -193,6 +193,30 @@ Beware same-name artists: more than one Bandcamp account can carry an artist's n
 belonging to an entirely different musician. Check that the account's other releases fit
 before trusting it.
 
+CONFIRM IT IS THE CORRECT RELEASE. The duration check proves you found *a* recording of the
+track. This one proves the page you are about to record is a page that actually sells it. A
+store search for a remixer's name happily returns a different release the same remixer worked
+on, and that page looks entirely plausible - right artist, right label-ish, right format. So,
+from the page you actually read:
+  - Find THIS TRACK'S TITLE in the page's own tracklist. If it is not there, the page is
+    wrong no matter how well the artists line up. This is the decisive check, and it is the
+    one that catches a page for a different release by the same people.
+  - Read the release title, the label and the catalogue number AS PRINTED on the page, and
+    compare them with the TRACK block's album and label. A difference is not automatically
+    wrong - a single page, a compilation, or a regional edition all differ legitimately - but
+    an unexplained one means keep looking rather than record.
+  - Put that evidence in --note in a form you could not have written WITHOUT opening the page:
+    the release title as printed, the label and catalogue number, and the track's position in
+    the tracklist. "track 4 of 8 on Headway (Remixes), Qualia QEP00010" is evidence.
+    "Store page for the <label> release" is not - it is a sentence that is true of every page
+    on that store, and it is what a page nobody opened looks like.
+  - NEVER reuse a --note across two URLs. If one sentence fits two pages, it describes
+    neither. Each note describes the one page you read.
+  - Be most careful when the URL carries no words. An opaque id like `/_/default/p/3830140`
+    corroborates nothing, so your note is the only evidence that will ever exist for it; a
+    slug like `/track/footprints-comisar-remix` at least agrees with itself. On an opaque
+    URL the tracklist check above is not optional.
+
 CHECK FOR A RELEASE FIRST. If the track sits on an album/EP/compilation, read that page too
 and record BOTH it and the track page - preference is expressed by order and --note, never
 by withholding one. Never prefer a release that is mostly unwanted: a 12-track album at
@@ -237,13 +261,24 @@ curl -sS -o /tmp/p.html -w 'HTTP %{http_code} final=%{url_effective}\n' -L \
   -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' '<url>'
 grep -o '<title>[^<]*</title>' /tmp/p.html
 grep -o 'minimum_price[^,]*' /tmp/p.html
+grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
 ```
 
-Confirm three things: the page returns 200, its title names the right artist and track, and
-its price matches what was recorded. A link that fails any of these gets rejected and the
-track goes back in the queue. This is not a formality — a wave has reported a page on a
-domain the controller had already eliminated by hand, and it was real; the inverse happens
-too.
+Confirm four things: the page returns 200; its title names the right artist and track; its
+price matches what was recorded; and **the page is selling the release the link claims** —
+the queued track's title appears in the page's own tracklist, and the recorded
+`--release-title` is the release the page actually offers. A link that fails any of these gets
+rejected and the track goes back in the queue.
+
+This is not a formality. A wave has reported a page on a domain the controller had already
+eliminated by hand, and it was real; the inverse happens too. Worse, and the reason the
+release check exists: on one store with opaque numeric URLs, two of the three links a wave
+recorded were pages for completely unrelated releases that merely shared a remixer's name —
+one was a different label's single, one a different artist's record entirely. Both carried a
+confident `--note` asserting a release and a label that were not on the page. All three links
+on that store shared the *same* note sentence, which is what gave them away: **a note that
+would fit several pages is a note written from the search results, not from the page.** Grep
+the recorded notes for duplicates across different URLs before trusting a batch.
 
 **A redirect loop is not a dead page.** A label on a custom domain can 301/303 ping-pong with
 its `*.bandcamp.com` origin. Try the request from the other side (the custom domain if the

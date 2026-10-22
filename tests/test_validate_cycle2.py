@@ -238,3 +238,61 @@ def test_the_library_pseudo_container_and_foreign_providers_are_included():
     findings = _container_identity_findings([_c("mixxx:*", "library", "*"),
                                              _c("spotify:p1", "playlist", "p1", provider="spotify", type_="source_container")])
     assert sorted(f.ref for f in findings) == ["library_container mixxx:*", "source_container spotify:p1"]
+
+
+def _shapes(**overrides):
+    from tinkertune.core.render import sources_dashboard_html
+    shapes = {"widget:sources": {"type": "render", "mime": "", "labels": {}, "relations": {"renderNote": ["n-view"]}},
+              "widget:sources:view": {"type": "code", "mime": "text/html", "labels": {}, "relations": {}},
+              "widget:sources:script": {"type": "code", "mime": "application/javascript;env=frontend", "labels": {}, "relations": {}}}
+    for role, patch in overrides.items():
+        shapes[role] = {**shapes[role], **patch}
+    roles = {"widget:sources": "n-src", "widget:sources:view": "n-view", "widget:sources:script": "n-script"}
+    bodies = {"n-view": sources_dashboard_html([], [], {})}
+    return shapes, roles, bodies
+
+
+def _sources_ctx(shapes, roles, bodies, parents=None):
+    ctx = _ctx()
+    ctx.roles_shapes, ctx.roles = shapes, roles
+    ctx.body_reader = bodies.get
+    ctx.parents_reader = lambda n: (parents or {"n-script": {"n-view"}}).get(n, set())
+    return ctx
+
+
+def test_sources_widget_checks_are_silent_on_the_shape_setup_writes():
+    shapes, roles, bodies = _shapes()
+    assert not [f for f in VAL.run_checks(_sources_ctx(shapes, roles, bodies)) if f.check.startswith("sources-widget")]
+
+
+def test_sources_widget_checks_are_skipped_when_the_backend_reports_no_shapes():
+    assert not [f for f in VAL.run_checks(_ctx()) if f.check.startswith("sources-widget")]
+
+
+def test_sources_widget_shape_relation_nesting_and_data_each_warn_and_name_the_remedy():
+    shapes, roles, bodies = _shapes(**{"widget:sources": {"type": "text", "relations": {}},
+                                       "widget:sources:script": {"mime": "application/javascript;env=backend"}})
+    bodies["n-view"] = "<p>hand-edited</p>"
+    findings = VAL.run_checks(_sources_ctx(shapes, roles, bodies, parents={"n-script": {"n-elsewhere"}}))
+    by_check = {}
+    for f in findings:
+        if f.check.startswith("sources-widget"):
+            by_check.setdefault(f.check, []).append(f)
+    assert set(by_check) == {"sources-widget-shape", "sources-widget-relation", "sources-widget-nesting", "sources-widget-data"}
+    assert all(f.severity == "warning" for fs in by_check.values() for f in fs)
+    assert all("setup --refresh-views" in f.message for fs in by_check.values() for f in fs)
+    assert sorted(f.ref for f in by_check["sources-widget-shape"]) == ["widget Sources", "widget Sources script"]
+    assert "n-view" in by_check["sources-widget-relation"][0].message and by_check["sources-widget-relation"][0].ref == "widget Sources"
+    assert by_check["sources-widget-nesting"][0].ref == "widget Sources script"
+    assert "tinkertune sync" in by_check["sources-widget-data"][0].message and by_check["sources-widget-data"][0].ref == "widget Sources view"
+    assert not VAL.blocking([f for fs in by_check.values() for f in fs]), "warnings never exit 4"
+
+
+def test_validate_against_a_fresh_fake_project_reports_no_sources_warnings(tmp_path, monkeypatch):
+    from tests.helpers import fake_project, run
+    import json
+    monkeypatch.setenv("MIXXXLIB_FAKE_STATE", str(tmp_path / "s.json"))
+    root = fake_project(tmp_path)
+    code, out, err = run(["validate", "--json"], root)
+    findings = json.loads(out)["findings"]
+    assert not [f for f in findings if f["check"].startswith("sources-widget")], findings

@@ -368,7 +368,7 @@ example.
 
 ## 11. Spec amendments
 
-**Revision 7** to the TinkerTune Design Spec:
+**Revision 8** to the TinkerTune Design Spec (revision 7, 2026-10-15, retired the interactive-widgets capability):
 
 - **§5.1** — the library note gains an eighth widget, `Sources`, a `render` note with an archived
   HTML code child and that child's archived frontend-script child. Widget count prose updates from

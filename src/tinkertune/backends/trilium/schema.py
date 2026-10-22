@@ -2,8 +2,11 @@
 mark tool-owned notes. Only this package may name a provider's id labels (core/ may not)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from tinkertune.core import values as V
 from tinkertune.backends.trilium import templates as T
+from tinkertune.core import sources as SRC
 
 ROLE_LABEL = "tinkertuneRole"          # on every tool-owned note except templates (a template's labels are inherited)
 TYPE_LABEL = V.TYPE_LABEL              # "tinkertuneType", on templates → inherited by instances
@@ -86,10 +89,24 @@ COLLAPSED_ROLES = ("songs", "albums", "artists", "sourceContainers", "libraryCon
 TEXT_WIDGETS = {"widget:burnDown": "Burn-down", "widget:nextUp": "Next up", "widget:bundles": "Bundles",
                 "widget:lastSync": "Last sync", "widget:validation": "Validation findings", "widget:quickLinks": "Quick links",
                 "widget:crates": "Crates"}
-WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()}
+# Title → role for every library-level note `SetSystemNote(LIBRARY_REF, title, …)` may
+# target. `TEXT_WIDGETS` alone also drives the loop that creates plain text notes with
+# `WIDGET_PLACEHOLDER`, so the Sources view — a code note nested under the render note,
+# not a direct child of the library — joins only this derived lookup (§6.2 point 2).
+WIDGET_TITLE_TO_ROLE = {t: r for r, t in TEXT_WIDGETS.items()} | {SRC.SOURCES_TITLES[SRC.SOURCES_VIEW_ROLE]: SRC.SOURCES_VIEW_ROLE}
 # The first cycle created these three as `render` notes with a `.jsx` child; `refresh`
 # converts them in place and archives the child.
 LEGACY_RENDER_ROLES = ("widget:burnDown", "widget:nextUp", "widget:bundles")
+
+# The Sources dashboard (design 2026-10-20): a `render` note over the vanilla jQuery path
+# (distinct from the JSX path retired above), its archived HTML view child, and that
+# child's archived frontend-script child. The script is a shipped file (D2), the one
+# source `setup` writes and `setup --refresh-views` converges the note back to.
+SOURCES_SCRIPT_PATH = Path(__file__).resolve().parent / "sources.js"
+
+
+def sources_script() -> str:
+    return SOURCES_SCRIPT_PATH.read_text(encoding="utf-8")
 
 
 def template_attributes(type_: str, adapters: tuple[str, ...]) -> list[tuple[str, str, str]]:

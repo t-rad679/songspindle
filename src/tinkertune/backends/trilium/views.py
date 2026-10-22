@@ -6,7 +6,8 @@ from tinkertune.backends.interface import LibrarySpec
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium import templates as T
 from tinkertune.config.titles import canonical_config_titles
-from tinkertune.core.render import bundles_html, burn_down_html, crates_html, next_up_html
+from tinkertune.core import sources as SRC
+from tinkertune.core.render import bundles_html, burn_down_html, crates_html, next_up_html, sources_dashboard_html
 from tinkertune.errors import NoLibraryError
 
 # setup and refresh must create a byte-identical widget note, so the body is written once.
@@ -70,6 +71,32 @@ def _ensure_template(b, roles: dict[str, str], type_: str, adapters: tuple[str, 
     return note["noteId"]
 
 
+def _ensure_sources_widget(b, roles: dict[str, str]) -> list[str]:
+    """The Sources dashboard's three notes (design 2026-10-20 §3): `Sources` (render) →
+    `Sources view` (archived HTML code note, rewritten by `sync`) → `Sources script`
+    (archived frontend-script code note, the shipped file). Creates what is missing,
+    repairs a retyped note, a lost ~renderNote and a drifted script. Returns the roles
+    touched; idempotent, so `setup` and `refresh` both call it."""
+    touched = [r for r in SRC.SOURCES_ROLES if r not in roles]
+    archived = {S.SYSTEM_LABEL: "", "archived": ""}
+    src_id = _ensure_note(b, roles, SRC.SOURCES_ROLE, SRC.SOURCES_TITLES[SRC.SOURCES_ROLE], b.library_id, "render", {S.SYSTEM_LABEL: ""})
+    view_id = _ensure_note(b, roles, SRC.SOURCES_VIEW_ROLE, SRC.SOURCES_TITLES[SRC.SOURCES_VIEW_ROLE], src_id, "code", archived,
+                           content=sources_dashboard_html([], [], {}), mime="text/html")
+    script_id = _ensure_note(b, roles, SRC.SOURCES_SCRIPT_ROLE, SRC.SOURCES_TITLES[SRC.SOURCES_SCRIPT_ROLE], view_id, "code", archived,
+                             content=S.sources_script(), mime=SRC.SOURCES_SCRIPT_MIME)
+    for role, (type_, mime) in SRC.SOURCES_NOTE_SHAPES.items():
+        note = b.c.get_note(roles[role])
+        if note["type"] != type_ or (mime is not None and note["mime"] != mime):
+            b.c.patch_note(roles[role], type=type_, mime=mime or "")
+            touched.append(role)
+    if _ensure_relation(b, b.c.get_note(src_id), "renderNote", view_id):
+        touched.append(SRC.SOURCES_ROLE)
+    if b.c.get_content(script_id) != S.sources_script():
+        b.c.put_content(script_id, S.sources_script())
+        touched.append(SRC.SOURCES_SCRIPT_ROLE)
+    return touched
+
+
 def quick_links_html(roles: dict[str, str]) -> str:
     items = [("songs", "Songs"), ("pipeline", "Pipeline"), ("albums", "Albums"), ("artists", "Artists"),
              ("sourceContainers", "Source Containers"), ("libraryContainers", "Library Containers"), ("config", "TINKERTUNE configuration")]
@@ -80,12 +107,16 @@ def quick_links_html(roles: dict[str, str]) -> str:
 def widget_contents(b, roles: dict[str, str]) -> dict[str, str]:
     """Every widget whose content is derived from the library itself (the remaining
     two, Last sync and Validation findings, carry a run's own report and are written
-    by `core/sync.py`). One `list()` per type, shared across the three."""
+    by `core/sync.py`). One `list()` per type, shared across them. The Sources view
+    reads the Links of the sourced/acquired songs only (design 2026-10-20 §1.1, §4)."""
     songs = b.list("song")
     albums = b.list("album")
+    links = {s.identity: b.read_links(s).links for s in songs
+             if s.attributes.get("status") in SRC.ROW_STATUSES and s.system_children.get("Links")}
     return {"widget:burnDown": burn_down_html(songs), "widget:nextUp": next_up_html(songs),
             "widget:bundles": bundles_html(albums, songs), "widget:quickLinks": quick_links_html(roles),
-            "widget:crates": crates_html(b.list("crate_rule"), b.list("library_container"))}
+            "widget:crates": crates_html(b.list("crate_rule"), b.list("library_container")),
+            SRC.SOURCES_VIEW_ROLE: sources_dashboard_html(songs, albums, links)}
 
 
 def _existing_library_root(b, parent_id: str) -> str | None:
@@ -158,6 +189,7 @@ def setup_library(b, spec: LibrarySpec) -> str:
         _ensure_relation(b, b.c.get_note(roles[coll]), "child:template", roles[f"template:{t}"])
     for role, title in S.TEXT_WIDGETS.items():
         _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content=WIDGET_PLACEHOLDER)
+    _ensure_sources_widget(b, roles)
     b.roles = roles                                   # `b.list()` below resolves collection homes through it
     for role, html in widget_contents(b, roles).items():
         if b.c.get_content(roles[role]) != html:
@@ -192,6 +224,7 @@ def refresh(b) -> list[str]:
         if role not in roles:
             _ensure_note(b, roles, role, title, b.library_id, "text", {S.SYSTEM_LABEL: ""}, content=WIDGET_PLACEHOLDER)
             touched.append(role)
+    touched.extend(_ensure_sources_widget(b, roles))
     roles = b._load_roles(b.c.get_note(b.library_id))
     b.roles = roles
     for role, (title, parent_role, type_, labels) in S.COLLECTION_ROLES.items():

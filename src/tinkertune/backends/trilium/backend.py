@@ -16,6 +16,7 @@ from tinkertune.core.links import normalize_url
 from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
                                   SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
+from tinkertune.core import sources as SRC
 from tinkertune.errors import BackendUnreachable, LockedError, NoLibraryError, UsageError
 
 
@@ -100,8 +101,11 @@ class TriliumBackend(StorageBackend):
     # Roles whose children are themselves structural (worth recursing into) rather
     # than content/config instances (never recursed into — `providers`, `pairs`,
     # `songs`, `albums`, … can hold arbitrarily many real notes, and walking into
-    # them would defeat the whole point of a bounded tree walk).
-    _RECURSE_ROLES = frozenset({"config", "templates"})
+    # them would defeat the whole point of a bounded tree walk). The Sources render
+    # note and its view child are structural too (design 2026-10-20 §6.2): the view
+    # and script notes live two levels down and must be found by the walk, at the
+    # cost of two extra `get_note` calls per command.
+    _RECURSE_ROLES = frozenset({"config", "templates", SRC.SOURCES_ROLE, SRC.SOURCES_VIEW_ROLE})
 
     def _load_roles(self, lib: dict) -> dict[str, str]:
         """Fix round 2, finding 2: a structural walk of the library's own tree via
@@ -535,17 +539,27 @@ class TriliumBackend(StorageBackend):
         else:
             self.c.create_attribute(nid, "label", name, raw_value)
 
-    def tool_note_labels(self) -> dict[str, dict[str, str]]:
-        """Role → {label name: value}, from one `#tinkertuneRole` search (never the
-        structural tree walk `_load_roles` uses — `validate` only needs the labels
-        themselves, not note ids, and has no duplicate-role-detection obligation)."""
-        out: dict[str, dict[str, str]] = {}
+    def tool_note_shapes(self) -> dict[str, dict[str, Any]]:
+        """Role → type, mime, owned labels and owned relations, from one `#tinkertuneRole`
+        search (never the structural tree walk `_load_roles` uses — `validate` needs no
+        duplicate-role detection). Archived notes are included, so the Sources view and
+        script are reported too."""
+        out: dict[str, dict[str, Any]] = {}
         for n in self._search(f"#{S.ROLE_LABEL}", ancestor=self.library_id, fast=True):
-            role = next((a["value"] for a in self._owned(n) if a["name"] == S.ROLE_LABEL and a["type"] == "label"), None)
+            owned = self._owned(n)
+            role = next((a["value"] for a in owned if a["name"] == S.ROLE_LABEL and a["type"] == "label"), None)
             if role is None:
                 continue
-            out[role] = {a["name"]: a["value"] for a in self._owned(n) if a["type"] == "label"}
+            relations: dict[str, list[str]] = {}
+            for a in owned:
+                if a["type"] == "relation":
+                    relations.setdefault(a["name"], []).append(a["value"])
+            out[role] = {"type": n.get("type"), "mime": n.get("mime") or "",
+                         "labels": {a["name"]: a["value"] for a in owned if a["type"] == "label"}, "relations": relations}
         return out
+
+    def tool_note_labels(self) -> dict[str, dict[str, str]]:
+        return {role: shape["labels"] for role, shape in self.tool_note_shapes().items()}
 
     def remove_branch(self, note_id: str, parent_id: str) -> None:
         branches = self.c.get_note(note_id)["parentBranchIds"]
