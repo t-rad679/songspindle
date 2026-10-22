@@ -19,7 +19,7 @@ import subprocess
 
 from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AppendLink, Create, Delete, ReIdentify, RejectLink, SetMemberships, SetStatus,
+from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView, SystemChild)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
 from tinkertune.errors import LockedError, RefusedError
@@ -111,13 +111,15 @@ def check_describe_never_writes_any_op_type(b: StorageBackend):
                            "source_type": "other", "trust": 3, "quality": 3, "formats": ["wav"], "price": "",
                            "status": "candidate", "found_at": "2026-10-09"}),
         RejectLink(SONG, "https://nowhere.example/y", "would-not"),
+        AmendLink(SONG, "https://nowhere.example/y", {"price": "$1"}, "owner", "would-not", "2026-10-22"),
         SetView("songs", {}),
     ]
     rep = b.describe(plan, {})
     assert len(rep) == len(plan)
     # Not just the count: a describe returning the right number of garbage actions
     # would pass `len(rep) == len(plan)` alone.
-    assert [r.action for r in rep] == ["created", "updated", "updated", "updated", "updated", "updated", "refused", "refused"]
+    assert [r.action for r in rep] == ["created", "updated", "updated", "updated", "updated", "updated",
+                                       "refused", "refused", "refused"]
     assert b.find("source_container", other.identity) is None, "describe must not create"
     after = b.find("song", SONG.identity)
     assert after.attributes == before.attributes, "describe must not write attributes"
@@ -280,6 +282,44 @@ def check_links_append_only_and_refusal(b: StorageBackend):
     b.corrupt_links(SONG)                                                        # test hook: writes non-JSON into the Links note
     assert not b.read_links(b.find("song", SONG.identity)).ok
     rep = b.apply([AppendLink(SONG, link)], {}, None)
+    assert rep[0].action == "refused" and "parse" in rep[0].detail
+
+
+def check_link_amend_corrects_a_fact_without_moving_anything(b: StorageBackend):
+    """`AmendLink` is the one op that rewrites an existing link entry (§9.6). Its bounds are
+    what make that safe, so each one is asserted against the real backend: identity fields
+    and `status` are untouched, the old value survives in `amendments`, an amendment that
+    would newly trip a hard rule is refused rather than applied, re-running it is
+    `unchanged` rather than a second history entry, and an unparseable Links note is
+    refused rather than overwritten."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    link = {"url": url, "link_kind": "page", "release_scope": "album", "source_type": "bandcamp", "trust": 5,
+            "quality": 5, "formats": ["aiff"], "price": "$4.99", "status": "candidate", "found_at": "2026-10-09"}
+    assert b.apply([AppendLink(SONG, link)], {}, None)[0].action == "updated"
+
+    rep = b.apply([AmendLink(SONG, url, {"price": "$14.99"}, "owner", "re-read the page", "2026-10-22")], {}, None)
+    assert rep[0].action == "updated" and "$4.99" in rep[0].detail and "$14.99" in rep[0].detail
+    doc = b.read_links(b.find("song", SONG.identity))
+    assert doc.ok and len(doc.links) == 1
+    got = doc.links[0]
+    assert got["price"] == "$14.99"
+    assert (got["url"], got["status"], got["found_at"]) == (url, "candidate", "2026-10-09"), "identity and status are untouched"
+    assert got["amendments"] == [{"at": "2026-10-22", "actor": "owner", "reason": "re-read the page",
+                                 "changes": {"price": ["$4.99", "$14.99"]}}]
+
+    same = b.apply([AmendLink(SONG, url, {"price": "$14.99"}, "owner", "again", "2026-10-23")], {}, None)
+    assert same[0].action == "unchanged"
+    assert len(b.read_links(b.find("song", SONG.identity)).links[0]["amendments"]) == 1, "no second record for no second change"
+
+    bad = b.apply([AmendLink(SONG, url, {"formats": ["flac"]}, "owner", "r", "2026-10-22")], {}, None)
+    assert bad[0].action == "refused" and "link reject" in bad[0].detail
+    assert b.read_links(b.find("song", SONG.identity)).links[0]["formats"] == ["aiff"], "a refusal writes nothing"
+    assert b.apply([AmendLink(SONG, "https://nowhere.example/x", {"price": "$1"}, "owner", "r", "2026-10-22")], {}, None)[0].action == "refused"
+
+    b.corrupt_links(SONG)                                                        # test hook: writes non-JSON into the Links note
+    rep = b.apply([AmendLink(SONG, url, {"price": "$2"}, "owner", "r", "2026-10-22")], {}, None)
     assert rep[0].action == "refused" and "parse" in rep[0].detail
 
 
@@ -869,7 +909,7 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note,
-              check_sources_view_resolves_by_role, check_links_append_only_and_refusal,
+              check_sources_view_resolves_by_role, check_links_append_only_and_refusal, check_link_amend_corrects_a_fact_without_moving_anything,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone,
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,

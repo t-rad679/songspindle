@@ -75,6 +75,27 @@ class RejectLink:
 
 
 @dataclass(frozen=True)
+class AmendLink:
+    """Zone `links`: correct a recorded link's non-identity facts in place (§9.6).
+
+    The ONLY operation that modifies an existing link entry, and it exists because
+    append-only had made a mis-recorded price unfixable: `link add` on a URL already
+    present writes nothing, and the Links note may not be hand-edited, so the only way to
+    correct a price was to reject a page that was right. `core.links.amend_link` decides
+    what may change; `url`, `link_kind`, `status`, `rejected_reason` and `found_at` never
+    can, so no status moves without the state machine, and the old value survives in the
+    entry's own `amendments` list. `today` is carried on the op rather than read from a
+    clock, so a dry run describes exactly what the real run will write.
+    """
+    ref: Ref
+    url: str
+    changes: dict[str, Any]
+    actor: str
+    reason: str
+    today: str
+
+
+@dataclass(frozen=True)
 class SetView:
     name: str
     params: dict[str, Any] = field(default_factory=dict)
@@ -106,10 +127,11 @@ class ReIdentify:
     new_identity: str
 
 
-Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, SetView, Delete, ReIdentify]
+Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, AmendLink,
+           SetView, Delete, ReIdentify]
 
 ZONES = {Create: "creation", SetSystemAttributes: "system", SetMemberships: "system", SetSystemNote: "system note",
-         SetStatus: "transition", AppendLink: "links", RejectLink: "links", SetView: "views", Delete: "deletion",
+         SetStatus: "transition", AppendLink: "links", RejectLink: "links", AmendLink: "links", SetView: "views", Delete: "deletion",
          ReIdentify: "identity"}
 
 ACTIONS = ("created", "updated", "unchanged", "refused", "existing", "deleted")
@@ -163,6 +185,8 @@ def _what(r: OpResult) -> str:
         return f"link {op.link.get('url')}" + (f"  {r.detail}" if r.detail else "")
     if isinstance(op, RejectLink):
         return f"reject {op.url}" + (f"  {r.detail}" if r.detail else "")
+    if isinstance(op, AmendLink):
+        return f"amend {op.url} ({op.actor}: {op.reason})" + (f"  {r.detail}" if r.detail else "")
     if isinstance(op, Delete):
         return (op.reason or "delete") + (f"  {r.detail}" if r.detail else "")
     return r.detail

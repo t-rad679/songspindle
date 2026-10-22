@@ -1,4 +1,5 @@
-from tinkertune.core.links import classify, is_direct_file_url, merge_links, normalize_url, validate_link
+from tinkertune.core.links import (KEY_ORDER, amend_link, classify, is_direct_file_url, merge_links, normalize_url,
+                                   validate_link)
 
 
 def good(**over):
@@ -55,3 +56,76 @@ def test_merge_is_append_only_and_preserves_rejections():
     assert len(merged) == 2
     assert merged[0]["status"] == "rejected" and merged[0]["rejected_reason"] == "dead page"
     assert appended == ["https://beatport.com/track/majesty/1"]
+
+
+# ── amend (§9.6): correcting a recorded fact without rejecting a correct page ──
+
+def test_amendable_and_identity_fields_are_disjoint_and_cover_the_entry():
+    from tinkertune.core.links import AMENDABLE, IDENTITY_FIELDS, KEY_ORDER
+    assert not set(AMENDABLE) & set(IDENTITY_FIELDS)
+    assert set(AMENDABLE) | set(IDENTITY_FIELDS) == set(KEY_ORDER), "every field is one or the other, deliberately"
+
+
+def test_amend_corrects_a_field_and_records_what_it_changed():
+    l = classify(good(price="$4.99"))
+    out, diff, errs = amend_link(l, {"price": "$14.99"}, actor="owner", reason="re-read from the page", today="2026-10-22")
+    assert errs == []
+    assert out["price"] == "$14.99" and diff == {"price": ("$4.99", "$14.99")}
+    assert out["url"] == l["url"] and out["status"] == "candidate", "identity and status are untouched"
+    assert out["amendments"] == [{"at": "2026-10-22", "actor": "owner", "reason": "re-read from the page",
+                                 "changes": {"price": ["$4.99", "$14.99"]}}]
+    assert validate_link(out) == []
+    assert [k for k in out if k in KEY_ORDER] == [k for k in KEY_ORDER if k in out], "the canonical key order survives"
+    assert list(out)[-1] == "amendments", "the history rides at the end, after every declared field"
+
+
+def test_amend_accumulates_rather_than_replacing_its_own_history():
+    l = classify(good(price="$1"))
+    once, _, _ = amend_link(l, {"price": "$11"}, actor="owner", reason="first", today="2026-10-22")
+    twice, diff, errs = amend_link(once, {"note": "sale ended"}, actor="agent", reason="second", today="2026-10-23")
+    assert errs == [] and diff == {"note": ("", "sale ended")}
+    assert [a["reason"] for a in twice["amendments"]] == ["first", "second"], "an amendment never erases an earlier one"
+
+
+def test_amend_is_idempotent_and_reports_no_change():
+    l = classify(good(price="$7", formats=["aiff", "wav", "mp3"]))
+    out, diff, errs = amend_link(l, {"price": "$7", "formats": ["AIFF", "WAV", "MP3"]}, actor="owner", reason="x", today="2026-10-22")
+    assert errs == [] and diff == {}, "formats compare case-folded, so this asks for nothing"
+    assert out == l and "amendments" not in out, "nothing changed, so nothing is recorded"
+
+
+def test_amend_refuses_an_identity_field_and_an_unknown_one():
+    l = classify(good())
+    for bad_change in ({"url": "https://elsewhere.example/x"}, {"status": "rejected"}, {"found_at": "search"},
+                       {"rejected_reason": "nope"}, {"link_kind": "file"}, {"colour": "blue"}):
+        _, _, errs = amend_link(l, bad_change, actor="owner", reason="r", today="2026-10-22")
+        assert errs, f"{bad_change} should not be amendable"
+    assert "link reject" in " ".join(amend_link(l, {"status": "rejected"}, actor="owner", reason="r", today="x")[2])
+
+
+def test_amend_refuses_to_drive_a_candidate_through_a_hard_rule():
+    """A hard rule is `link reject`'s business (§10). An amend that silently flipped a
+    link to `rejected` would make the status change without the state machine's
+    `sourced → missing` edge ever being considered."""
+    l = classify(good())
+    _, _, errs = amend_link(l, {"formats": ["flac"]}, actor="owner", reason="r", today="2026-10-22")
+    assert errs and "link reject" in " ".join(errs) and "FLAC" in " ".join(errs)
+    _, _, errs = amend_link(l, {"trust": 1}, actor="owner", reason="r", today="2026-10-22")
+    assert errs and "link reject" in " ".join(errs)
+    # An ALREADY rejected link may still have its facts corrected: it is not going anywhere.
+    rejected = classify(good(formats=["flac"]))
+    out, diff, errs = amend_link(rejected, {"price": "$9"}, actor="owner", reason="r", today="2026-10-22")
+    assert errs == [] and diff == {"price": ("$7", "$9")} and out["status"] == "rejected"
+
+
+def test_amend_reports_a_malformed_value_as_an_error_not_a_write():
+    l = classify(good())
+    for bad_change in ({"trust": 9}, {"quality": "five"}, {"release_scope": "ep"}, {"formats": "aiff"}):
+        _, _, errs = amend_link(l, bad_change, actor="owner", reason="r", today="2026-10-22")
+        assert errs, f"{bad_change} should be an error"
+
+
+def test_amend_needs_a_reason_and_a_known_actor():
+    l = classify(good())
+    assert amend_link(l, {"price": "$1"}, actor="owner", reason="  ", today="x")[2], "a silent data change is the thing this prevents"
+    assert amend_link(l, {"price": "$1"}, actor="nobody", reason="r", today="x")[2]

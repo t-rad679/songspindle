@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from tinkertune.core.state_machine import ACTORS
+
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a", ".ogg", ".opus", ".alac", ".zip")
 CDJ_FORMATS = ("aiff", "aif", "wav", "mp3")
 LINK_STATUSES = ("candidate", "rejected", "used")
@@ -22,6 +24,18 @@ DEFAULTS: dict[str, Any] = {
 }
 KEY_ORDER = ("url", "link_kind", "release_scope", "release_title", "covers_isrcs", "source_type", "trust", "quality",
              "formats", "price", "status", "rejected_reason", "found_at", "note")
+# What `link amend` may and may not touch. The split is the whole design of the command:
+# `url` IS the identity a link is found and deduplicated by, `link_kind` is always "page"
+# (§10.3), `status`/`rejected_reason` belong to `add` and `reject` so that no status ever
+# changes without the state machine seeing it, and `found_at` records how the link was
+# found once and is not a fact that can be re-read later. Everything else is a claim about
+# the page that research can simply get wrong.
+IDENTITY_FIELDS = ("url", "link_kind", "status", "rejected_reason", "found_at")
+AMENDABLE = ("release_scope", "release_title", "covers_isrcs", "source_type", "trust", "quality", "formats", "price", "note")
+# An error carrying this prefix is a well-formed request the tool DECLINES (§10 exit 8),
+# not a malformed one (exit 2). The distinction is the caller's to make and it must not be
+# made by reading the prose, so it is marked.
+REFUSAL = "refused: "
 
 
 def normalize_url(url: str) -> str:
@@ -37,23 +51,99 @@ def is_direct_file_url(url: str) -> bool:
     return any(path.endswith(ext) for ext in AUDIO_EXTENSIONS)
 
 
+def hard_rule_rejection(link: dict[str, Any]) -> str:
+    """The reason §10's hard rules would reject this link, or `""` when none of them fires.
+    One definition, read by `classify` when a link is first recorded and by `amend_link` to
+    refuse an edit that would newly trip a rule."""
+    if is_direct_file_url(str(link.get("url") or "")):
+        return "direct file link — no source page"
+    formats = [str(f).lower() for f in (link.get("formats") or [])]
+    if formats and not any(f in CDJ_FORMATS for f in formats):
+        return "FLAC only — not CDJ-playable" if formats == ["flac"] else (
+            f"no CDJ-playable format ({', '.join(formats)}) — need AIFF/WAV/MP3")
+    if int(link.get("trust") or 0) <= 1:
+        return "trust 1 — likely scam or malware"
+    return ""
+
+
+def _ordered(link: dict[str, Any]) -> dict[str, Any]:
+    return {k: link[k] for k in KEY_ORDER if k in link} | {k: v for k, v in link.items() if k not in KEY_ORDER}
+
+
 def classify(link: dict[str, Any]) -> dict[str, Any]:
     """Apply the hard rules of §10: file URLs and FLAC-only sources become rejected."""
     out = {**DEFAULTS, **{k: v for k, v in link.items() if v is not None}}
     out["link_kind"] = "page"
-    formats = [str(f).lower() for f in (out.get("formats") or [])]
-    out["formats"] = formats
-    if is_direct_file_url(out["url"]):
+    out["formats"] = [str(f).lower() for f in (out.get("formats") or [])]
+    reason = hard_rule_rejection(out)
+    if reason:
         out["status"] = "rejected"
-        out["rejected_reason"] = "direct file link — no source page"
-    elif formats and not any(f in CDJ_FORMATS for f in formats):
-        out["status"] = "rejected"
-        out["rejected_reason"] = "FLAC only — not CDJ-playable" if formats == ["flac"] else (
-            f"no CDJ-playable format ({', '.join(formats)}) — need AIFF/WAV/MP3")
-    elif int(out.get("trust") or 0) <= 1:
-        out["status"] = "rejected"
-        out["rejected_reason"] = out.get("rejected_reason") or "trust 1 — likely scam or malware"
-    return {k: out[k] for k in KEY_ORDER if k in out} | {k: v for k, v in out.items() if k not in KEY_ORDER}
+        out["rejected_reason"] = out.get("rejected_reason") or reason
+    return _ordered(out)
+
+
+def amend_link(link: dict[str, Any], changes: dict[str, Any], *, actor: str, reason: str,
+               today: str) -> tuple[dict[str, Any], dict[str, tuple[Any, Any]], list[str]]:
+    """Correct recorded facts about a link that is already in the Links note (§9.6).
+
+    Returns `(amended, diff, errors)`. `errors` non-empty means nothing may be written —
+    the caller refuses and reports; `diff` empty with no errors means the entry already
+    reads as asked and must be left alone (the compare-before-write contract). Otherwise
+    `amended` is the new entry, with an `amendments` record appended so the old value and
+    the stated reason both survive: append-only is about not losing history, and an
+    unexplained overwrite loses exactly that.
+
+    Why this exists: `link add` on a URL already recorded reports "link already recorded"
+    and writes nothing, and the Links note may not be hand-edited, so correcting a
+    mis-recorded price meant REJECTING a page that was perfectly correct. Four prices in
+    the owner's library had a dropped leading digit ($14.99 recorded as $4.99) and there
+    was no honest way to fix any of them.
+    """
+    errors: list[str] = []
+    if actor not in ACTORS:
+        errors.append(f"actor must be one of {', '.join(ACTORS)}, got {actor!r}")
+    if not str(reason or "").strip():
+        errors.append("an amendment needs a reason: a data change nobody explained is the thing this command exists to avoid")
+    for k in changes:
+        if k in IDENTITY_FIELDS:
+            errors.append(f"{k!r} identifies the link and is never amended" + (
+                "; use `link reject` to change a status" if k in ("status", "rejected_reason") else ""))
+        elif k not in AMENDABLE:
+            errors.append(f"{k!r} is not a link field; amendable fields are {', '.join(AMENDABLE)}")
+    if errors:
+        return link, {}, errors
+
+    wanted = dict(changes)
+    if "formats" in wanted:
+        if not isinstance(wanted["formats"], list):
+            return link, {}, ["formats must be a list"]
+        wanted["formats"] = [str(f).lower() for f in wanted["formats"]]
+    if "covers_isrcs" in wanted:
+        if not isinstance(wanted["covers_isrcs"], list):
+            return link, {}, ["covers_isrcs must be a list"]
+        wanted["covers_isrcs"] = [str(i) for i in wanted["covers_isrcs"]]
+
+    diff = {k: (link.get(k, DEFAULTS.get(k)), v) for k, v in wanted.items() if link.get(k, DEFAULTS.get(k)) != v}
+    if not diff:
+        return link, {}, []
+
+    amended = _ordered({**link, **wanted})
+    # A hard rule is `link reject`'s business. Letting an amend trip one would change the
+    # link's status - and so, downstream, the song's - without the state machine ever
+    # seeing the `sourced → missing` edge it guards. An already-rejected link is exempt:
+    # its facts can still be wrong, and correcting them moves it nowhere.
+    if link.get("status") != "rejected":
+        tripped = hard_rule_rejection(amended)
+        if tripped:
+            return link, {}, [f"{REFUSAL}that amendment would make this link rejectable ({tripped}); use `link reject` instead"]
+    errs = validate_link(amended)
+    if errs:
+        return link, {}, errs
+
+    amended["amendments"] = [*(link.get("amendments") or []),
+                             {"at": today, "actor": actor, "reason": str(reason).strip(),
+                              "changes": {k: [old, new] for k, (old, new) in diff.items()}}]
+    return amended, diff, []
 
 
 def validate_link(link: dict[str, Any]) -> list[str]:
@@ -101,3 +191,29 @@ def merge_links(existing: list[dict[str, Any]], incoming: list[dict[str, Any]]) 
         out.append(link)
         appended.append(key)
     return out, appended
+
+
+def apply_amendment(links: list[dict[str, Any]], url: str, changes: dict[str, Any], *, actor: str, reason: str,
+                    today: str) -> tuple[bool, str, str]:
+    """Amend every entry in `links` matching `url`, in place. Returns
+    `(changed, detail, error)`: a non-empty `error` means nothing was touched and the
+    backend must refuse; `changed` False with no error means the entries already read as
+    asked, which is `unchanged` rather than a write (compare-before-write, §4.2).
+
+    Shared by both backends so the rule has one definition. Takes plain fields rather than
+    the `AmendLink` op because `core/plan.py` already reaches this module transitively.
+    """
+    key = normalize_url(url)
+    hits = [i for i, l in enumerate(links) if isinstance(l, dict) and normalize_url(str(l.get("url", ""))) == key]
+    if not hits:
+        return False, "", f"no link with url {url}"
+    changed, details = False, []
+    for i in hits:
+        amended, diff, errs = amend_link(links[i], changes, actor=actor, reason=reason, today=today)
+        if errs:
+            return False, "", "; ".join(errs)
+        if diff:
+            links[i] = amended
+            changed = True
+            details.append(", ".join(f"{k}: {old!r} → {new!r}" for k, (old, new) in diff.items()))
+    return changed, "; ".join(details) if changed else "already reads as asked", ""

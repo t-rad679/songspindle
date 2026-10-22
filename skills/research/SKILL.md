@@ -267,8 +267,22 @@ grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does n
 Confirm four things: the page returns 200; its title names the right artist and track; its
 price matches what was recorded; and **the page is selling the release the link claims** —
 the queued track's title appears in the page's own tracklist, and the recorded
-`--release-title` is the release the page actually offers. A link that fails any of these gets
-rejected and the track goes back in the queue.
+`--release-title` is the release the page actually offers.
+
+**Which failure you have decides which command fixes it**, and they are not interchangeable:
+
+- The page is *wrong* — a dead URL, or a different release than the link claims. `tinkertune
+  link reject <identity> --url … --reason …`, and the track goes back in the queue.
+- The page is *right* but something recorded about it is wrong — a misread price, a format
+  list, a `--release-title` copied from the search results, a note asserting more than the
+  page says. `tinkertune link amend <identity> --url … --price … --reason …`. The old value
+  and the reason are both kept in the entry, `status` never moves, and the correct page stays
+  recorded. Before this command existed the only way to change a price was to reject a page
+  that was perfectly good, so prices quietly stayed wrong: four in the owner's library had a
+  dropped leading digit ($14.99 recorded as $4.99), which skewed the dashboard's cost-per-
+  track ranking by up to 11×. Check the digits, not just the cents.
+
+`link amend` is the controller's, not a subagent's — a wave still writes with `link add` only.
 
 This is not a formality. A wave has reported a page on a domain the controller had already
 eliminated by hand, and it was real; the inverse happens too. Worse, and the reason the

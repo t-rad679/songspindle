@@ -1,4 +1,4 @@
-"""`tinkertune link add|reject|list` (§9.6/§10): record where a song can be bought.
+"""`tinkertune link add|reject|amend|list` (§9.6/§10): record where a song can be bought.
 
 Links are download *pages*, never files — `classify()` applies the hard rules (a
 direct file URL, or a FLAC-only offer, is recorded `rejected` on sight, never
@@ -6,6 +6,10 @@ discarded) before anything is written. `add` advances `missing → sourced` the
 moment it records the first candidate link; `reject` returns `sourced → missing`
 once every link has been rejected. Both go through `state_machine.transition`
 for the guard, never decide the edge themselves.
+
+`amend` is the one command that writes over a link already recorded, and it is bounded so
+that doing so cannot move a song: it refuses every identity field, refuses `status`, and
+refuses any change that would newly trip a hard rule. See `core.links.amend_link`.
 """
 from __future__ import annotations
 
@@ -16,8 +20,8 @@ import typer
 
 from tinkertune.cli._context import open_session
 from tinkertune.cli._notes import resolve_song
-from tinkertune.core.links import classify, normalize_url, validate_link
-from tinkertune.core.plan import AppendLink, RejectLink, SetStatus, describe_line
+from tinkertune.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, validate_link
+from tinkertune.core.plan import AmendLink, AppendLink, RejectLink, SetStatus, describe_line
 from tinkertune.core.state_machine import ACTORS, IllegalTransition, transition as sm_transition
 from tinkertune.errors import RefusedError, UsageError
 
@@ -223,6 +227,86 @@ def reject(
         typer.echo(f"{ref.identity}: sourced → missing ({actor}: link reject)")
     elif skip_reason is not None:
         typer.echo(f"{ref.identity}: link rejected; follow-up transition to missing skipped ({skip_reason})")
+
+
+@link_app.command("amend")
+def amend(
+    ctx: typer.Context,
+    note: str = typer.Argument(..., help="a note id, isrc:<ISRC>, a bare ISRC, or <provider>:<id>"),
+    url: str = typer.Option(..., "--url", help="the link to correct; never changed itself"),
+    reason: str = typer.Option(..., "--reason", help="why, recorded in the entry alongside the old value"),
+    actor: str = typer.Option("owner", "--actor", help="owner|agent"),
+    price: str | None = typer.Option(None, "--price"),
+    formats: str | None = typer.Option(None, "--formats", help="comma-separated, e.g. aiff,mp3"),
+    note_text: str | None = typer.Option(None, "--note"),
+    release_title: str | None = typer.Option(None, "--release-title"),
+    covers_isrcs: str | None = typer.Option(None, "--covers-isrcs"),
+    release_scope: str | None = typer.Option(None, "--release-scope"),
+    source_type: str | None = typer.Option(None, "--source-type"),
+    trust: int | None = typer.Option(None, "--trust"),
+    quality: int | None = typer.Option(None, "--quality"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Correct what was recorded about a link, without rejecting a page that is right.
+
+    `link add` on a URL already present writes nothing ("link already recorded") and the
+    Links note may not be hand-edited, so a mis-recorded price used to be unfixable except
+    by rejecting a correct page. The old value and this `--reason` are both kept in the
+    entry's `amendments` list; `url`, `status` and `found_at` are never touched.
+    """
+    changes: dict[str, object] = {}
+    for key, value in (("price", price), ("note", note_text), ("release_title", release_title),
+                       ("release_scope", release_scope), ("source_type", source_type),
+                       ("trust", trust), ("quality", quality)):
+        if value is not None:
+            changes[key] = value
+    if formats is not None:
+        changes["formats"] = _csv(formats) or []
+    if covers_isrcs is not None:
+        changes["covers_isrcs"] = _csv(covers_isrcs) or []
+    if not changes:
+        raise UsageError(f"link amend needs at least one field to change; amendable fields are {', '.join(AMENDABLE)}")
+
+    s = open_session(ctx, writing=True)
+    with s.locked():
+        record = resolve_song(s, note)
+        ref = record.ref
+        doc = s.backend.read_links(record)
+        if not doc.ok:
+            raise RefusedError(doc.error or "Links note does not parse")
+
+        key = normalize_url(url)
+        current = next((l for l in doc.links if isinstance(l, dict) and normalize_url(str(l.get("url", ""))) == key), None)
+        if current is None:
+            raise RefusedError(f"no link with url {url}")
+
+        # Decided here as well as in the backend, for the exit code: a malformed flag VALUE
+        # is a usage mistake (exit 2) and a well-formed amendment the tool declines is a
+        # refusal (exit 8), and only the caller can tell those apart. The backend re-runs
+        # the same rule regardless — it is the trust boundary, not this.
+        _, diff, errs = amend_link(current, changes, actor=actor, reason=reason, today=date.today().isoformat())
+        if errs:
+            if any(e.startswith(REFUSAL) for e in errs):
+                raise RefusedError("; ".join(e.removeprefix(REFUSAL) for e in errs))
+            raise UsageError("; ".join(errs))
+        if not diff:
+            typer.echo(f"{ref.identity}: link already reads as asked; nothing to amend")
+            return
+
+        plan = [AmendLink(ref, url, changes, actor, reason, date.today().isoformat())]
+        if dry_run:
+            _print_plan(s, plan)
+            return
+        report = s.backend.apply(plan, {}, None)
+
+    result = report[0]
+    if result.action == "refused":
+        raise RefusedError(result.detail)
+    if result.action == "unchanged":
+        typer.echo(f"{ref.identity}: link already reads as asked; nothing to amend")
+        return
+    typer.echo(f"{ref.identity}: link amended — {result.detail}")
+    typer.echo("run `tinkertune sync` to rebuild the Sources dashboard from the corrected link")
 
 
 @link_app.command("list")

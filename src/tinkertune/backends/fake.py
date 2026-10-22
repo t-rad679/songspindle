@@ -14,7 +14,7 @@ from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, 
 from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
+from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
                                   SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.core import sources as SRC
@@ -422,6 +422,8 @@ class FakeBackend(StorageBackend):
                 r = self._append_link(op, known)
             elif isinstance(op, RejectLink):
                 r = self._reject_link(op, known)
+            elif isinstance(op, AmendLink):
+                r = self._amend_link(op, known)
             elif isinstance(op, Delete):
                 r = self._delete(op, known)
             elif isinstance(op, ReIdentify):
@@ -749,6 +751,20 @@ class FakeBackend(StorageBackend):
         c.content = json.dumps(data, indent=2, ensure_ascii=False)
         self.op_count += 1
         return OpResult(op, "updated", c.note_id, "")
+
+    def _amend_link(self, op: AmendLink, known: dict[Ref, str]) -> OpResult:
+        from tinkertune.core.links import apply_amendment
+        c, data, err = self._links_note(op.ref, known)
+        if data is None:
+            return OpResult(op, "refused", c.note_id if c else None, err)
+        ok, detail, bad = apply_amendment(data["links"], op.url, op.changes, actor=op.actor, reason=op.reason, today=op.today)
+        if bad:
+            return OpResult(op, "refused", c.note_id, bad)
+        if not ok:
+            return OpResult(op, "unchanged", c.note_id, detail)
+        c.content = json.dumps(data, indent=2, ensure_ascii=False)
+        self.op_count += 1
+        return OpResult(op, "updated", c.note_id, detail)
 
     def _forget(self, note_id: str) -> None:
         n = self.notes.pop(note_id)

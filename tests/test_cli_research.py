@@ -263,3 +263,55 @@ def test_note_resolution_forms(synced):
     track_id = song.attributes["spotifyTrackId"][0]
     code, out, _ = run(["link", "list", f"spotify:{track_id}"], synced)
     assert code == 0 and song.identity in out, out
+
+
+def _sourced(root):
+    """A song with one candidate link recorded, at the price the research stage wrote."""
+    b = _b(root)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    assert run(["link", "add", song.identity, "--url", "https://apashe.bandcamp.com/album/majesty", "--trust", "5",
+                "--quality", "5", "--release-scope", "album", "--source-type", "bandcamp", "--formats", "aiff,mp3",
+                "--price", "$4.99", "--note", "Official."], root)[0] == 0
+    return song.identity
+
+
+def test_link_amend_corrects_a_price_without_rejecting_a_correct_page(synced):
+    """The incident this command exists for: four Bandcamp prices in the owner's library
+    had a dropped leading digit, and the only way to change one was to reject a page that
+    was right."""
+    sid = _sourced(synced)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    args = ["link", "amend", sid, "--url", url, "--price", "$14.99", "--reason", "re-read from the page"]
+
+    code, out, err = run([*args, "--dry-run"], synced)
+    assert code == 0 and "[dry-run]" in out and "amend" in out, err
+    assert _b(synced).read_links(_b(synced).find("song", sid)).links[0]["price"] == "$4.99", "a dry run writes nothing"
+
+    code, out, err = run(args, synced)
+    assert code == 0, err
+    assert "$4.99" in out and "$14.99" in out, "the report names the old value as well as the new one"
+    after = _b(synced).find("song", sid)
+    link = _b(synced).read_links(after).links[0]
+    assert link["price"] == "$14.99"
+    assert link["status"] == "candidate" and after.attributes["status"] == "sourced", "nothing moved"
+    assert link["amendments"][0]["reason"] == "re-read from the page" and link["amendments"][0]["actor"] == "owner"
+    assert link["amendments"][0]["changes"] == {"price": ["$4.99", "$14.99"]}
+    assert run(["validate"], synced)[0] == 0
+
+    code, out, _ = run(args, synced)
+    assert code == 0 and "nothing to amend" in out, "idempotent: a second run is not a second amendment"
+    assert len(_b(synced).read_links(_b(synced).find("song", sid)).links[0]["amendments"]) == 1
+
+
+def test_link_amend_refuses_identity_fields_an_unknown_link_and_a_hard_rule(synced):
+    sid = _sourced(synced)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    assert run(["link", "amend", sid, "--url", "https://nowhere.example/x", "--price", "$1", "--reason", "r"], synced)[0] == 8
+    # No amendable flag at all is a usage mistake, and so is a bad flag VALUE.
+    assert run(["link", "amend", sid, "--url", url, "--reason", "r"], synced)[0] == 2
+    assert run(["link", "amend", sid, "--url", url, "--trust", "9", "--reason", "r"], synced)[0] == 2
+    assert run(["link", "amend", sid, "--url", url, "--release-scope", "ep", "--reason", "r"], synced)[0] == 2
+    # A well-formed amendment the tool declines is exit 8, and it names the right command.
+    code, out, err = run(["link", "amend", sid, "--url", url, "--formats", "flac", "--reason", "r"], synced)
+    assert code == 8 and "link reject" in (out + err)
+    assert _b(synced).read_links(_b(synced).find("song", sid)).links[0]["formats"] == ["aiff", "mp3"], "refused means untouched"
