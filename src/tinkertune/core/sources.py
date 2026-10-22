@@ -109,6 +109,18 @@ def parse_currency(text: Any) -> str:
     return best[2] if best else ""
 
 
+def price_is_soft(text: Any) -> bool:
+    """True when a price string presents its number as a floor, a suggestion or a
+    name-your-price hint rather than as what the page charges.
+
+    Deliberately independent of currency, which is what separates it from `_price_firm`:
+    that one also asks whether the figure is one this library's arithmetic may use, so a
+    perfectly firm yen quote is not "firm" to it. Auditing a record against its page cares
+    only about the first question.
+    """
+    return bool(_SOFT.search(str(text or "")))
+
+
 def _price_parts(text: Any) -> tuple[str, float | None, bool]:
     """`(currency, value, firm)` for one price string. `value` is the figure this library's
     arithmetic may use — `None` when the string carries no number OR when it is quoted in a
@@ -121,7 +133,7 @@ def _price_parts(text: Any) -> tuple[str, float | None, bool]:
         return currency, None, False
     if amount and currency not in ("", BASE_CURRENCY):
         return currency, None, False
-    return currency, amount, not _SOFT.search(str(text))
+    return currency, amount, not price_is_soft(text)
 
 
 def parse_price(text: Any) -> float | None:

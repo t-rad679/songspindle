@@ -313,8 +313,18 @@ src/tinkertune/
 skills/           setup, fetch, sync, validate, status, research, import (SKILL.md each)
 .claude-plugin/   plugin.json, marketplace.json
 tests/            fixtures/ (trimmed real snapshots, a fake-backend library, a 500-song timing fixture), conformance/ (backend suite)
+tools/            owner-run maintenance scripts that are not commands (revision 9): price_audit.py
 docs/             README, PROVIDERS, MATCHING (verbatim from TuneTracker), SCORING, FALLBACK
 ```
+
+**Why `tools/` is not `cli/`.** A script belongs here rather than as a command when it needs
+something the command surface promises never to do. `price_audit.py` makes a network request
+per link to a third-party store and its verdict depends on a live page; `validate` is local,
+offline and deterministic (§9.5), and `fetch` talks only to configured providers. Everything in
+`tools/` reads the library read-only and writes nothing — the audit prints the `link amend` and
+`link reject` commands it would run and stops, so a price it misread cannot write itself in. The
+logic that decides anything lives in `core/` (here, `core/prices.py`) and is tested without the
+network; the script holds the fetch loop and the report.
 
 **What ports from TuneTracker and what does not.** Port with light edits: `normalize`, `match`, `score`, `state_machine`, `diff`, `snapshot`, `ratelimit`, `bindings` (logic only), `adapters/spotify`, `adapters/base`, the fixtures under `tests/fixtures/spotify` and `tests/fixtures/mixxx`. Rewritten for the new storage: `notes`, `domain_notes`, `index`, `frontmatter`, `notefile`, `layout`, `vault`, `vocabulary`, `validate`, `sync`, `status`, `migrate` (dropped), `adapters/mixxx` (now over mixxxlib).
 
