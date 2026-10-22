@@ -153,7 +153,7 @@ def test_bundle_ordering_prefers_cheaper_per_track_at_equal_clears():
 def test_totals_count_a_bundle_once_and_never_blend():
     t = sources_model(SONGS, ALBUMS, LINKS)["totals"]
     # Majesty $13 once (A, B and H share it) + Evasion $1.50 + Album $3; Bump is free; Price is unknown.
-    assert t == {"shown": 7, "known": 17.5, "free": 1, "unknown": 1}
+    assert t == {"shown": 7, "known": 17.5, "free": 1, "unknown": 1, "foreign": 0, "currency": "USD"}
 
 
 def test_model_is_deterministic_and_json_safe():
@@ -162,7 +162,7 @@ def test_model_is_deterministic_and_json_safe():
     b = sources_model(list(reversed(SONGS)), list(reversed(ALBUMS)), dict(reversed(list(LINKS.items()))))
     assert a == b
     assert json.loads(json.dumps(a, sort_keys=True)) == a
-    assert sources_model([], [], {}) == {"version": 1, "rows": [], "bundles": [], "totals": {"shown": 0, "known": 0.0, "free": 0, "unknown": 0},
+    assert sources_model([], [], {}) == {"version": 1, "rows": [], "bundles": [], "totals": {"shown": 0, "known": 0.0, "free": 0, "unknown": 0, "foreign": 0, "currency": "USD"},
                                          "statuses": ["sourced", "acquired"], "bundle_scopes": ["album"]}
 
 
@@ -171,3 +171,57 @@ def test_malformed_link_entries_and_tiers_do_not_crash():
     links = {"isrc:X": ["not a mapping", {"url": "https://a.example/x", "status": "candidate"}]}
     m = sources_model(songs, [], links)
     assert len(m["rows"]) == 1 and m["rows"][0]["top"]["price_value"] is None and m["rows"][0]["top"]["formats"] == []
+
+
+# ── currency (§5.1 "never blend"): a price we cannot convert is not a known cost ──
+
+def test_parse_currency_reads_a_symbol_or_an_explicit_code():
+    from tinkertune.core.sources import parse_currency
+    assert parse_currency("$13") == "USD"
+    assert parse_currency("13") == "", "no marker at all: the library's own currency is assumed"
+    assert parse_currency("") == "" and parse_currency(None) == ""
+    assert parse_currency("¥1650 album / ¥220 track") == "JPY"
+    assert parse_currency("€7,50") == "EUR" and parse_currency("£4") == "GBP"
+    assert parse_currency("$1.50 USD or more") == "USD", "symbol and code agree"
+    assert parse_currency("$10 CAD") == "CAD", "an explicit code beats a bare dollar sign"
+    assert parse_currency("CA$10") == "CAD" and parse_currency("A$10") == "AUD", "a qualified dollar sign is not USD"
+    assert parse_currency("US$10") == "USD"
+    assert parse_currency("free / name your price") == "", "no number, no currency"
+    assert parse_currency("1650 yen") == "JPY", "the word, not only the symbol"
+
+
+def test_a_price_in_another_currency_is_never_summed_as_dollars():
+    """The bug this exists for: `'¥1650 album / ¥220 track'` was read as 1650 DOLLARS and
+    became 82% of the owner's real header total. A figure we cannot convert is reported as
+    a foreign price — shown verbatim, counted separately — never folded into `known`."""
+    songs = [_song("isrc:Y", "nY", "Ashez", "Headway", "A", 90, isrc="Y"),
+             _song("isrc:Z", "nZ", "Other", "Dollars", "A", 80, isrc="Z")]
+    links = {"isrc:Y": [_link("https://ototoy.jp/_/default/p/1", "track", "Headway", "¥1650 album / ¥220 track")],
+             "isrc:Z": [_link("https://x.bandcamp.com/track/z", "track", "Z", "$5")]}
+    m = sources_model(songs, [], links)
+    yen, usd = m["rows"][0]["top"], m["rows"][1]["top"]
+    assert yen["price_currency"] == "JPY"
+    assert yen["price_value"] is None, "not convertible, so there is no dollar value to report"
+    assert yen["price_firm"] is False, "nothing firm can be derived from a figure we cannot convert"
+    assert yen["price"] == "¥1650 album / ¥220 track", "the raw string survives for the owner to read"
+    assert usd["price_currency"] == "USD" and usd["price_value"] == 5.0
+    assert m["totals"] == {"shown": 2, "known": 5.0, "free": 0, "unknown": 0, "foreign": 1, "currency": "USD"}
+
+
+def test_free_is_free_in_any_currency():
+    songs = [_song("isrc:Y", "nY", "a", "y", "A", 90, isrc="Y")]
+    links = {"isrc:Y": [_link("https://x.example/y", "track", "y", "¥0")]}
+    top = sources_model(songs, [], links)["rows"][0]["top"]
+    assert top["price_value"] == 0.0, "zero costs nothing whatever the symbol in front of it"
+    assert sources_model(songs, [], links)["totals"]["free"] == 1
+
+
+def test_a_foreign_bundle_reports_no_cost_per_track_but_keeps_its_currency():
+    songs = [_song("isrc:Y", "nY", "a", "y", "A", 90, isrc="Y"), _song("isrc:W", "nW", "a", "w", "A", 80, isrc="W")]
+    url = "https://ototoy.jp/_/default/p/3791172"
+    links = {"isrc:Y": [_link(url, "album", "Headway (Remixes)", "¥1650 album / ¥220 track")],
+             "isrc:W": [_link(url, "album", "Headway (Remixes)", "¥1650 album / ¥220 track")]}
+    b = sources_model(songs, [], links)["bundles"][0]
+    assert b["price_currency"] == "JPY" and b["price_value"] is None
+    assert b["cost_per_track"] is None, "dividing an unconvertible figure by two tracks is still unconvertible"
+    assert b["price"] == "¥1650 album / ¥220 track"
