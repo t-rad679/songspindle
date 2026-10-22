@@ -51,6 +51,12 @@ DEAD = "dead"
 _Q = r'(?:"|&quot;)'
 _NUM = r"(-?\d+(?:\.\d+)?)"
 _TRALBUM = re.compile(r'data-tralbum=(?:"([^"]*)"|\'([^\']*)\')')
+# Beatport is a Next.js app and publishes no schema.org price, but it hydrates the client
+# with the whole release, prices included. Worth reading: seven of the owner's links are
+# Beatport, and one of them is the release the dashboard currently ranks cheapest per
+# track — on a recorded price of "0.86 album / .49 track" against a page that says $8.99
+# and $1.49.
+_NEXT = re.compile(r'id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
 _CURRENCY = re.compile(rf"{_Q}priceCurrency{_Q}\s*:\s*{_Q}([A-Z]{{3}}){_Q}")
 
 
@@ -74,13 +80,44 @@ def _tralbum(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _beatport(text: str) -> dict[str, Any] | None:
+    """Beatport's hydration blob. The release and the track pages carry the same price
+    object under different keys, and it spells the ISO code `code` in one and `currency` in
+    the other, so both are accepted. There is no name-your-price on Beatport: the price is
+    the price, which is why `floor` is the release price rather than `None`."""
+    m = _NEXT.search(text)
+    if m is None:
+        return None
+    try:
+        blob = json.loads(m.group(1))
+    except ValueError:
+        return None
+    props = ((blob.get("props") or {}) if isinstance(blob, dict) else {}).get("pageProps") or {}
+    main = next((props[k] for k in ("release", "track") if isinstance(props.get(k), dict)), None)
+    if main is None:
+        return None
+    price = main.get("price") if isinstance(main.get("price"), dict) else {}
+    album = price.get("value")
+    tracks = []
+    for query in ((props.get("dehydratedState") or {}).get("queries") or []):
+        data = (query.get("state") or {}).get("data")
+        for row in (data.get("results") or []) if isinstance(data, dict) else []:
+            got = row.get("price") if isinstance(row, dict) else None
+            if isinstance(got, dict):
+                tracks.append(got.get("value"))
+    if album is None and not any(isinstance(v, (int, float)) for v in tracks):
+        return None
+    return {"currency": price.get("code") or price.get("currency"), "album": album,
+            "floor": album, "set": album, "figures": _figures(album, tracks)}
+
+
 def _figures(album: float | None, extra: list[float]) -> list[float]:
     return sorted({round(v, 2) for v in [album, *extra] if isinstance(v, (int, float)) and not isinstance(v, bool)})
 
 
 def page_prices(html: str) -> dict[str, Any]:
     """Every price figure a store page reports for the release itself, and the currency it
-    sells in. Bandcamp's shape only — no other store publishes anything this can read.
+    sells in. Two shapes are known: Bandcamp's `data-tralbum` and Beatport's `__NEXT_DATA__`.
 
     `floor` is the name-your-price minimum; `album` is what the release costs, which is the
     fixed price when the page sets one and the floor otherwise. `figures` is `album` plus
@@ -91,6 +128,9 @@ def page_prices(html: str) -> dict[str, Any]:
     """
     text = str(html or "")
     cur = _CURRENCY.search(text)
+    beatport = _beatport(text)
+    if beatport is not None:
+        return beatport
     data = _tralbum(text)
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
@@ -129,9 +169,10 @@ def audit_price(recorded: Any, page: dict[str, Any]) -> tuple[str, str]:
         return CURRENCY, f"recorded in {currency}, page quotes {page_cur}" + (
             f" ({page_cur} {album:g})" if album is not None else "")
     if not figures:
-        # Only Bandcamp's embedded shape is parsed. Beatport, OTOTOY and most label stores
-        # report nothing here, which is a limit of this tool and not a finding about them.
-        return UNREADABLE, "no Bandcamp-style price data on the page (no other store is parsed)"
+        # Only Bandcamp's and Beatport's shapes are parsed. OTOTOY, Qobuz, Hypeddit and a
+        # label's own Shopify store report nothing here, which is a limit of this tool and
+        # not a finding about them.
+        return UNREADABLE, "no price data this page publishes in a shape we read (Bandcamp and Beatport only)"
     if value is None:
         return UNCHECKABLE, f"nothing numeric recorded (page: {_join(figures, page_cur)})"
 

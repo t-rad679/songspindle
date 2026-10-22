@@ -118,3 +118,40 @@ def test_a_soft_record_is_judged_against_the_floor_not_the_figures():
     verdict, msg = audit_price("$1.50 or more", firm_floor)
     assert verdict == MISMATCH and "below the page's floor" in msg and "12" in msg
     assert audit_price("$12 or more", firm_floor)[0] == OK, "soft and in agreement is agreement"
+
+
+# ── Beatport: a Next.js app with no schema.org price, but the whole release hydrated ──
+
+def _beatport_page(album, currency_key="code", tracks=(1.49,)):
+    import json as J
+    blob = {"props": {"pageProps": {
+        "release": {"price": {currency_key: "USD", "value": album}},
+        "dehydratedState": {"queries": [{"state": {"data": {"results": [{"price": {"value": t}} for t in tracks]}}}]},
+    }}}
+    return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
+
+
+def test_beatport_prices_are_read_from_the_hydration_blob():
+    """Seven of the owner's links are Beatport, and one is the release the dashboard ranks
+    cheapest per track — recorded as "0.86 album / .49 track" against a page saying $8.99
+    and $1.49. Before this the audit called every Beatport page unreadable."""
+    p = page_prices(_beatport_page(8.99))
+    assert p["currency"] == "USD" and p["album"] == 8.99 and p["figures"] == [1.49, 8.99]
+    assert p["floor"] == 8.99, "Beatport has no name-your-price: the price is the floor"
+    verdict, msg = audit_price("0.86 album / .49 track", p)
+    assert verdict == MISMATCH and "8.99" in msg
+    assert audit_price("$8.99", p)[0] == OK and audit_price("$1.49 track", p)[0] == OK
+
+
+def test_a_beatport_track_page_spells_the_currency_differently():
+    """The release page says `price.code`, the track page says `price.currency`, for the
+    same field. Both are accepted rather than picking one and reporting the other store's
+    pages as currency-less."""
+    assert page_prices(_beatport_page(1.49, currency_key="currency"))["currency"] == "USD"
+    assert page_prices(_beatport_page(1.49, currency_key="code"))["currency"] == "USD"
+
+
+def test_a_next_app_that_is_not_a_store_page_is_not_mistaken_for_one():
+    assert page_prices('<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}}}</script>'
+                       )["figures"] == []
+    assert page_prices('<script id="__NEXT_DATA__" type="application/json">not json</script>')["figures"] == []

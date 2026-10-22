@@ -81,16 +81,7 @@ def _rows(b: TriliumBackend, seller: str | None) -> list[dict[str, Any]]:
                 continue
             out.append({"identity": s.identity, "label": s.title, "url": url, "seller": dom,
                         "recorded": str(l.get("price") or ""), "scope": str(l.get("release_scope") or "")})
-    # One page per URL: the same album is the top source for several songs, and fetching it
-    # once per song would multiply the request count by the very bundling the dashboard is
-    # about. The first song that names it carries the report line.
-    seen, unique = set(), []
-    for r in out:
-        if r["url"] in seen:
-            continue
-        seen.add(r["url"])
-        unique.append(r)
-    return unique
+    return out
 
 
 def _fetch(session: requests.Session, url: str, timeout: float) -> tuple[str, str]:
@@ -106,21 +97,31 @@ def _fetch(session: requests.Session, url: str, timeout: float) -> tuple[str, st
 def audit(args: argparse.Namespace) -> int:
     b, c = _backend(args)
     rows = _rows(b, args.seller)
-    print(f"{len(rows)} distinct page(s) to check ({c.calls} ETAPI calls, all reads)\n")
+    pages = {r["url"] for r in rows}
+    print(f"{len(rows)} link(s) across {len(pages)} distinct page(s) ({c.calls} ETAPI calls, all reads)\n")
 
     session = requests.Session()
     session.headers["User-Agent"] = UA
+    # Fetched once per URL, but audited once per LINK. An album recorded on five songs is
+    # five separate entries in five separate Links notes, each amendable only on its own
+    # song — the first version deduplicated the rows as well as the requests, printed one
+    # `link amend` command for an album five songs shared, and left four of them wrong. The
+    # Sources dashboard then went on showing the old price, because a bundle's figure comes
+    # from whichever row it is attributed to.
+    fetched: dict[str, tuple[str, str]] = {}
     results = []
     for i, r in enumerate(rows, 1):
-        html, err = _fetch(session, r["url"], args.timeout)
+        if r["url"] not in fetched:
+            if fetched:
+                time.sleep(args.delay)
+            fetched[r["url"]] = _fetch(session, r["url"], args.timeout)
+        html, err = fetched[r["url"]]
         if err:
             verdict, message = DEAD, err
         else:
             verdict, message = audit_price(r["recorded"], page_prices(html))
         results.append({**r, "verdict": verdict, "message": message})
         print(f"[{i}/{len(rows)}] {verdict:11s} {r['label'][:48]:48s} {message}")
-        if i < len(rows):
-            time.sleep(args.delay)
 
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
