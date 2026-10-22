@@ -33,7 +33,10 @@
   var bundles = model.bundles || [];
   var byId = {};
   rows.forEach(function (r) { byId[r.id] = r; });
-  var state = {q: "", separate: true, group: false, chips: {}, sort: {main: null, bundles: null}, open: {}};
+  var BASE_CURRENCY = (model.totals && model.totals.currency) || "USD";
+  var PAGE_SIZES = [10, 25, 50, 0];                       // 0 = all; §5.5 is a long table on a real library
+  var state = {q: "", separate: true, group: false, chips: {}, sort: {main: null, bundles: null}, open: {},
+               page: 0, pages: 1, pageSize: PAGE_SIZES[0]};
 
   /* ---- helpers ---- */
   function esc(s) {
@@ -42,7 +45,17 @@
     });
   }
   function lower(s) { return String(s == null ? "" : s).toLowerCase(); }
-  function money(v) { return "$" + (Math.round(v * 100) / 100).toFixed(2); }
+  var SYMBOLS = {USD: "$", EUR: "\u20ac", GBP: "\u00a3", JPY: "\u00a5", CAD: "CA$", AUD: "A$"};
+  function money(v) { return (SYMBOLS[BASE_CURRENCY] || BASE_CURRENCY + " ") + (Math.round(v * 100) / 100).toFixed(2); }
+  // The ISO code of a price quoted in anything but this library's own currency, or "".
+  // The model refuses to convert one (core/sources.py `_price_parts`), so the widget's job
+  // is to show the figure as recorded and say plainly that it is not in the total — a
+  // yen price silently added to a dollar sum was 82% of this header's first real reading.
+  function foreignOf(x) { var c = x && x.price_currency; return c && c !== BASE_CURRENCY ? c : ""; }
+  function foreignTag(c) {
+    return ' <small class="tt-foreign" title="quoted in ' + esc(c) + ", not " + esc(BASE_CURRENCY) +
+      ' — recorded as found and left out of every total">' + esc(c) + "</small>";
+  }
   function cmp(a, b) { if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1; return a < b ? -1 : a > b ? 1 : 0; }
   function isBundle(link) { return BUNDLE_SCOPES.indexOf(link.scope) >= 0; }
   function noteLink(id, text) { return id ? '<a href="#root/' + esc(id) + '">' + esc(text) + "</a>" : esc(text); }
@@ -61,12 +74,16 @@
     return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + "</a>";
   }
   function copyBtn(text, label) { return '<button type="button" class="tt-copy" data-copy="' + esc(text) + '">' + esc(label || "copy") + "</button>"; }
-  function priceCell(link) { return link.price ? esc(link.price) : "unknown"; }
+  function priceCell(link) {
+    if (!link.price) return "unknown";
+    var c = foreignOf(link);
+    return esc(link.price) + (c ? foreignTag(c) : "");
+  }
   /* A figure derived from a floor, a suggestion or a name-your-price hint is an
    * estimate, not a cost. Rendering it as plain money presented a suggested total as
    * the price of the release, so a soft figure is prefixed and labelled instead. */
-  function derived(value, firm) {
-    if (value == null) return "\u2014";
+  function derived(value, firm, currency) {
+    if (value == null) return currency ? "\u2014" + foreignTag(currency) : "\u2014";
     if (firm) return money(value);
     return '<span title="derived from a name-your-price, floor or suggested price - not a fixed cost">\u2248' +
       money(value) + ' <small>est.</small></span>';
@@ -111,18 +128,21 @@
 
   /* ---- the three figures, never blended (§5.1); a bundle counts once ---- */
   function summary(list) {
-    var known = 0, free = 0, unknown = 0, seen = {};
+    var known = 0, free = 0, unknown = 0, foreign = 0, seen = {};
     list.forEach(function (r) {
       var t = r.top;
       if (isBundle(t)) { if (seen[t.key]) return; seen[t.key] = true; }
-      if (t.price_value == null) unknown += 1; else if (t.price_value === 0) free += 1; else known += t.price_value;
+      if (t.price_value == null) { if (foreignOf(t)) foreign += 1; else unknown += 1; }
+      else if (t.price_value === 0) free += 1;
+      else known += t.price_value;
     });
-    return {known: known, free: free, unknown: unknown};
+    return {known: known, free: free, unknown: unknown, foreign: foreign};
   }
-  function summaryText(list) {
-    var s = summary(list);
-    return plural(list.length, "track") + " shown · " + money(s.known) + " known · " + s.free + " free · " + s.unknown + " unknown";
+  function figures(s) {
+    return money(s.known) + " known · " + s.free + " free · " + s.unknown + " unknown" +
+      (s.foreign ? " · " + s.foreign + " not in " + BASE_CURRENCY : "");
   }
+  function summaryText(list) { return plural(list.length, "track") + " shown · " + figures(summary(list)); }
 
   /* ---- sorting: model order is the default (§5.3, §5.5); any header sorts, again reverses, a third click restores ---- */
   var MAIN_KEYS = {
@@ -201,9 +221,8 @@
     var body = "", ordered = sorted(list, state.sort.main, MAIN_KEYS);
     if (state.group) {
       groupBy(ordered, function (r) { return r.top.seller; }).forEach(function (g) {
-        var s = summary(g.items);
         body += '<tr class="tt-group"><th colspan="11">' + esc(g.seller) + " — " + plural(g.items.length, "track") + " · " +
-          money(s.known) + " known · " + s.free + " free · " + s.unknown + " unknown</th></tr>";
+          figures(summary(g.items)) + "</th></tr>";
         g.items.forEach(function (r) { body += mainRow(r); });
       });
     } else {
@@ -228,7 +247,7 @@
     }).join("<br>");
     var clears = "clears " + b.clears.length + " listed · " + b.covered_not_listed.length + " not listed";
     var html = "<tr><td>" + extLink(b) + " " + copyBtn(b.url) + "<br><small>" + esc(b.seller) + (b.note ? " · " + esc(b.note) : "") + "</small></td>" +
-      "<td>" + priceCell(b) + "</td><td>" + derived(b.cost_per_track, b.price_firm) + "</td>" +
+      "<td>" + priceCell(b) + "</td><td>" + derived(b.cost_per_track, b.price_firm, foreignOf(b)) + "</td>" +
       "<td>" + clears + (b.covered_not_listed.length ? "<br><small>" + esc(b.covered_not_listed.join(", ")) + "</small>" : "") + "</td>" +
       "<td>" + esc(b.formats.join(" ")) + " · trust " + esc(b.trust) + " · quality " + esc(b.quality) + "</td>" +
       "<td>" + tracks + "</td></tr>";
@@ -240,22 +259,57 @@
     });
     return html;
   }
-  function bundlesTable(list) {
+  // `ordered` arrives already sorted AND already cut to one page: sorting has to happen
+  // over the whole set before the slice, or the page boundary would be drawn through the
+  // model's order and a sort would only reorder whichever ten rows you happened to be on.
+  function bundlesTable(ordered) {
     var head = "<thead><tr>" + th("bundles", "release", "Release") + th("bundles", "price", "Price") + th("bundles", "cost", "Cost / track") +
       th("bundles", "clears", "Clears") + "<th>Formats · Trust · Quality</th><th>Tracks</th></tr></thead>";
-    var body = "", ordered = sorted(list, state.sort.bundles, BUNDLE_KEYS);
+    var body = "";
     if (state.group) {
       groupBy(ordered, function (b) { return b.seller; }).forEach(function (g) {
-        var known = 0, unknown = 0;
-        g.items.forEach(function (b) { if (b.price_value == null) unknown += 1; else known += b.price_value; });
+        var known = 0, unknown = 0, foreign = 0;
+        g.items.forEach(function (b) {
+          if (b.price_value == null) { if (foreignOf(b)) foreign += 1; else unknown += 1; } else known += b.price_value;
+        });
         body += '<tr class="tt-group"><th colspan="6">' + esc(g.seller) + " — " + plural(g.items.length, "release") + " · " +
-          money(known) + " known · " + unknown + " unknown</th></tr>";
+          money(known) + " known · " + unknown + " unknown" + (foreign ? " · " + foreign + " not in " + BASE_CURRENCY : "") + "</th></tr>";
         g.items.forEach(function (b) { body += bundleRow(b); });
       });
     } else {
       ordered.forEach(function (b) { body += bundleRow(b); });
     }
     return "<table>" + head + "<tbody>" + body + "</tbody></table>";
+  }
+
+  /* ---- paging the bundles table: a real library has dozens of releases in it ----
+   * Only the bundles table pages. The slice is taken after the sort and before the
+   * seller grouping, so a page is a window on the ordered set rather than on the model
+   * order, and a group header describes the releases actually under it. `state.pages` is
+   * written here so the next/prev handlers can refuse to walk off either end.
+   */
+  function paged(list) {
+    var size = state.pageSize;
+    if (!size || list.length <= size) {
+      state.page = 0; state.pages = 1;
+      return {items: list, page: 0, pages: 1, from: list.length ? 1 : 0, to: list.length, total: list.length};
+    }
+    var pages = Math.ceil(list.length / size);
+    var page = Math.min(Math.max(state.page, 0), pages - 1);     // clamp: a filter can shorten the list under you
+    state.page = page; state.pages = pages;
+    var from = page * size;
+    return {items: list.slice(from, from + size), page: page, pages: pages,
+            from: from + 1, to: Math.min(from + size, list.length), total: list.length};
+  }
+  function pager(p) {
+    var sel = '<label class="tt-per">per page <select class="tt-page-size">' + PAGE_SIZES.map(function (n) {
+      return '<option value="' + n + '"' + (n === state.pageSize ? " selected" : "") + ">" + (n ? n : "all") + "</option>";
+    }).join("") + "</select></label>";
+    if (p.pages <= 1) return '<span class="tt-count">' + plural(p.total, "release") + "</span>" + sel;
+    return '<span class="tt-count">showing ' + p.from + "\u2013" + p.to + " of " + p.total + "</span>" +
+      '<button type="button" class="tt-page-prev"' + (p.page === 0 ? " disabled" : "") + ">\u2039 prev</button>" +
+      '<span class="tt-pageno">page ' + (p.page + 1) + " / " + p.pages + "</span>" +
+      '<button type="button" class="tt-page-next"' + (p.page + 1 >= p.pages ? " disabled" : "") + ">next \u203a</button>" + sel;
   }
 
   /* ---- render: filter → split by the bundle switch → group and sort within each table (§5.2 precedence) ---- */
@@ -278,9 +332,11 @@
       var keys = {};
       mainRows = shown.filter(function (r) { if (isBundle(r.top)) { keys[r.top.key] = true; return false; } return true; });
       var shownBundles = bundles.filter(function (b) { return keys[b.key]; });
+      var p = paged(sorted(shownBundles, state.sort.bundles, BUNDLE_KEYS));
       $bund.show();
       $bund.find("h3").text("Bundles (" + shownBundles.length + ")");
-      $bund.find(".tt-table").html(bundlesTable(shownBundles));
+      $bund.find(".tt-pager").html(pager(p));
+      $bund.find(".tt-table").html(bundlesTable(p.items));
     } else {
       $bund.hide();
     }
@@ -298,6 +354,11 @@
     ".tt-sources .tt-chip{border:1px solid var(--main-border-color,currentColor);border-radius:1em;padding:0 .6em;background:transparent;color:inherit;cursor:pointer}" +
     ".tt-sources .tt-chip.on{background:var(--accented-background-color)}" +
     ".tt-sources .tt-scroll{overflow-x:auto}" +
+    ".tt-sources .tt-pager{display:flex;flex-wrap:wrap;gap:.5em;align-items:center;margin:0 0 .4em;font-size:.9em}" +
+    ".tt-sources .tt-pager button{background:transparent;color:inherit;border:1px solid var(--main-border-color,currentColor);border-radius:3px;cursor:pointer;padding:0 .4em}" +
+    ".tt-sources .tt-pager button[disabled]{opacity:.4;cursor:default}" +
+    ".tt-sources .tt-pager .tt-per{margin-left:auto}" +
+    ".tt-sources .tt-foreign{opacity:.75;white-space:nowrap}" +
     ".tt-sources table{border-collapse:collapse;width:100%}" +
     ".tt-sources th,.tt-sources td{padding:.2em .5em;text-align:left;vertical-align:top;border-bottom:1px solid var(--main-border-color,rgba(128,128,128,.3))}" +
     ".tt-sources thead th[data-col]{cursor:pointer;white-space:nowrap}" +
@@ -319,23 +380,32 @@
       '<span class="tt-chips">' + chips.join("") + "</span>" +
     "</div>" +
     '<p class="tt-empty">Nothing sourced. Run <code>tinkertune research</code>.</p>' +
-    '<section class="tt-bundles"><h3>Bundles</h3><div class="tt-scroll tt-table"></div></section>' +
+    '<section class="tt-bundles"><h3>Bundles</h3><div class="tt-pager"></div><div class="tt-scroll tt-table"></div></section>' +
     '<section class="tt-main"><h3>Tracks</h3><div class="tt-scroll tt-table"></div></section>');
 
-  $out.on("input", ".tt-search", function () { state.q = lower(this.value).trim(); render(); });
-  $out.on("change", ".tt-separate", function () { state.separate = this.checked; render(); });
-  $out.on("change", ".tt-group", function () { state.group = this.checked; render(); });
+  // Every control that changes WHICH releases are listed, or their order, sends the
+  // bundles table back to page 1: staying on page 3 of a set that just became one page
+  // long is the classic paging bug, and `paged()`'s clamp alone would leave you on the
+  // last page of a fresh search rather than its first.
+  $out.on("input", ".tt-search", function () { state.q = lower(this.value).trim(); state.page = 0; render(); });
+  $out.on("change", ".tt-separate", function () { state.separate = this.checked; state.page = 0; render(); });
+  $out.on("change", ".tt-group", function () { state.group = this.checked; state.page = 0; render(); });
   $out.on("click", ".tt-chip", function () {
     var k = jq(this).attr("data-chip");
     state.chips[k] = !state.chips[k];
     jq(this).toggleClass("on", !!state.chips[k]);
+    state.page = 0;
     render();
   });
   $out.on("click", "thead th[data-col]", function () {
     var t = jq(this).attr("data-table"), c = jq(this).attr("data-col"), cur = state.sort[t];
     state.sort[t] = (cur && cur.col === c) ? (cur.dir > 0 ? {col: c, dir: -1} : null) : {col: c, dir: 1};
+    state.page = 0;
     render();
   });
+  $out.on("change", ".tt-page-size", function () { state.pageSize = parseInt(this.value, 10) || 0; state.page = 0; render(); });
+  $out.on("click", ".tt-page-prev", function () { if (state.page > 0) { state.page -= 1; render(); } });
+  $out.on("click", ".tt-page-next", function () { if (state.page + 1 < state.pages) { state.page += 1; render(); } });
   $out.on("click", ".tt-caret", function () { var id = jq(this).attr("data-id"); state.open[id] = !state.open[id]; render(); });
   $out.on("click", ".tt-copy", function () { copyText(jq(this).attr("data-copy"), jq(this)); });
   render();

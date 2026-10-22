@@ -1,6 +1,9 @@
 # The Sources dashboard (2026-10-20)
 
-Status: **design approved, not yet implemented.** Amends spec revision 6's ruling that every
+Status: **implemented and live** (2026-10-22). **Revision 2** (2026-10-22): currency is read rather
+than assumed (§5.1, D6) and the bundles table pages (§5.5, D7) — both from the owner's first run
+against the real library, where one yen price read as dollars was 82% of the header total. Amends
+spec revision 6's ruling that every
 dashboard widget is a tool-written text note (§5.1, §5.3) — see §11. Adds the `Sources`
 dashboard widget, the first interactive one, and the three roles it needs.
 
@@ -164,13 +167,13 @@ membership follows `core/status.py`'s `wanted()`.
 One line, recomputed live as search and chips narrow the set:
 
 ```
-120 tracks shown · $86.50 known · 12 free · 7 unknown
+120 tracks shown · $86.50 known · 12 free · 7 unknown · 3 not in USD
 ```
 
 The count describes the rows currently displayed, so it tracks the filters rather than restating
 the burn-down.
 
-Three figures, never blended:
+Four figures, never blended, and disjoint — every top source lands in exactly one of them:
 
 - **known** — the sum of parsed top-source prices, **with each bundle counted once**, not once per
   track it clears.
@@ -179,6 +182,22 @@ Three figures, never blended:
 - **unknown** — the count whose price string yields no number. `price` is free text
   (`"$1.50 USD or more (name-your-price)"`, or the literal `"unknown"`), so parsing is best-effort
   by construction; the unparseable are counted honestly rather than guessed at.
+- **not in `BASE_CURRENCY`** (revision 2) — the count whose price carries a currency marker other
+  than the library's own. The figure is shown verbatim in its row, tagged with its ISO code, and
+  kept out of `known`; `cost_per_track` for such a release is `null`.
+
+**Currency, and why it is a bucket rather than a conversion.** `core/sources.py` takes the first
+number in the price string, and originally took it to be dollars whatever stood in front of it. On
+the owner's real library one OTOTOY release priced `"¥1650 album / ¥220 track"` was therefore summed
+as **$1650** — about 82% of a header reading `$2006.08`, with nothing on the page to say so. A
+number parsed out of a string is not a cost until you know its unit.
+
+`parse_currency()` reads an explicit ISO code first, then a spelled-out name, then a symbol
+(longest at the earliest position, so `CA$10` is CAD and not USD). `BASE_CURRENCY` is `USD`: a price
+with **no** marker is assumed to be in it, which is a real assumption about the owner's
+predominantly-Bandcamp sources and is exactly why a price that *does* carry a foreign marker is
+reported rather than guessed at. Zero is the single exception — free costs nothing in any currency,
+so `¥0` counts as free. No exchange rate is stored, fetched or inferred anywhere.
 
 ### 5.2 Controls
 
@@ -241,6 +260,23 @@ price, **cost per track cleared** (price ÷ tracks it clears, so a $13 album cle
 against a $2 single mechanically), and the tracks it covers as links to their song notes.
 
 Default order is tracks-cleared descending, then cost-per-track ascending.
+
+**Paging** (revision 2). A real library has dozens of releases and each row is several lines tall
+(it lists every track the release clears), so the table pages: ten rows by default, with 10 / 25 /
+50 / all, a page counter and prev/next. Only this table pages; the main table does not.
+
+Two ordering rules the paging must respect, both of them bugs if broken:
+
+- The slice is taken **after** the sort and **before** the seller grouping. Sorting a page instead
+  of the set gives each page its own private ordering — correct-looking on page 1, wrong on every
+  other — and grouping before the slice would print a group header describing releases that are not
+  under it.
+- Any control that changes which releases are listed, or their order, returns to page 1. Clamping
+  alone is not enough: it leaves a fresh search showing the *last* page of its results.
+
+A release therefore appears on exactly one page, and a row's drawer is reachable by paging to it —
+which is what `sources_js_check.py` asserts, rather than the stronger and now-false claim that every
+drawer is reachable without navigating.
 
 Two rules the data makes necessary:
 
@@ -365,6 +401,12 @@ example.
 - **Bulk copy and bulk open.** Explicitly declined (§5.3).
 - **Price staleness.** Link records carry `found_at` as free text ("how you found it"), not a
   timestamp (`core/links.py:23`), so there is no honest age to display.
+- **Currency conversion.** Recognising a currency is in scope (§5.1); converting one is not. A rate
+  is a live, dated figure, and a dashboard that quietly applied yesterday's rate would re-create the
+  exact failure §5.1 describes, only harder to spot. A foreign price is shown as recorded and
+  counted separately.
+- **Paging the main table.** The bundles table pages (§5.5); the main table does not. Its rows are
+  one line each and its ordering *is* the queue order, which is the thing the owner reads top-down.
 
 ## 11. Spec amendments
 
@@ -395,6 +437,14 @@ example.
   imported track is an invisible gap today.
 - **D4.** Bundles dedup on `normalize_url`, not `release_title`. Rationale: the URL is what gets
   bought; titles vary in spelling.
+- **D6** (revision 2). A price in an unrecognised-for-arithmetic currency is counted as its own
+  figure, not folded into `unknown`. Rationale: `unknown` means "we do not know what this costs",
+  and we *do* know — we know it in yen. Collapsing the two would hide a recoverable gap among
+  genuinely unrecoverable ones, and the owner can act on "three prices need converting" while
+  "unknown" invites no action.
+- **D7** (revision 2). Paging is state in the widget, not a slice in the model. Rationale: the model
+  is written once per `sync` and read by an owner who filters and sorts interactively; a server-side
+  page would make every page turn a `sync`.
 - **D5.** The three roles are `REQUIRED_ROLES`. Rationale: consistency with all seven existing
   widgets and with `widget:crates`'s Cycle 2 precedent; it makes the migration loud and names its
   own remedy.

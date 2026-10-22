@@ -189,6 +189,11 @@ def test_sources_script_is_a_shipped_file_that_touches_only_the_container_api():
     for forbidden in ("api.searchForNotes", "api.runOnBackend", "require(", "import "):
         assert forbidden not in text, f"the dashboard touches no API but api.$container (§4): {forbidden}"
     assert "navigator.clipboard" in text and "execCommand" in text, "§5.3: clipboard with the execCommand fallback"
+    # The two rules with arithmetic behind them, each decided in core/sources.py and only
+    # DISPLAYED here. Grepping is all this test can do — the behaviour is executed by
+    # docs/superpowers/spikes/sources_js_check.py, which needs node.
+    assert "BASE_CURRENCY" in text and "foreignOf" in text, "a price in another currency is marked, never summed (§5.1)"
+    assert "tt-page-size" in text and "tt-page-next" in text, "the bundles table pages (§5.5)"
 
 
 def _fresh():

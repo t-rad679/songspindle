@@ -45,7 +45,12 @@ def link(url, scope="track", title="", price="$2", status="candidate", **kw):
 def models() -> dict[str, dict]:
     """One model per shape worth exercising. `injection` and `hostile_url` are the two the
     escaping and scheme-allow-list rules exist for; `all_bundles` is the shape whose rows
-    are ALL filtered out of the main table by the default bundle switch."""
+    are ALL filtered out of the main table by the default bundle switch; `foreign` carries
+    the yen price that was once summed as dollars; `many_bundles` is the only model long
+    enough to have more than one page of releases, so it is the one that exercises paging
+    and the drawer-reachability rule across a page boundary."""
+    many = [song(f"isrc:M{i}", f"nM{i}", "x", f"m{i}", "A", 100 - i, isrc=f"M{i}") for i in range(23)]
+    many_links = {f"isrc:M{i}": [link(f"https://s{i}.example/album/m{i}", "album", f"M{i}", f"${i + 1}")] for i in range(23)}
     full_songs = [song("isrc:A", "nA", "Apashe", "Majesty", "A", 90, isrc="A", album="al1"),
                   song("isrc:B", "nB", "Apashe", "Uebok", "A", 80, isrc="B", album="al1"),
                   song("isrc:C", "nC", "CloZee", "Evasion", "B", 60, isrc="C"),
@@ -73,6 +78,14 @@ def models() -> dict[str, dict]:
         "all_bundles": sources_model([song("isrc:P", "nP", "x", "p", "A", 90, isrc="P"), song("isrc:Q", "nQ", "x", "q", "A", 80, isrc="Q")], [],
                                      {"isrc:P": [link("https://a.example/album/p", "album", "P", "unknown")],
                                       "isrc:Q": [link("https://b.example/album/q", "album", "Q", "$4")]}),
+        "foreign": sources_model(
+            [song("isrc:Y", "nY", "Ashez", "Headway", "A", 90, isrc="Y"),
+             song("isrc:V", "nV", "Ashez", "Headway (Dank Frank)", "A", 85, isrc="V"),
+             song("isrc:Z", "nZ", "Other", "Dollars", "B", 60, isrc="Z")], [],
+            {"isrc:Y": [link("https://ototoy.jp/_/default/p/3791172", "album", "Headway (Remixes)", "\u00a51650 album / \u00a5220 track")],
+             "isrc:V": [link("https://ototoy.jp/_/default/p/3791172", "album", "Headway (Remixes)", "\u00a51650 album / \u00a5220 track")],
+             "isrc:Z": [link("https://x.bandcamp.com/track/z", "track", "Z", "$5")]}),
+        "many_bundles": sources_model(many, [], many_links),
     }
 
 
