@@ -67,6 +67,13 @@ def test_parse_price_is_best_effort_and_honest():
     assert parse_price("$1.50 USD or more (name-your-price)") == 1.5
     assert parse_price("$0 or more (name-your-price)") == 0.0
     assert parse_price("€7,50") == 7.5
+    # Sub-dollar prices written with no leading zero, as the owner's real library writes
+    # them. `\d+` cannot start at a bare decimal point, so these used to match the digits
+    # AFTER the dot and read a 99-cent album as ninety-nine dollars.
+    assert parse_price(".99 album / .49 track") == 0.99
+    assert parse_price(".99") == 0.99
+    assert parse_price(",50") == 0.5
+    assert parse_price("0.86 album / .49 track") == 0.86, "a leading zero still wins normally"
     assert parse_price("free") == 0.0 and parse_price("Free") == 0.0
     assert parse_price("unknown") is None and parse_price("") is None and parse_price(None) is None
     assert parse_price("name your price") is None, "no number and not the word free: unknown, never guessed"
@@ -80,6 +87,25 @@ def test_parse_price_is_best_effort_and_honest():
     assert parse_price(" album") is None
     assert parse_price("free / name your price (suggested $6)") == 6.0, "a number always beats the word"
     assert parse_price("freeform jazz") is None, "matched as a whole word, not a substring"
+
+
+def test_price_firmness_separates_a_cost_from_an_estimate():
+    """A number is not automatically a price. Every string here is one the owner's real
+    library uses; the widget marks a figure derived from a soft one as approximate rather
+    than presenting a suggested total as the cost of the release."""
+    from tinkertune.core.sources import _price_firm
+    assert _price_firm("$13") and _price_firm("$7.00") and _price_firm("0.86 album / .49 track")
+    assert not _price_firm("free / name your price (suggested $6)"), "a suggestion is not a cost"
+    assert not _price_firm("$1.50 USD or more (name-your-price)"), "a floor is not a cost"
+    assert not _price_firm("free / name your price"), "free-with-no-ceiling is not a cost"
+    assert not _price_firm("from $5") and not _price_firm("up to $9")
+    assert not _price_firm("unknown") and not _price_firm(""), "no number, nothing firm to derive"
+    m = sources_model(SONGS, ALBUMS, LINKS)
+    row = {r["id"]: r for r in m["rows"]}
+    assert row["isrc:A"]["top"]["price_firm"] is True, "$13 is a real price"
+    assert row["isrc:C"]["top"]["price_firm"] is False, "$1.50 or more (name-your-price) is not"
+    assert row["isrc:D"]["top"]["price_firm"] is False, "$0 or more is not"
+    assert m["bundles"][0]["price_firm"] is True, "the flag rides along on the bundle"
 
 
 def test_seller_domain_folds_case_and_www():

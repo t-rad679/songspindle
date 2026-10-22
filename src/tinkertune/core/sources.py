@@ -33,7 +33,11 @@ DATA_BLOCK_ID = "tinkertune-data"
 ROW_STATUSES = ("sourced", "acquired")            # §4, D3: a bought-but-not-imported track is a real gap
 BUNDLE_SCOPES = ("album",)                        # §5.4: the top source is a bundle when its scope is `album`
 _TIERS = ("A", "B", "C", "D")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+# The second branch is not optional: the owner's library writes sub-dollar prices with
+# no leading zero (".99 album / .49 track"), and `\d+` cannot start at a bare decimal
+# point, so without it ".99" matched the 99 AFTER the dot and a 99-cent album was read
+# as ninety-nine dollars - a hundredfold error, straight into the header's total.
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?|[.,]\d+")
 # A price with no number in it is free only when it SAYS free. Matched as a whole word
 # so "freeform" is not a price. The owner's real library spells it "free / name your
 # price", "free download" and "name your price (free minimum)" as well as bare "free";
@@ -41,6 +45,13 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 # unknown one. "name your price" with no "free" and no number stays unknown - there is
 # genuinely no price to report, and guessing zero would understate what a purchase costs.
 _FREE = re.compile(r"\bfree\b", re.I)
+# A price can carry a number and still not be a price you will pay. Bandcamp writes
+# both a floor ("$1.50 USD or more", "name your price") and a suggestion ("free / name
+# your price (suggested $6)"), and arithmetic over either one is an estimate, not a
+# cost. `price_firm` records the difference so the widget can mark a derived figure
+# as approximate instead of presenting a suggested total as the real one.
+_SOFT = re.compile(r"name[-\s]?your[-\s]?price|\bor more\b|\bfree\b|suggest|minimum|\bnyp\b|"
+                   r"pay[-\s]?what[-\s]?you[-\s]?want|\bpwyw\b|\bup to\b|\bfrom\b", re.I)
 
 
 def parse_price(text: Any) -> float | None:
@@ -61,6 +72,15 @@ def parse_price(text: Any) -> float | None:
     return 0.0 if _FREE.search(s) else None
 
 
+def _price_firm(text: Any) -> bool:
+    """True when the parsed number is a price the owner will actually pay, False when it is
+    a floor, a suggestion or a name-your-price hint — and False when there is no number at
+    all, since nothing firm can be derived from it."""
+    if parse_price(text) is None:
+        return False
+    return not _SOFT.search(str(text))
+
+
 def seller_domain(url: Any) -> str:
     """The host a checkout happens at (§5.2 "group by seller"): lower-cased, `www.` dropped."""
     host = urlsplit(str(url or "").strip()).netloc.lower()
@@ -71,7 +91,8 @@ def _link_view(l: dict[str, Any]) -> dict[str, Any]:
     url = str(l.get("url") or "")
     return {"url": url, "key": normalize_url(url), "title": str(l.get("release_title") or ""), "scope": str(l.get("release_scope") or ""),
             "source_type": str(l.get("source_type") or ""), "seller": seller_domain(url), "price": str(l.get("price") or ""),
-            "price_value": parse_price(l.get("price")), "formats": [str(f).lower() for f in (l.get("formats") or [])],
+            "price_value": parse_price(l.get("price")), "price_firm": _price_firm(l.get("price")),
+            "formats": [str(f).lower() for f in (l.get("formats") or [])],
             "trust": l.get("trust"), "quality": l.get("quality"), "note": str(l.get("note") or ""),
             "covers_isrcs": [str(i) for i in (l.get("covers_isrcs") or [])]}
 
@@ -116,7 +137,7 @@ def _bundles(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         b = bundles.get(top["key"])
         if b is None:
-            b = bundles[top["key"]] = {k: top[k] for k in ("url", "key", "title", "seller", "price", "price_value", "formats", "trust", "quality", "note", "source_type")}
+            b = bundles[top["key"]] = {k: top[k] for k in ("url", "key", "title", "seller", "price", "price_value", "price_firm", "formats", "trust", "quality", "note", "source_type")}
             b["clears"] = []
         b["clears"].append(r["id"])
         covers.setdefault(top["key"], set()).update(top["covers_isrcs"])

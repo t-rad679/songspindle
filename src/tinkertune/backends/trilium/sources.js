@@ -62,6 +62,15 @@
   }
   function copyBtn(text, label) { return '<button type="button" class="tt-copy" data-copy="' + esc(text) + '">' + esc(label || "copy") + "</button>"; }
   function priceCell(link) { return link.price ? esc(link.price) : "unknown"; }
+  /* A figure derived from a floor, a suggestion or a name-your-price hint is an
+   * estimate, not a cost. Rendering it as plain money presented a suggested total as
+   * the price of the release, so a soft figure is prefixed and labelled instead. */
+  function derived(value, firm) {
+    if (value == null) return "\u2014";
+    if (firm) return money(value);
+    return '<span title="derived from a name-your-price, floor or suggested price - not a fixed cost">\u2248' +
+      money(value) + ' <small>est.</small></span>';
+  }
   function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
 
   function fallbackCopy(text) {
@@ -219,7 +228,7 @@
     }).join("<br>");
     var clears = "clears " + b.clears.length + " listed · " + b.covered_not_listed.length + " not listed";
     var html = "<tr><td>" + extLink(b) + " " + copyBtn(b.url) + "<br><small>" + esc(b.seller) + (b.note ? " · " + esc(b.note) : "") + "</small></td>" +
-      "<td>" + priceCell(b) + "</td><td>" + (b.cost_per_track == null ? "—" : money(b.cost_per_track)) + "</td>" +
+      "<td>" + priceCell(b) + "</td><td>" + derived(b.cost_per_track, b.price_firm) + "</td>" +
       "<td>" + clears + (b.covered_not_listed.length ? "<br><small>" + esc(b.covered_not_listed.join(", ")) + "</small>" : "") + "</td>" +
       "<td>" + esc(b.formats.join(" ")) + " · trust " + esc(b.trust) + " · quality " + esc(b.quality) + "</td>" +
       "<td>" + tracks + "</td></tr>";
