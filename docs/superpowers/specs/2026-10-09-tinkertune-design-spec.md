@@ -313,18 +313,20 @@ src/tinkertune/
 skills/           setup, fetch, sync, validate, status, research, import (SKILL.md each)
 .claude-plugin/   plugin.json, marketplace.json
 tests/            fixtures/ (trimmed real snapshots, a fake-backend library, a 500-song timing fixture), conformance/ (backend suite)
-tools/            owner-run maintenance scripts that are not commands (revision 9): price_audit.py
+tools/            owner-run maintenance scripts that are not commands (revision 9): link_audit.py
 docs/             README, PROVIDERS, MATCHING (verbatim from TuneTracker), SCORING, FALLBACK
 ```
 
 **Why `tools/` is not `cli/`.** A script belongs here rather than as a command when it needs
-something the command surface promises never to do. `price_audit.py` makes a network request
+something the command surface promises never to do. `link_audit.py` makes a network request
 per link to a third-party store and its verdict depends on a live page; `validate` is local,
 offline and deterministic (§9.5), and `fetch` talks only to configured providers. Everything in
 `tools/` reads the library read-only and writes nothing — the audit prints the `link amend` and
-`link reject` commands it would run and stops, so a price it misread cannot write itself in. The
-logic that decides anything lives in `core/` (here, `core/prices.py`) and is tested without the
-network; the script holds the fetch loop and the report.
+`link reject` commands it would run and stops, so a page it misread cannot write itself in, and
+where it cannot tell (`suspect-release`) it prints no command at all rather than converting its
+own uncertainty into the owner's deletion. The logic that decides anything lives in `core/`
+(here, `core/storepage.py`) and is tested without the network; the script holds the fetch loop
+and the report.
 
 **What ports from TuneTracker and what does not.** Port with light edits: `normalize`, `match`, `score`, `state_machine`, `diff`, `snapshot`, `ratelimit`, `bindings` (logic only), `adapters/spotify`, `adapters/base`, the fixtures under `tests/fixtures/spotify` and `tests/fixtures/mixxx`. Rewritten for the new storage: `notes`, `domain_notes`, `index`, `frontmatter`, `notefile`, `layout`, `vault`, `vocabulary`, `validate`, `sync`, `status`, `migrate` (dropped), `adapters/mixxx` (now over mixxxlib).
 
@@ -354,5 +356,5 @@ network; the script holds the fetch loop and the report.
 *   **Revision 5, 2026-10-09:** capabilities made precise. The write plan carries **memberships**, not parents; the backend renders them as relations always and as clones only when it has `multi_parent`, so the parent fallback is gone and a relations-only backend is a complete representation, not a workaround. New §4.4 defines backend capabilities, the feature table, and the exit-7 gate; new §7.1–7.2 define `AdapterCapabilities` and state that membership is data from `fetch_container`, with `set_members` as the cycle-two write. `validate` checks branches only where `multi_parent` exists; a backend-independence test joins the provider-independence test.
 *   **Revision 6, 2026-10-14:** the five out-of-band fixes recorded under *Out of Band Fixes → Before Cycle 2*. The Pipeline is a Table with declared columns and the queue's sort (§5.1, §9.4); template definitions are files in the repository (§5.2); all six dashboard widgets are tool-written text notes after Trilium 0.106.0's render sandbox failed to resolve `preact/hooks` (§5.1, §5.3); configuration notes are keyed by their natural attribute and their titles are canonical and tool-owned, superseding contract amendment 6 (§2.2, §6.2); the library marker lives at `~/.config/tinkertune/TINKERTUNE.md` with state under `~/.local/state/tinkertune/` (§3, §8, §14).
 *   **Revision 7, 2026-10-15:** `interactive_widgets` and the `dashboard.widgets` feature are retired (§4.4). Revision 6 made all six dashboard widgets tool-written text notes, so no feature needs a view that can run code any more; the capability and the feature it gated are removed rather than left declared with nothing behind them.
-*   **Revision 9, 2026-10-22:** `link amend` and the `amend_link` zone operation (§4.2, §9.6, §10). Append-only is restated as a property of the link *set*, not of each entry's every field: one entry's non-identity fields may be corrected, through one bounded operation that records the old value and a reason, and that refuses `url`, `link_kind`, `status`, `rejected_reason`, `found_at` and any change that would newly trip a §10 hard rule. The gap it closes was real and unfixable: `link add` on a recorded URL writes nothing, a Links note may not be hand-edited, and four prices in the owner's library with a dropped leading digit could therefore only be corrected by rejecting four correct pages. The Sources dashboard additionally reads a price's currency rather than assuming dollars, and pages its bundles table (dashboard design revision 2).
+*   **Revision 9, 2026-10-22:** `link amend` and the `amend_link` zone operation (§4.2, §9.6, §10). Append-only is restated as a property of the link *set*, not of each entry's every field: one entry's non-identity fields may be corrected, through one bounded operation that records the old value and a reason, and that refuses `url`, `link_kind`, `status`, `rejected_reason`, `found_at` and any change that would newly trip a §10 hard rule. The gap it closes was real and unfixable: `link add` on a recorded URL writes nothing, a Links note may not be hand-edited, and four prices in the owner's library with a dropped leading digit could therefore only be corrected by rejecting four correct pages. The Sources dashboard additionally reads a price's currency rather than assuming dollars, and pages its bundles table (dashboard design revision 2). `tools/link_audit.py` and `core/storepage.py` join the tree (§13): they audit each recorded link against its own store page — release identity first, price second — which is how those counts came to be measured rather than estimated, and how fourteen links pointing at a different release than they claimed were found at all.
 *   **Revision 8, 2026-10-20:** the `Sources` dashboard widget — a render note on the vanilla jQuery path with an archived HTML view child written by `sync` and a shipped frontend-script child — joins the seven text widgets (§5.1, §5.3); three roles join the required set; `validate` gains four structural warnings; the `#archived` open item is resolved. Design: `docs/superpowers/specs/2026-10-20-tinkertune-sources-dashboard-design.md`.

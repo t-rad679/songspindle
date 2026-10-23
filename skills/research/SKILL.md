@@ -281,10 +281,23 @@ renders from is embedded in it. Measured against the owner's 16 Beatport links, 
 was useless on all 16 and the tracklist grep separated the 4 correct links from the 12 wrong
 ones with no ambiguity. A track page has no tracklist; there, grep for the artist instead.
 
-Run `.venv/bin/python tools/price_audit.py --library <id>` to do the price quarter of this in
-bulk: it fetches each page once, compares every recorded price against it, and prints the
-`link amend` or `link reject` command for each disagreement. It does not check the release —
-that part is still the four greps above.
+`.venv/bin/python tools/link_audit.py --library <id>` does all of this in bulk, and is worth
+running over a wave before the greps rather than after. It fetches each page once and asks it
+both questions — is this the release the link claims, and is the price right — then prints the
+`link amend` or `link reject` command for each finding. It reads Bandcamp and Beatport only;
+other stores come back `unreadable`, which is the tool's own limit and not a verdict about them,
+and those still need the greps.
+
+Read its three loud verdicts differently, because their false-positive rates are nothing alike:
+
+- `wrong-release` — the page is by a different artist, or sells a different version of the same
+  track. Fourteen of these in the owner's library and every one was real. Reject.
+- `suspect-release` — the title is not on the page but the artist matches. **Usually innocent:**
+  all five in the owner's library were good links whose store spelled the title differently
+  ("Spirits of The Wild" for "Spirit of the Wild", "No Picture (Single)" for "No Picture",
+  "Depths w/ Peace Sine" for "Depths"). The tool prints no command for these on purpose. Open
+  the page and decide.
+- `mismatch` / `currency` — the page is right and what was recorded about it is not. Amend.
 
 **Which failure you have decides which command fixes it**, and they are not interchangeable:
 
