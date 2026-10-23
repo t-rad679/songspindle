@@ -397,7 +397,7 @@ def test_sync_puts_a_sourced_song_on_the_sources_dashboard(project):
     b = _backend(project)
     data = extract_dashboard_data(b.read_system_note(LIBRARY_REF, "Sources view"))
     assert [r["id"] for r in data["rows"]] == [song.identity] and data["rows"][0]["status"] == "sourced"
-    assert data["bundles"][0]["url"] == "https://apashe.bandcamp.com/album/majesty" and data["totals"] == {"shown": 1, "known": 7.0, "free": 0, "unknown": 0}
+    assert data["bundles"][0]["url"] == "https://apashe.bandcamp.com/album/majesty" and data["totals"] == {"shown": 1, "known": 7.0, "free": 0, "unknown": 0, "foreign": 0, "currency": "USD"}
     view = b.read_system_note(LIBRARY_REF, "Sources view")
     assert run(["sync"], project)[0] == 0
     assert _backend(project).read_system_note(LIBRARY_REF, "Sources view") == view, "unchanged links: byte-identical, so the op reports unchanged"

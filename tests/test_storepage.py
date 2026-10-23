@@ -1,0 +1,299 @@
+"""Auditing a recorded link against the page it was read from (`core/storepage.py`).
+
+Pure: page text in, verdict out. The network half lives in `tools/link_audit.py`, which
+has nothing in it but the fetch loop and the report.
+"""
+from tinkertune.core.storepage import (CURRENCY, MISMATCH, OK, SOFT, UNCHECKABLE, SUSPECT, UNREADABLE, WRONG_RELEASE,
+                                       audit_price, audit_release, base_title, page_prices, page_release)
+
+# Trimmed real shapes. `LD` is the schema.org block every Bandcamp page carries and the
+# only place the SELLER's currency can be read: the page also carries a viewer-country
+# table whose own `"currency"` key comes first and says USD on every page in the world.
+def _ld(code):
+    return '<script type="application/ld+json">{"offers":{"priceCurrency":"%s"}}</script>' % code
+
+
+def _tralbum(body):
+    return '<div data-tralbum="%s"></div>' % body.replace('"', "&quot;")
+
+
+# A fixed-price album at 14.99 whose two tracks sell at 1.00 each.
+PLAIN = _ld("USD") + _tralbum('{"current":{"minimum_price":14.99,"set_price":14.99,"is_set_price":true},'
+                              '"trackinfo":[{"title":"One","price":1.0},{"title":"Two","price":1.0}]}')
+# Name-your-price with a zero floor. `set_price` is populated but unused, which is the
+# normal shape and the one that made a stale 9.0 look like an album price.
+ENTITY = _ld("USD") + _tralbum('{"current":{"minimum_price":0.0,"set_price":9.0,"is_set_price":null},'
+                               '"trackinfo":[{"price":0.0}]}')
+YEN = _ld("JPY") + _tralbum('{"current":{"minimum_price":1650.0,"set_price":1650.0,"is_set_price":true}}')
+
+
+def test_page_prices_reads_the_release_and_ignores_everything_else():
+    p = page_prices(PLAIN)
+    assert p["currency"] == "USD" and p["album"] == 14.99
+    assert p["figures"] == [1.0, 14.99], "the album figure and every track figure, deduplicated and sorted"
+    e = page_prices(ENTITY)
+    assert e["currency"] == "USD" and e["album"] == 0.0 and e["floor"] == 0.0
+    assert e["figures"] == [0.0], "set_price is 9.0 here and means nothing: is_set_price is not true"
+    assert page_prices("<html>nothing here</html>") == {"currency": None, "album": None, "floor": None,
+                                                        "figures": [], "set": None}
+
+
+def test_the_sellers_currency_is_read_from_the_schema_block_not_the_country_table():
+    """The bug that made this audit report two correct records as wrong. Every Bandcamp page
+    opens with a viewer-country table whose first entry is `{"country":"US",
+    "currency":"USD"}`; taking the first `currency` key therefore said USD everywhere,
+    including on an Australian seller's page that says AUD in the block that counts."""
+    page = ('<script>var countries = [{"is_default":true,"country":"US","currency":"USD"}];</script>'
+            + _ld("AUD") + _tralbum('{"current":{"minimum_price":2.25,"set_price":2.25,"is_set_price":true}}'))
+    assert page_prices(page)["currency"] == "AUD"
+    assert audit_price("$2.25 AUD or more", page_prices(page))[0] == OK, "the record was right all along"
+
+
+def test_merch_and_package_prices_are_not_release_figures():
+    """One real track page offered eight scraped "figures" up to 295.75 — vinyl, shirts and
+    bundles — none of which the recorded price could ever have been."""
+    page = (_ld("USD") + _tralbum('{"current":{"minimum_price":2.25,"set_price":2.25,"is_set_price":true}}')
+            + '<script>{"packages":[{"price":295.75,"description":"vinyl"},{"price":17.9,"description":"shirt"}]}</script>')
+    assert page_prices(page)["figures"] == [2.25]
+    assert audit_price("$17.90", page_prices(page))[0] == MISMATCH, "a shirt is not evidence the record is right"
+
+
+def test_a_dropped_leading_digit_is_the_mismatch_this_exists_to_find():
+    """The real defect: four Bandcamp prices in the owner's library were recorded with the
+    leading digit missing, which skewed the bundles table's cost-per-track ranking by up to
+    11x and was invisible on the dashboard because $4.99 is a perfectly plausible price."""
+    verdict, msg = audit_price("$4.99 album / $1 track", page_prices(PLAIN))
+    assert verdict == MISMATCH and "14.99" in msg and "4.99" in msg
+
+
+def test_a_price_the_page_agrees_with_passes_whichever_figure_it_matches():
+    assert audit_price("$14.99 album / $1 track", page_prices(PLAIN))[0] == OK
+    assert audit_price("$1 track", page_prices(PLAIN))[0] == OK, "a track-scope link matches a track figure"
+    assert audit_price("$14.99", page_prices(PLAIN))[0] == OK
+    assert audit_price("free / name your price", page_prices(ENTITY))[0] == OK, "soft, but its 0 IS the page's figure"
+
+
+def test_a_currency_disagreement_is_its_own_verdict():
+    verdict, msg = audit_price("$1650", page_prices(YEN))
+    assert verdict == CURRENCY and "JPY" in msg and "USD" in msg
+    assert audit_price("¥1650 album", page_prices(YEN))[0] == OK, "recorded in the page's own currency"
+
+
+def test_what_cannot_be_judged_says_so_rather_than_guessing():
+    assert audit_price("$7", page_prices("<html/>"))[0] == UNREADABLE, "no price on the page: no verdict"
+    assert audit_price("unknown", page_prices(PLAIN))[0] == UNCHECKABLE, "nothing recorded to compare"
+    assert audit_price("name your price", page_prices(PLAIN))[0] == UNCHECKABLE
+
+
+def test_a_free_record_against_a_paid_page_is_a_mismatch():
+    assert audit_price("free", page_prices(PLAIN))[0] == MISMATCH, "the page has no zero figure"
+
+
+def test_rounding_does_not_invent_a_mismatch():
+    page = page_prices(_ld("USD") + _tralbum('{"current":{"minimum_price":7.0,"set_price":7.0,"is_set_price":true}}'))
+    assert audit_price("$7", page)[0] == OK and audit_price("$7.00", page)[0] == OK
+    assert audit_price("$7.01", page)[0] == MISMATCH
+
+
+def test_a_page_with_a_currency_and_no_figures_is_unreadable_not_a_crash():
+    """Found by running the real audit: the figures guard only fired when the currency was
+    also missing, so a page announcing USD and no price reached `figures[-1]` on an empty
+    list. 104 pages in and the whole run died."""
+    page = page_prices(_ld("USD"))
+    assert page["figures"] == [] and page["currency"] == "USD"
+    assert audit_price("$7", page)[0] == UNREADABLE
+    assert audit_price("¥220", page)[0] == CURRENCY, "a unit disagreement is still decidable without a figure"
+
+
+def test_a_soft_record_is_judged_against_the_floor_not_the_figures():
+    """Also found by running it: Bandcamp does not publish the SUGGESTED amount, only the
+    floor, so comparing a suggestion against the page's figures reported a mismatch for
+    every name-your-price record in the library. A third of them are name-your-price."""
+    page = page_prices(_ld("USD") + _tralbum('{"current":{"minimum_price":0.0,"is_set_price":false},'
+                                             '"trackinfo":[{"price":9.0}]}'))
+    assert audit_price("free / name your price (suggested $6)", page) == (
+        SOFT, "6 recorded as a suggestion or floor; page floor 0"), "6 is not a claim about the page"
+    assert audit_price("$6", page)[0] == MISMATCH, "the same number recorded as a firm price IS a claim"
+    # The one thing a soft record still gets wrong: understating what you must pay.
+    firm_floor = page_prices(_ld("USD") + _tralbum('{"current":{"minimum_price":12.0,"is_set_price":false}}'))
+    verdict, msg = audit_price("$1.50 or more", firm_floor)
+    assert verdict == MISMATCH and "below the page's floor" in msg and "12" in msg
+    assert audit_price("$12 or more", firm_floor)[0] == OK, "soft and in agreement is agreement"
+
+
+# ── Beatport: a Next.js app with no schema.org price, but the whole release hydrated ──
+
+def _beatport_page(album, currency_key="code", tracks=(1.49,)):
+    import json as J
+    blob = {"props": {"pageProps": {
+        "release": {"price": {currency_key: "USD", "value": album}},
+        "dehydratedState": {"queries": [{"state": {"data": {"results": [{"price": {"value": t}} for t in tracks]}}}]},
+    }}}
+    return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
+
+
+def test_beatport_prices_are_read_from_the_hydration_blob():
+    """Seven of the owner's links are Beatport, and one is the release the dashboard ranks
+    cheapest per track — recorded as "0.86 album / .49 track" against a page saying $8.99
+    and $1.49. Before this the audit called every Beatport page unreadable."""
+    p = page_prices(_beatport_page(8.99))
+    assert p["currency"] == "USD" and p["album"] == 8.99 and p["figures"] == [1.49, 8.99]
+    assert p["floor"] == 8.99, "Beatport has no name-your-price: the price is the floor"
+    verdict, msg = audit_price("0.86 album / .49 track", p)
+    assert verdict == MISMATCH and "8.99" in msg
+    assert audit_price("$8.99", p)[0] == OK and audit_price("$1.49 track", p)[0] == OK
+
+
+def test_a_beatport_track_page_spells_the_currency_differently():
+    """The release page says `price.code`, the track page says `price.currency`, for the
+    same field. Both are accepted rather than picking one and reporting the other store's
+    pages as currency-less."""
+    assert page_prices(_beatport_page(1.49, currency_key="currency"))["currency"] == "USD"
+    assert page_prices(_beatport_page(1.49, currency_key="code"))["currency"] == "USD"
+
+
+def test_a_next_app_that_is_not_a_store_page_is_not_mistaken_for_one():
+    assert page_prices('<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}}}</script>'
+                       )["figures"] == []
+    assert page_prices('<script id="__NEXT_DATA__" type="application/json">not json</script>')["figures"] == []
+
+
+# ── is it the right release? the question that mattered more than the price ──
+
+def _bp_release(name, artists, tracks, mixes=None):
+    """A Beatport release page. `tracks` are (title, isrc) pairs; `mixes` their mix names.
+    The recommendation carousel is included on purpose: it is a second `results` list, it
+    names OTHER releases, and reading it as the tracklist would make every page match
+    everything."""
+    import json as J
+    mixes = mixes or ["Original Mix"] * len(tracks)
+    blob = {"props": {"pageProps": {
+        "release": {"name": name, "artists": [{"name": a} for a in artists],
+                    "price": {"code": "USD", "value": 9.99}},
+        "dehydratedState": {"queries": [
+            {"state": {"data": {"results": [{"name": "Some Other Record"}]}}},        # carousel: no ISRCs
+            {"state": {"data": {"results": [{"name": t, "mix_name": m, "isrc": i}
+                                            for (t, i), m in zip(tracks, mixes)]}}},
+        ]},
+    }}}
+    return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
+
+
+def _bp_track(track_name, mix, isrc, artists, on_release):
+    import json as J
+    blob = {"props": {"pageProps": {"track": {
+        "track_name": track_name, "mix_name": mix, "isrc": isrc,
+        "artists": [{"name": a} for a in artists], "release": {"name": on_release},
+        "price": {"currency": "USD", "value": 1.49}}}}}
+    return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
+
+
+def _bc_album(artist, title, tracks):
+    return _ld("USD") + _tralbum('{"artist":"%s","item_type":"album","current":{"minimum_price":10.0,"title":"%s"},'
+                                 '"trackinfo":[%s]}'
+                                 % (artist, title, ",".join('{"title":"%s","price":null}' % t for t in tracks)))
+
+
+def test_base_title_drops_a_version_qualifier_only():
+    assert base_title("Majesty (CloZee Remix)") == "Majesty"
+    assert base_title("EMPYRE, Pt. 2 (Heyz Remix)") == "EMPYRE, Pt. 2"
+    assert base_title("Rocketship - Skysia Remix") == "Rocketship"
+    assert base_title("Us (feat. The Kite String Tangle)") == "Us (feat. The Kite String Tangle)", "a feature is not a version"
+    assert base_title("Pt. 2 (Reprise)") == "Pt. 2 (Reprise)", "'reprise' is not one of the version words"
+
+
+def test_page_release_reads_who_the_page_says_it_is_selling():
+    r = page_release(_bp_release("Requiem", ["Apashe"], [("Majesty", "CA5KR1714619"), ("Lacrimosa", "CA5KR1714618")],
+                                 ["Instrumental Mix", "Original Mix"]))
+    assert r["title"] == "Requiem" and r["artists"] == ["Apashe"] and r["kind"] == "album"
+    assert [t["title"] for t in r["tracks"]] == ["Majesty (Instrumental Mix)", "Lacrimosa (Original Mix)"]
+    assert "Some Other Record" not in [t["title"] for t in r["tracks"]], "the carousel is not the tracklist"
+    b = page_release(_bc_album("CloZee", "Neon Jungle", ["Mirage", "Heya"]))
+    assert (b["title"], b["artists"], b["kind"]) == ("Neon Jungle", ["CloZee"], "album")
+    assert [t["title"] for t in b["tracks"]] == ["Mirage", "Heya"]
+    assert page_release("<html>nothing</html>") is None
+
+
+def test_an_isrc_on_the_page_settles_it():
+    """An ISRC names a recording, so a hit is decisive and needs no title comparison —
+    which matters because titles are where every near-miss lives."""
+    page = page_release(_bp_track("1 More Mile", "Original Mix", "USA2P1822442", ["MEMBA"], "SAGA-II"))
+    assert audit_release(page, track_title="Whatever The Note Calls It", isrc="USA2P1822442")[0] == OK
+    # A MISS settles nothing: the same recording carries different ISRCs across pressings,
+    # so it falls through to the titles rather than condemning the link on its own.
+    v, m = audit_release(page, track_title="1 More Mile", isrc="SOMETHINGELSE00")
+    assert v == OK and "tracklist" in m
+
+
+def test_the_right_track_in_the_wrong_version_is_still_the_wrong_page():
+    """The link that slipped past a hand check: beatport.com/release/requiem/2221115 is
+    Apashe's Requiem — five tracks, instrumental and original mixes — and the queued track
+    was "Majesty (CloZee Remix)". Comparing base titles alone calls that a match."""
+    page = page_release(_bp_release("Requiem", ["Apashe"], [("Majesty", "CA5KR1714619")], ["Instrumental Mix"]))
+    v, m = audit_release(page, track_title="Majesty (CloZee Remix)", artists=["Apashe"], isrc="CA5KR1841691",
+                         release_title="Requiem (Remix EP)")
+    assert v == WRONG_RELEASE and "another version" in m and "Requiem" in m
+
+
+def test_a_slug_that_reads_right_over_a_wholly_different_release():
+    """beatport.com/release/vital-signs-remixed/4187062 renders "Bass Mode Pop Punk". The
+    store serves by id and never reads the slug, so the URL is not evidence of anything."""
+    page = page_release(_bp_release("Bass Mode Pop Punk", ["Dj Nastypants"],
+                                    [("Akira", "TCAHF2388407"), ("Destroy This", "TCAHF2388384")]))
+    v, m = audit_release(page, track_title="Make You Feel (Able Grey Remix)", artists=["Maddy O'Neal"],
+                         isrc="USA2P2502315", release_title="Vital Signs Remixed")
+    assert v == WRONG_RELEASE
+    assert "Bass Mode Pop Punk" in m and "Dj Nastypants" in m and "Akira" in m, "the message names what the page really is"
+
+
+def test_a_match_still_reports_a_release_title_that_disagrees():
+    page = page_release(_bc_album("CloZee", "Neon Jungle (Deluxe)", ["Heya"]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"], release_title="Neon Jungle")
+    assert v == OK and "Neon Jungle (Deluxe)" in m, "not a failure, but worth seeing"
+    assert audit_release(page_release(_bc_album("CloZee", "Neon Jungle", ["Heya"])),
+                         track_title="Heya", release_title="Neon Jungle")[1] == "'Heya' is in the page's tracklist"
+
+
+def test_a_feature_credit_and_a_dash_version_both_normalise():
+    page = page_release(_bc_album("CloZee", "Neon Jungle",
+                                  ["CloZee, The Kite String Tangle - Us (feat. The Kite String Tangle)"]))
+    assert audit_release(page, track_title="Us", artists=["CloZee", "The Kite String Tangle"])[0] == OK
+    dashed = page_release(_bc_album("Jaenga", "Rocketship", ["Rocketship - Skysia Remix"]))
+    assert audit_release(dashed, track_title="Rocketship (Skysia Remix)", artists=["Jaenga"])[0] == OK, \
+        "the store's dash and the library's parentheses are the same claim"
+
+
+def test_what_cannot_be_judged_is_not_condemned():
+    assert audit_release(None, track_title="x")[0] == UNREADABLE
+    assert audit_release(page_release("<html/>"), track_title="x")[0] == UNREADABLE
+    page = page_release(_bc_album("CloZee", "Neon Jungle", ["Heya"]))
+    assert audit_release(page, track_title="")[0] == UNCHECKABLE, "no title recorded: no verdict"
+    import json as J
+    empty = '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(
+        {"props": {"pageProps": {"release": {"name": "Something", "artists": []}}}})
+    assert audit_release(page_release(empty), track_title="Heya")[0] == UNCHECKABLE, "a page naming no tracks proves nothing"
+
+
+def test_a_title_that_disagrees_by_a_letter_is_suspect_not_condemned():
+    """5 of the first 19 flagged links were false positives, all of this shape: the owner's
+    library says "Spirit of the Wild" and the store says "Spirits of The Wild"; or the
+    library says "No Picture" and the store titles the release "No Picture (Single)"; or
+    the store appends a collaborator, "Depths w/ Peace Sine". Each was a perfectly good
+    link. A title miss by the SAME artist is handed over to be looked at, not rejected."""
+    page = page_release(_bc_album("Josh Teed", "Leaves In The Wind",
+                                  ["Spirits of The Wild", "The Jungle", "Leaves in The Wind"]))
+    v, m = audit_release(page, track_title="Spirit of the Wild", artists=["Josh Teed"])
+    assert v == SUSPECT and "same artist" in m and "Spirits of The Wild" in m
+    for title, tracks in [("No Picture", ["No Picture (Single)"]), ("Depths", ["Depths w/ Peace Sine"])]:
+        assert audit_release(page_release(_bc_album("A", "R", tracks)),
+                             track_title=title, artists=["A"])[0] == SUSPECT
+
+
+def test_a_different_artist_is_what_actually_condemns_a_page():
+    """The verdict rests on the artists, not the titles, because titles disagree innocently
+    and an artist with no name in common does not."""
+    page = page_release(_bc_album("Wave Mc", "Via d'uscita", ["Via d'uscita"]))
+    v, m = audit_release(page, track_title="MOONLIGHT (Comisar Remix)", artists=["CloZee"])
+    assert v == WRONG_RELEASE and "different artist" in m and "Wave Mc" in m
+    # With no artists recorded on either side there is nothing to discriminate on.
+    assert audit_release(page, track_title="MOONLIGHT (Comisar Remix)")[0] == SUSPECT

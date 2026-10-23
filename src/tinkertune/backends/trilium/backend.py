@@ -12,8 +12,8 @@ from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_ver
 from tinkertune.config.titles import config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
-from tinkertune.core.links import normalize_url
-from tinkertune.core.plan import (AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
+from tinkertune.core.links import apply_amendment, normalize_url
+from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, Op, OpResult, PlanReport, ReIdentify, RejectLink,
                                   SetMemberships, SetStatus, SetSystemAttributes, SetSystemNote, SetView)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Record, Ref
 from tinkertune.core import sources as SRC
@@ -632,7 +632,7 @@ class TriliumBackend(StorageBackend):
                 r = self._set_system_note(op, known, created_in_dry, dry)
             elif isinstance(op, SetStatus):
                 r = self._set_status(op, known, created_in_dry, dry)
-            elif isinstance(op, (AppendLink, RejectLink)):
+            elif isinstance(op, (AppendLink, RejectLink, AmendLink)):
                 r = self._link(op, known, created_in_dry, dry)
             elif isinstance(op, Delete):
                 r = self._delete(op, known, created_in_dry, dry)
@@ -1007,7 +1007,7 @@ class TriliumBackend(StorageBackend):
                     self._set_label(note, name, want_list)
         return OpResult(op, "updated" if changed else "unchanged", nid, ", ".join(changed))
 
-    def _link(self, op: AppendLink | RejectLink, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
+    def _link(self, op: AppendLink | RejectLink | AmendLink, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
         # Same reasoning as `_set_system_note`: a dry-placeholder `owner` correctly
         # has no Links note yet as far as this op can see, whether or not the
         # earlier `Create` gave it one via `op.children` — `_system_child_id`
@@ -1021,12 +1021,13 @@ class TriliumBackend(StorageBackend):
             links = data["links"]
         except (ValueError, KeyError, TypeError) as exc:
             return OpResult(op, "refused", cid, f"Links note does not parse as JSON ({exc}); refusing to overwrite it")
+        detail = ""
         if isinstance(op, AppendLink):
             key = normalize_url(op.link["url"])
             if any(normalize_url(l.get("url", "")) == key for l in links):
                 return OpResult(op, "unchanged", cid, "already recorded")
             links.append(dict(op.link))
-        else:
+        elif isinstance(op, RejectLink):
             key = normalize_url(op.url)
             hits = [l for l in links if normalize_url(l.get("url", "")) == key]
             if not hits:
@@ -1035,9 +1036,15 @@ class TriliumBackend(StorageBackend):
                 return OpResult(op, "unchanged", cid, "already rejected")
             for l in hits:
                 l["status"], l["rejected_reason"] = "rejected", op.reason
+        else:
+            ok, detail, err = apply_amendment(links, op.url, op.changes, actor=op.actor, reason=op.reason, today=op.today)
+            if err:
+                return OpResult(op, "refused", cid, err)
+            if not ok:
+                return OpResult(op, "unchanged", cid, detail)
         if not dry:
             self.c.put_content(cid, json.dumps(data, indent=2, ensure_ascii=False))
-        return OpResult(op, "updated", cid, "")
+        return OpResult(op, "updated", cid, detail)
 
     def _delete(self, op: Delete, known: dict[Ref, str], created_in_dry: set[Ref], dry: bool) -> OpResult:
         nid = self._resolve(op.ref, known, frozenset(created_in_dry))

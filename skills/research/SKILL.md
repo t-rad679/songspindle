@@ -212,10 +212,16 @@ from the page you actually read:
     on that store, and it is what a page nobody opened looks like.
   - NEVER reuse a --note across two URLs. If one sentence fits two pages, it describes
     neither. Each note describes the one page you read.
-  - Be most careful when the URL carries no words. An opaque id like `/_/default/p/3830140`
-    corroborates nothing, so your note is the only evidence that will ever exist for it; a
-    slug like `/track/footprints-comisar-remix` at least agrees with itself. On an opaque
-    URL the tracklist check above is not optional.
+  - THE WORDS IN A URL ARE NOT EVIDENCE. This was learned the hard way, after the opposite
+    was written here. A store serves its page by the numeric id and ignores the slug
+    completely: `beatport.com/release/vital-signs-remixed/4187062` renders "Bass Mode Pop
+    Punk" by Dj Nastypants, and `.../release/lszee-remixes/4984576` renders "Via d'uscita"
+    by Wave Mc. The slug is text nobody validates - including you, when you assembled it -
+    so a URL that reads exactly right tells you nothing at all. Twelve of the owner's links
+    were wrong this way and every one of them looked corroborated.
+    So: whenever a URL carries a numeric id - `/p/3830140`, `/release/<slug>/4187062`,
+    `/track/<slug>/19799400` - the tracklist check above is mandatory, and the slug counts
+    for nothing when you decide whether you have checked it.
 
 CHECK FOR A RELEASE FIRST. If the track sits on an album/EP/compilation, read that page too
 and record BOTH it and the track page - preference is expressed by order and --note, never
@@ -259,16 +265,54 @@ sweep in step 5, check every URL a wave recorded — it costs one request each:
 ```
 curl -sS -o /tmp/p.html -w 'HTTP %{http_code} final=%{url_effective}\n' -L \
   -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' '<url>'
+grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
 grep -o '<title>[^<]*</title>' /tmp/p.html
 grep -o 'minimum_price[^,]*' /tmp/p.html
-grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
 ```
 
-Confirm four things: the page returns 200; its title names the right artist and track; its
-price matches what was recorded; and **the page is selling the release the link claims** —
-the queued track's title appears in the page's own tracklist, and the recorded
-`--release-title` is the release the page actually offers. A link that fails any of these gets
-rejected and the track goes back in the queue.
+Confirm four things: the page returns 200; **the queued track's title appears on it**; the
+recorded `--release-title` is the release the page actually offers; and the price matches what
+was recorded.
+
+**The first grep is the one that decides**, and the `<title>` is the weakest of the four. On a
+JavaScript store there may not be a usable title at all — every Beatport page returns
+`<title>Play</title>` — while the tracklist still greps cleanly, because the data the page
+renders from is embedded in it. Measured against the owner's 16 Beatport links, the title check
+was useless on all 16 and the tracklist grep separated the 4 correct links from the 12 wrong
+ones with no ambiguity. A track page has no tracklist; there, grep for the artist instead.
+
+`.venv/bin/python tools/link_audit.py --library <id>` does all of this in bulk, and is worth
+running over a wave before the greps rather than after. It fetches each page once and asks it
+both questions — is this the release the link claims, and is the price right — then prints the
+`link amend` or `link reject` command for each finding. It reads Bandcamp and Beatport only;
+other stores come back `unreadable`, which is the tool's own limit and not a verdict about them,
+and those still need the greps.
+
+Read its three loud verdicts differently, because their false-positive rates are nothing alike:
+
+- `wrong-release` — the page is by a different artist, or sells a different version of the same
+  track. Fourteen of these in the owner's library and every one was real. Reject.
+- `suspect-release` — the title is not on the page but the artist matches. **Usually innocent:**
+  all five in the owner's library were good links whose store spelled the title differently
+  ("Spirits of The Wild" for "Spirit of the Wild", "No Picture (Single)" for "No Picture",
+  "Depths w/ Peace Sine" for "Depths"). The tool prints no command for these on purpose. Open
+  the page and decide.
+- `mismatch` / `currency` — the page is right and what was recorded about it is not. Amend.
+
+**Which failure you have decides which command fixes it**, and they are not interchangeable:
+
+- The page is *wrong* — a dead URL, or a different release than the link claims. `tinkertune
+  link reject <identity> --url … --reason …`, and the track goes back in the queue.
+- The page is *right* but something recorded about it is wrong — a misread price, a format
+  list, a `--release-title` copied from the search results, a note asserting more than the
+  page says. `tinkertune link amend <identity> --url … --price … --reason …`. The old value
+  and the reason are both kept in the entry, `status` never moves, and the correct page stays
+  recorded. Before this command existed the only way to change a price was to reject a page
+  that was perfectly good, so prices quietly stayed wrong: four in the owner's library had a
+  dropped leading digit ($14.99 recorded as $4.99), which skewed the dashboard's cost-per-
+  track ranking by up to 11×. Check the digits, not just the cents.
+
+`link amend` is the controller's, not a subagent's — a wave still writes with `link add` only.
 
 This is not a formality. A wave has reported a page on a domain the controller had already
 eliminated by hand, and it was real; the inverse happens too. Worse, and the reason the

@@ -79,7 +79,39 @@ function fire(event, sel, self) {
   if (!h) { problems.push(`no handler bound for ${event} ${sel}`); return; }
   h.fn.call(self);
 }
+const PAGER = "#root .tt-bundles .tt-pager";
 function rendered() { return (htmlSinks[MAIN] || "") + (htmlSinks[BUND] || ""); }
+
+/* The header is recomputed here from `model.totals` — written by core/sources.py — and
+ * compared to what the widget printed. The two sides of the currency rule (Python decides
+ * which figures are summable; JavaScript decides how they read) have to agree, and the
+ * bug this guards against produced a header that looked perfectly plausible. */
+function esc(x) {
+  return String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+const SYM = {USD: "$", EUR: "\u20ac", GBP: "\u00a3", JPY: "\u00a5", CAD: "CA$", AUD: "A$"};
+function expectedHeader(t) {
+  const sym = SYM[t.currency] || t.currency + " ";
+  let s = `${t.shown} track${t.shown === 1 ? "" : "s"} shown · ${sym}${t.known.toFixed(2)} known · ${t.free} free · ${t.unknown} unknown`;
+  if (t.foreign) s += ` · ${t.foreign} not in ${t.currency}`;
+  return s;
+}
+
+/* With the bundles table paged, a release is on exactly one page, so "reachable" means
+ * reachable by paging to it — not visible all at once. Walks forward from page 1 until
+ * the predicate holds or the pages run out, leaving the table back on page 1. */
+function findAcrossPages(ok) {
+  fire("change", ".tt-page-size", {value: "10"});
+  for (let i = 0; i < 200; i++) {
+    if (ok()) { fire("change", ".tt-page-size", {value: "10"}); return true; }
+    const before = htmlSinks[BUND] || "";
+    fire("click", ".tt-page-next", {});
+    if ((htmlSinks[BUND] || "") === before) break;          // the next button refused: last page
+  }
+  const found = ok();
+  fire("change", ".tt-page-size", {value: "10"});           // resets state.page to 0 as well
+  return found;
+}
 function record(name) {
   states += 1;
   const all = rendered() + (textSinks["#root .tt-summary"] || "");
@@ -89,6 +121,47 @@ function record(name) {
 }
 
 record("initial");
+if (model.totals) {
+  const want = expectedHeader(model.totals);
+  const got = textSinks["#root .tt-summary"] || "";
+  if (got !== want) problems.push(`header disagrees with core/sources.py totals\n                 python: ${want}\n                 widget: ${got}`);
+}
+
+/* Paging the bundles table (§5.5). Every size, both directions, and the invariant that
+ * walking every page of a size visits every release exactly once. */
+for (const size of ["10", "25", "50", "0"]) {
+  fire("change", ".tt-page-size", {value: size});
+  record(`page size ${size === "0" ? "all" : size}`);
+}
+fire("change", ".tt-page-size", {value: "10"});
+{
+  const seen = [];
+  for (let i = 0; i < 200; i++) {
+    const page = htmlSinks[BUND] || "";
+    (model.bundles || []).forEach((b) => { if (page.includes(`data-copy="${esc(b.url)}"`)) seen.push(b.key); });
+    record(`bundles page ${i + 1}`);
+    const before = page;
+    fire("click", ".tt-page-next", {});
+    if ((htmlSinks[BUND] || "") === before) break;
+  }
+  const uniq = new Set(seen);
+  if (uniq.size !== seen.length) problems.push(`a release appeared on more than one page (${seen.length} slots, ${uniq.size} distinct)`);
+  if ((model.bundles || []).length && uniq.size !== (model.bundles || []).length) {
+    problems.push(`paging visited ${uniq.size} of ${(model.bundles || []).length} releases`);
+  }
+  for (let i = 0; i < 200; i++) {
+    const before = htmlSinks[BUND] || "";
+    fire("click", ".tt-page-prev", {});
+    if ((htmlSinks[BUND] || "") === before) break;
+  }
+  record("paged back to the first page");
+  // The empty model never draws the tables at all (it renders the "nothing sourced"
+  // message and returns), so there is no pager to assert on.
+  if ((model.rows || []).length && !/page 1 \/|release/.test(htmlSinks[PAGER] || "")) {
+    problems.push("the pager rendered nothing after paging back");
+  }
+}
+fire("change", ".tt-page-size", {value: "10"});
 for (const v of ["apashe", "zzzznomatch", ""]) { fire("input", ".tt-search", {value: v}); record(`search=${v || "(cleared)"}`); }
 for (const c of ["trust4", "cdj", ...(model.statuses || [])].map((s) => (s === "trust4" || s === "cdj" ? s : `status:${s}`))) {
   fire("click", ".tt-chip", {attrs: {"data-chip": c}}); record(`chip on ${c}`);
@@ -106,6 +179,51 @@ for (const col of ["release", "price", "cost", "clears", "seller"]) {
   for (let i = 0; i < 3; i++) { fire("click", "thead th[data-col]", {attrs: {"data-table": "bundles", "data-col": col}}); record(`sort bundles ${col} x${i + 1}`); }
 }
 
+/* A sort has to be applied to the whole set and the page cut out of the RESULT, not the
+ * other way round — slicing first and sorting the slice gives each page its own little
+ * ordering, which looks right on page 1 and is wrong everywhere else. Walking every page
+ * under a sort must therefore produce a monotone sequence, not a sawtooth one. */
+fire("change", ".tt-page-size", {value: "10"});
+{
+  const byKey = {};
+  (model.bundles || []).forEach((b) => { byKey[b.key] = b; });
+  const clickCol = (col) => fire("click", "thead th[data-col]", {attrs: {"data-table": "bundles", "data-col": col}});
+  // Counting clicks is not enough to get back to "unsorted": the cycle is three long, so
+  // three more clicks from a sorted column land on sorted again. The widget prints an
+  // arrow in the header of whichever column is sorted, so clear it by looking.
+  const sortedOn = (col) => new RegExp(`data-col="${col}">[^<]*[\u25b2\u25bc]`).test(htmlSinks[BUND] || "");
+  const resetCol = (col) => { for (let i = 0; i < 4 && sortedOn(col); i++) clickCol(col); };
+  const pagedSequence = () => {
+    const seq = [];
+    for (let i = 0; i < 200; i++) {
+      const page = htmlSinks[BUND] || "";
+      (model.bundles || [])
+        .map((b) => ({key: b.key, at: page.indexOf(`data-copy="${esc(b.url)}"`)}))
+        .filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)
+        .forEach((x) => seq.push(x.key));
+      const before = page;
+      fire("click", ".tt-page-next", {});
+      if ((htmlSinks[BUND] || "") === before) break;
+    }
+    return seq;
+  };
+  for (const [col, valueOf] of [["price", (b) => b.price_value], ["clears", (b) => b.clears.length]]) {
+    for (const clicks of [1, 2]) {
+      resetCol(col);
+      for (let i = 0; i < clicks; i++) clickCol(col);                 // 1 = ascending, 2 = descending
+      const seq = pagedSequence().map((k) => valueOf(byKey[k])).filter((v) => v != null);
+      const up = seq.every((v, i) => i === 0 || seq[i - 1] <= v);
+      const down = seq.every((v, i) => i === 0 || seq[i - 1] >= v);
+      if (!up && !down) {
+        problems.push(`bundles sorted by ${col} ${clicks === 1 ? "ascending" : "descending"} is not monotone across pages: ${seq.join(", ")}`);
+      }
+      record(`sorted + paged bundles ${col} x${clicks}`);
+      resetCol(col);
+    }
+  }
+  fire("change", ".tt-page-size", {value: "10"});
+}
+
 /* Every row's drawer must be reachable in the DEFAULT mode (separate bundles ON) from
  * one of the two tables. This is the check that caught the original defect. */
 fire("change", ".tt-group", {checked: false});
@@ -113,7 +231,7 @@ fire("change", ".tt-separate", {checked: true});
 const unreachable = [];
 for (const r of model.rows || []) {
   fire("click", ".tt-caret", {attrs: {"data-id": r.id}});
-  if (!rendered().includes("copy transition command")) unreachable.push(r.id);
+  if (!findAcrossPages(() => rendered().includes("copy transition command"))) unreachable.push(r.id);
   record(`drawer ${r.id}`);
   fire("click", ".tt-caret", {attrs: {"data-id": r.id}});
 }
