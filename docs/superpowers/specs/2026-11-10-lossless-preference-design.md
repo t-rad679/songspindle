@@ -107,7 +107,10 @@ invariant that no status changes without the state machine seeing it holds.
 
 ### Op, backend, CLI
 
-- `RestoreLink(ref, url, reason)` in `core/plan.py` — identical shape to `RejectLink`.
+- `RestoreLink(ref, url, reason, actor, today)` in `core/plan.py`. Note it is **not**
+  `RejectLink`'s shape: it carries `actor` and `today` for `AmendLink`'s reason — a restore
+  appends an `amendments` record, and that record's date must be the one a dry run printed
+  rather than whatever the clock says when the write lands.
 - `_restore_link` in `backends/fake.py` mirroring `_reject_link`; same for the Trilium
   backend.
 - `link restore NOTE --url … --reason … [--actor] [--dry-run]` in `cli/link.py`.
@@ -331,10 +334,22 @@ Trilium side, after R29 lands:
   snapshot's view of an MP3 row wins. Under lossless preference these change meaning and
   are rewritten, not renamed.
 
-New tests: `restore_link` happy path and all four refusals; the restore→`missing →
-sourced` follow-up including the skipped-and-reported case; `_format_rank` across all
-four tiers; `lossy_only` and `unplayable_projected`; a `tools/restorable_links.py`
-fixture case.
+New tests: `restore_link`'s happy path and all four refusals; `apply_restore` over a
+links list; the restore→`missing → sourced` follow-up, plus the case where the song is not
+at `missing` so no edge is taken; `_format_rank` across all four tiers (the fourth asserted
+on the rank directly, since no fixture row is both lossy and unplayable); `lossy_only` and
+`unplayable_projected`.
+
+`tools/restorable_links.py` gets **no** unit test, matching `tools/link_audit.py`: `tools/`
+is not an importable package, and the script's only judgement is its call to
+`hard_rule_rejection`, which the `restore_link` refusal tests already cover from both
+directions. It is verified by running it against the real library, which is also how the
+backlog gets counted.
+
+The *skipped-and-reported* transition branch is not separately tested. Reaching it needs a
+refused `SetStatus` or an unreadable re-read, for which the fake backend offers no hook,
+and it is identical in shape to `reject`'s, which `test_link_reject_does_not_block_on_unrelated_link_status`
+covers.
 
 ## Phase 2 — the migration (separate, gated, after Phase 1 ships)
 
