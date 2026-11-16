@@ -275,7 +275,7 @@ State machine: `missing → sourced` (either, via `link add`; widened by R29 so 
 
 ## 10. Command surface
 
-`tinkertune setup [--write-marker NOTEID] [--refresh-views]`, `backend`, `fetch`, `sync`, `validate`, `status`, `queue`, `link add|reject|amend`, `transition`, `index rebuild`, `unlock [--force]`, `test`. Global options: `--trilium` / `--obsidian`, `--pair ID`, `--json` on reporting commands, `--dry-run` on writing commands. No command ever prompts.
+`tinkertune setup [--write-marker NOTEID] [--refresh-views]`, `backend`, `fetch`, `sync`, `validate`, `status`, `queue`, `link add|reject|restore|amend`, `transition`, `index rebuild`, `unlock [--force]`, `test`. Global options: `--trilium` / `--obsidian`, `--pair ID`, `--json` on reporting commands, `--dry-run` on writing commands. No command ever prompts.
 
 | Exit | Meaning |
 | --- | --- |
@@ -298,7 +298,7 @@ Per [Classification and Crate Generation](#root/xFj3HNvX7zpe/dEEBaWC0keZc/MVcsxo
 
 ## 12. Skills
 
-Per [Skills](#root/xFj3HNvX7zpe/dEEBaWC0keZc/jG05MJK418n0). A Claude Code plugin in the repository with a local marketplace manifest. Every skill begins with `tinkertune backend` and handles exits 3, 5, 6 and 7 by asking the owner, never by retrying blindly. `setup` is the only skill that creates a library; it asks for the parent note, runs `tinkertune setup`, then asks for the first provider and pair and creates their configuration notes through the command. `research` and `import` are the only skills with judgement and carry TuneTracker's rules verbatim (pages never files, never re-propose a rejected link, FLAC-only rejected, prefer releases that clear several queued tracks, never download, never set status by hand, run sync yourself afterwards).
+Per [Skills](#root/xFj3HNvX7zpe/dEEBaWC0keZc/jG05MJK418n0). A Claude Code plugin in the repository with a local marketplace manifest. Every skill begins with `tinkertune backend` and handles exits 3, 5, 6 and 7 by asking the owner, never by retrying blindly. `setup` is the only skill that creates a library; it asks for the parent note, runs `tinkertune setup`, then asks for the first provider and pair and creates their configuration notes through the command. `research` and `import` are the only skills with judgement and carry TuneTracker's rules verbatim (pages never files, never re-propose a rejected link, FLAC-only rejected (retired by R29, 2026-11-10: format is no longer a hard rule), prefer releases that clear several queued tracks, never download, never set status by hand, run sync yourself afterwards).
 
 ## 13. Code structure
 
