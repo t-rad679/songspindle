@@ -865,6 +865,12 @@ backlog cannot be counted by search. Prints a ready-to-run link restore
 per finding and stops there, as link_audit.py does."
 ```
 
+
+Measured 2026-11-16 (real library, read-only): 18 rejected links that no live hard rule rejects, on 17 songs, in two groups:
+- Retired-rule group (restorable; exit 1): 2 links, both on Wurme — Fly, both "no CDJ-playable format (aac)". The library holds zero FLAC-format rejections.
+- Judgement group (listed, no restore command): 16 links rejected by the page audit or owner, never by a rule. By reason: wrong release, Beatport id 4187062 x5; id 4984576 x4; id 5317457 x3; wrong release, OTOTOY x2; wrong version, Beatport id 2221115 x1; wrong track, Beatport id 19799400 x1.
+Phase 2 should size the format backlog at 2, not 18.
+
 ---
 
 ### Task 6: Lossless projection and the re-specified metrics
