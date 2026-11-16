@@ -23,6 +23,28 @@ and prints what to add to the library container by hand.
   file — read them with the Trilium MCP `get_note`/`get_attributes` tools before running
   anything that imports a file.
 
+### The beets config this skill requires
+
+```yaml
+plugins: convert
+convert:
+  auto: yes
+  never_convert_lossy_files: yes
+  delete_originals: yes
+  format: aiff
+  formats:
+    aiff:
+      command: flac2aiff $source $dest
+      extension: aiff
+```
+
+`never_convert_lossy_files` is what leaves an MP3-only release alone — transcoding a lossy
+source gains nothing and MP3 plays on every CDJ ever made. `delete_originals` is the
+convert-and-replace decision. The owner's path template ends in `$format`, so the result
+places itself in `AIFF/` with no path logic. `flac2aiff` lives in the `env` repo at
+`~/src/env/bin/flac2aiff` and preserves bit depth; `command: ffmpeg …` directly would
+silently truncate 24-bit sources.
+
 ## Backend first
 
 - **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
@@ -79,4 +101,8 @@ The owner points; this skill never downloads.
 - No fuzzy matching thresholds. Equal-or-not, with the human deciding the rest.
 - Never rename, move, or retag files outside beets' own import.
 - Never edit a song note by hand; `tinkertune transition` is the only writer.
-- If a file is FLAC, stop: it is not CDJ-playable. Tell the owner; do not convert it.
+- A FLAC file is converted to AIFF by beets' `convert` plugin during import; the FLAC does
+  not enter the library (R29). Refuse the import, naming the missing key, if the owner's
+  `beetsConfig` does not configure `convert` — importing a FLAC into the library would
+  break the invariant that every library row is CDJ-playable, which is the invariant that
+  replaced the research-side hard rule.
