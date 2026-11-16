@@ -59,7 +59,7 @@ a decision is an exit code plus the choices, printed to stderr.
 | 5 | the library is locked by another run that is still alive — a lock whose holder process is gone is reclaimed, not refused |
 | 6 | the backend is unreachable or below its version floor |
 | 7 | a feature this command needs is unsupported by the active backend's capabilities |
-| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed, …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
+| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed (`link add` of a rejected URL; `link restore` is the way back), …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
 | 9 | a provider error (a snapshot, a credential, or `mixxxlib` itself), including a stale-snapshot refusal on `crates plan`/`apply` or `prune` |
 | 10 | partial `crates apply`: the library provider was mutated but the backend could not be settled afterward (`UnsettledApplyError`) — read the report named in the error before touching the library again |
 
@@ -72,7 +72,7 @@ a decision is an exit code plus the choices, printed to stderr.
 | `tinkertune validate [--json]` | no | check every note/view/config for schema and state violations; exit 4 on findings |
 | `tinkertune status [--bundles] [--top N] [--json]` | no | the burn-down by tier and state, next-up, bundle opportunities |
 | `tinkertune queue [--limit N] [--tier T] [--json] [--release] [--show]` | locks only (leases locally) | select and lease the next research candidates |
-| `tinkertune link add\|reject\|list NOTE ...` | yes (`add`/`reject`) | record a candidate or rejected source on a song's Links note |
+| `tinkertune link add\|reject\|restore\|amend\|list NOTE ...` | yes (all but `list`) | record a candidate or rejected source on a song's Links note |
 | `tinkertune transition NOTE STATUS --actor owner\|agent [...]` | yes | the one sanctioned owner-attribute write — the state machine |
 | `tinkertune unlock [--force]` | yes | release the library lock; a holder whose process is gone needs no `--force` (the next command reclaims it anyway) — `--force` is for a holder that may still be writing, and never without the owner's say-so |
 | `tinkertune test [pytest args]` | no | run this package's own test suite |
