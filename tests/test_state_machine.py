@@ -61,4 +61,11 @@ def test_missing_to_acquired_is_the_owners():
 
 def test_owner_edges():
     assert is_owner_edge("sourced", "acquired") and is_owner_edge("missing", "acquired") and is_owner_edge("sourced", "missing")
-    assert not is_owner_edge("missing", "sourced") and not is_owner_edge("playable", "missing")
+    assert not is_owner_edge("playable", "missing")
+    assert is_owner_edge("missing", "sourced"), "R29: widened to either; an owner restoring a link can take it"
+
+
+def test_missing_to_sourced_is_either_actors_but_still_needs_a_candidate():
+    assert transition(fm("missing", links=[{"status": "candidate"}]), "sourced", "owner")["status"] == "sourced"
+    with pytest.raises(IllegalTransition, match="candidate"):
+        transition(fm("missing"), "sourced", "owner")

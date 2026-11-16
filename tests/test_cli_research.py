@@ -315,3 +315,46 @@ def test_link_amend_refuses_identity_fields_an_unknown_link_and_a_hard_rule(sync
     code, out, err = run(["link", "amend", sid, "--url", url, "--trust", "1", "--reason", "r"], synced)
     assert code == 8 and "link reject" in (out + err)
     assert _b(synced).read_links(_b(synced).find("song", sid)).links[0]["formats"] == ["aiff", "mp3"], "refused means untouched"
+
+
+def test_link_restore_recovers_a_rejected_link_and_resources_the_song(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    url = "https://a.example/p"
+    run(["link", "add", song.identity, "--url", url, "--trust", "4", "--quality", "4",
+         "--release-scope", "track", "--source-type", "other"], synced)
+    assert run(["link", "reject", song.identity, "--url", url, "--reason", "wrong release"], synced)[0] == 0
+    assert _b(synced).find("song", song.identity).attributes["status"] == "missing"
+
+    code, out, err = run(["link", "restore", song.identity, "--url", url, "--reason", "rejected in error"], synced)
+    assert code == 0 and "link restored" in out
+    assert "missing → sourced (owner: link restore)" in out
+    assert _b(synced).find("song", song.identity).attributes["status"] == "sourced"
+
+
+def test_link_restore_refuses_a_live_hard_rule_and_an_unknown_link(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    bad = "https://cdn.example.com/track.mp3"      # a direct file URL: rejected on sight, and permanently
+    run(["link", "add", song.identity, "--url", bad, "--trust", "4", "--quality", "5",
+         "--release-scope", "track", "--source-type", "other", "--formats", "mp3"], synced)
+    code, out, err = run(["link", "restore", song.identity, "--url", bad, "--reason", "r"], synced)
+    assert code == 8 and "still rejectable" in (out + err)
+    assert run(["link", "restore", song.identity, "--url", "https://nowhere.example/", "--reason", "r"], synced)[0] == 8
+
+
+def test_link_restore_does_not_depend_on_the_songs_status(synced):
+    """The restore is the contract and is never blocked by the transition question. With
+    another live candidate the song stays `sourced`, so no edge is taken and the restore
+    still lands — the mirror of test_link_reject_does_not_block_on_unrelated_link_status."""
+    sid = _sourced(synced)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    run(["link", "add", sid, "--url", "https://b.example/other", "--trust", "4", "--quality", "4",
+         "--release-scope", "track", "--source-type", "other"], synced)
+    assert run(["link", "reject", sid, "--url", url, "--reason", "wrong release"], synced)[0] == 0
+    assert _b(synced).find("song", sid).attributes["status"] == "sourced", "another candidate remains"
+
+    code, out, err = run(["link", "restore", sid, "--url", url, "--reason", "rejected in error"], synced)
+    assert code == 0 and "link restored" in out and "→ sourced" not in out
+    links = {l["url"]: l for l in _b(synced).read_links(_b(synced).find("song", sid)).links}
+    assert links[url]["status"] == "candidate" and links[url]["rejected_reason"] == ""

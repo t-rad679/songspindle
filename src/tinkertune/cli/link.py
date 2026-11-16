@@ -1,4 +1,4 @@
-"""`tinkertune link add|reject|amend|list` (§9.6/§10): record where a song can be bought.
+"""`tinkertune link add|reject|restore|amend|list` (§9.6/§10): record where a song can be bought.
 
 Links are download *pages*, never files — `classify()` applies the hard rules (a
 direct file URL, or a trust-1 source, is recorded `rejected` on sight, never
@@ -6,6 +6,10 @@ discarded) before anything is written. `add` advances `missing → sourced` the
 moment it records the first candidate link; `reject` returns `sourced → missing`
 once every link has been rejected. Both go through `state_machine.transition`
 for the guard, never decide the edge themselves.
+
+`restore` is `reject`'s mirror (R29): it returns a rejected link to `candidate` and
+advances `missing → sourced` if it is the first candidate. It refuses anything a live
+hard rule still rejects, so a direct file URL or a trust-1 source can never come back.
 
 `amend` is the one command that writes over a link already recorded, and it is bounded so
 that doing so cannot move a song: it refuses every identity field, refuses `status`, and
@@ -20,8 +24,8 @@ import typer
 
 from tinkertune.cli._context import open_session
 from tinkertune.cli._notes import resolve_song
-from tinkertune.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, validate_link
-from tinkertune.core.plan import AmendLink, AppendLink, RejectLink, SetStatus, describe_line
+from tinkertune.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, restore_link, validate_link
+from tinkertune.core.plan import AmendLink, AppendLink, RejectLink, RestoreLink, SetStatus, describe_line
 from tinkertune.core.state_machine import ACTORS, IllegalTransition, transition as sm_transition
 from tinkertune.errors import RefusedError, UsageError
 
@@ -227,6 +231,91 @@ def reject(
         typer.echo(f"{ref.identity}: sourced → missing ({actor}: link reject)")
     elif skip_reason is not None:
         typer.echo(f"{ref.identity}: link rejected; follow-up transition to missing skipped ({skip_reason})")
+
+
+@link_app.command("restore")
+def restore(
+    ctx: typer.Context,
+    note: str = typer.Argument(..., help="a note id, isrc:<ISRC>, a bare ISRC, or <provider>:<id>"),
+    url: str = typer.Option(..., "--url"),
+    reason: str = typer.Option(..., "--reason"),
+    actor: str = typer.Option("owner", "--actor", help="owner|agent"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Return a rejected link to `candidate`. `missing → sourced` if it is the first one.
+
+    The mirror of `reject`, and it follows the same two-step discipline for the same
+    reason: the restoration is the contract and must never be blocked by the unrelated
+    question of whether the song can also transition. `RestoreLink` is applied alone
+    first; the follow-up `SetStatus` is then attempted against a FRESH read of the links
+    and skipped — reported, never silently dropped — if its precondition is not met.
+    """
+    if actor not in ACTORS:
+        raise UsageError(f"--actor must be one of {', '.join(ACTORS)}")
+
+    today = date.today().isoformat()
+    s = open_session(ctx, writing=True)
+    with s.locked():
+        record = resolve_song(s, note)
+        ref = record.ref
+
+        doc = s.backend.read_links(record)
+        if not doc.ok:
+            raise RefusedError(doc.error or "Links note does not parse")
+
+        key = normalize_url(url)
+        hits = [l for l in doc.links if normalize_url(str(l.get("url", ""))) == key]
+        if not hits:
+            raise RefusedError(f"no link with url {url}")
+        for l in hits:
+            if l.get("status") == "rejected":
+                _, errs = restore_link(l, actor=actor, reason=reason, today=today)
+                if errs:
+                    raise RefusedError("; ".join(errs))
+
+        if dry_run:
+            plan = [RestoreLink(ref, url, reason, actor, today)]
+            if record.attributes.get("status") == "missing":
+                simulated = [{**l, "status": "candidate", "rejected_reason": ""}
+                             if normalize_url(str(l.get("url", ""))) == key else l for l in doc.links]
+                try:
+                    sm_transition({"status": "missing", "links": simulated}, "sourced", actor)
+                except IllegalTransition:
+                    pass
+                else:
+                    plan.append(SetStatus(ref, "sourced", actor, {}, "link restore"))
+            _print_plan(s, plan)
+            return
+
+        report = s.backend.apply([RestoreLink(ref, url, reason, actor, today)], {}, _StatusIndexObserver(s.index))
+        restore_result = report[0]
+        if restore_result.action == "refused":
+            raise RefusedError(restore_result.detail)
+
+        status_result = None
+        skip_reason = None
+        if record.attributes.get("status") == "missing":
+            fresh = s.backend.find("song", record.identity)
+            fresh_doc = s.backend.read_links(fresh) if fresh else None
+            if fresh_doc is None or not fresh_doc.ok:
+                skip_reason = "could not re-read links after restoring; skipping the follow-up transition"
+            else:
+                try:
+                    sm_transition({"status": "missing", "links": fresh_doc.links}, "sourced", actor)
+                except IllegalTransition as exc:
+                    skip_reason = str(exc)
+                else:
+                    status_report = s.backend.apply([SetStatus(ref, "sourced", actor, {}, "link restore")], {}, _StatusIndexObserver(s.index))
+                    status_result = status_report[0]
+                    if status_result.action == "refused":
+                        skip_reason = status_result.detail
+                        status_result = None
+
+    typer.echo(f"{ref.identity}: link restored" + (f" ({restore_result.detail})" if restore_result.detail else ""))
+    if status_result is not None:
+        typer.echo(f"{ref.identity}: missing → sourced ({actor}: link restore)")
+    elif skip_reason is not None:
+        typer.echo(f"{ref.identity}: link restored; follow-up transition to sourced skipped ({skip_reason})")
 
 
 @link_app.command("amend")
