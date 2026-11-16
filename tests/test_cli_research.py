@@ -112,7 +112,7 @@ def test_link_add_advances_and_rejects_by_rule(synced):
     assert code == 0 and "rejected" in out and "direct file link" in out
     code, out, err = run(["link", "add", song.identity, "--url", "https://x.example/flac", "--trust", "4", "--quality", "5",
                           "--release-scope", "track", "--source-type", "other", "--formats", "flac"], synced)
-    assert "FLAC only" in out
+    assert code == 0 and "link recorded (candidate)" in out and "FLAC only" not in out
     idx = json.loads((synced / "state/index.json").read_text())
     assert idx["entries"][f"song:{song.identity}"]["status"] == "sourced"
     assert run(["validate"], synced)[0] == 0, "the tool's own status write is not a hand edit"
@@ -312,6 +312,6 @@ def test_link_amend_refuses_identity_fields_an_unknown_link_and_a_hard_rule(sync
     assert run(["link", "amend", sid, "--url", url, "--trust", "9", "--reason", "r"], synced)[0] == 2
     assert run(["link", "amend", sid, "--url", url, "--release-scope", "ep", "--reason", "r"], synced)[0] == 2
     # A well-formed amendment the tool declines is exit 8, and it names the right command.
-    code, out, err = run(["link", "amend", sid, "--url", url, "--formats", "flac", "--reason", "r"], synced)
+    code, out, err = run(["link", "amend", sid, "--url", url, "--trust", "1", "--reason", "r"], synced)
     assert code == 8 and "link reject" in (out + err)
     assert _b(synced).read_links(_b(synced).find("song", sid)).links[0]["formats"] == ["aiff", "mp3"], "refused means untouched"

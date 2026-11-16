@@ -11,7 +11,6 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from tinkertune.core.state_machine import ACTORS
 
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a", ".ogg", ".opus", ".alac", ".zip")
-CDJ_FORMATS = ("aiff", "aif", "wav", "mp3")
 LINK_STATUSES = ("candidate", "rejected", "used")
 RELEASE_SCOPES = ("album", "compilation", "single", "track")
 SOURCE_TYPES = ("bandcamp", "label_store", "beatport", "juno", "bleep", "hypeddit", "toneden", "soundcloud", "artist_site", "other")
@@ -53,14 +52,20 @@ def is_direct_file_url(url: str) -> bool:
 
 def hard_rule_rejection(link: dict[str, Any]) -> str:
     """The reason §10's hard rules would reject this link, or `""` when none of them fires.
-    One definition, read by `classify` when a link is first recorded and by `amend_link` to
-    refuse an edit that would newly trip a rule."""
+    One definition, read by `classify` when a link is first recorded, by `amend_link` to
+    refuse an edit that would newly trip a rule, and by `restore_link` to refuse a restore
+    that would be undone immediately.
+
+    R29 (2026-11-10): a hard rule is for what is categorically and permanently wrong. A
+    direct file URL is not a source page; trust 1 is a scam. The format clause that used to
+    live here was neither — it was a claim about CDJ hardware, and encoding a revisable
+    judgement as a PERMANENT rejection is what made every FLAC- and AAC-only page
+    unreachable. Format now informs `quality`, which is advisory and amendable. What a CDJ
+    can read still matters, but it is a playback fact, so it lives in crate projection
+    (`core/crates.py:_format_rank`) and not in a purchasing gate.
+    """
     if is_direct_file_url(str(link.get("url") or "")):
         return "direct file link — no source page"
-    formats = [str(f).lower() for f in (link.get("formats") or [])]
-    if formats and not any(f in CDJ_FORMATS for f in formats):
-        return "FLAC only — not CDJ-playable" if formats == ["flac"] else (
-            f"no CDJ-playable format ({', '.join(formats)}) — need AIFF/WAV/MP3")
     if int(link.get("trust") or 0) <= 1:
         return "trust 1 — likely scam or malware"
     return ""
@@ -71,7 +76,7 @@ def _ordered(link: dict[str, Any]) -> dict[str, Any]:
 
 
 def classify(link: dict[str, Any]) -> dict[str, Any]:
-    """Apply the hard rules of §10: file URLs and FLAC-only sources become rejected."""
+    """Apply the hard rules of §10: a direct file URL or a trust-1 source becomes rejected."""
     out = {**DEFAULTS, **{k: v for k, v in link.items() if v is not None}}
     out["link_kind"] = "page"
     out["formats"] = [str(f).lower() for f in (out.get("formats") or [])]
@@ -171,8 +176,6 @@ def validate_link(link: dict[str, Any]) -> list[str]:
     fm = link.get("formats")
     if not isinstance(fm, list):
         errs.append("link formats must be a list")
-    elif fm and not any(str(f).lower() in CDJ_FORMATS for f in fm) and link.get("status") != "rejected":
-        errs.append(f"link offers no CDJ-playable format ({', '.join(map(str, fm))}) but is not rejected (§10.2)")
     if link.get("status") == "rejected" and not link.get("rejected_reason"):
         errs.append("rejected link needs rejected_reason")
     return errs

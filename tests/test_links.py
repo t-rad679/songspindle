@@ -26,12 +26,16 @@ def test_direct_file_urls_are_rejected_not_stored_as_candidates():
     assert any("direct file URL" in e for e in validate_link(bad))
 
 
-def test_flac_only_is_rejected():
+def test_flac_only_is_a_candidate():
+    """R29: format is no longer a hard rule. A FLAC-only page is a recordable
+    candidate, and a restored one must also pass validation (see test_links_restore)."""
     l = classify(good(formats=["FLAC"]))
-    assert l["status"] == "rejected" and l["rejected_reason"] == "FLAC only — not CDJ-playable"
+    assert l["status"] == "candidate" and l["rejected_reason"] == ""
+    assert l["formats"] == ["flac"], "formats are still normalized to lower case"
+    assert validate_link(l) == []
     l2 = classify(good(formats=["flac", "wav"]))
     assert l2["status"] == "candidate"
-    assert any("no CDJ-playable format" in e for e in validate_link(good(formats=["flac"])))
+    assert validate_link(good(formats=["aac"])) == [], "nor is AAC-only rejected"
 
 
 def test_trust_1_is_rejected():
@@ -108,12 +112,10 @@ def test_amend_refuses_to_drive_a_candidate_through_a_hard_rule():
     link to `rejected` would make the status change without the state machine's
     `sourced → missing` edge ever being considered."""
     l = classify(good())
-    _, _, errs = amend_link(l, {"formats": ["flac"]}, actor="owner", reason="r", today="2026-10-22")
-    assert errs and "link reject" in " ".join(errs) and "FLAC" in " ".join(errs)
     _, _, errs = amend_link(l, {"trust": 1}, actor="owner", reason="r", today="2026-10-22")
-    assert errs and "link reject" in " ".join(errs)
+    assert errs and "link reject" in " ".join(errs) and "trust 1" in " ".join(errs)
     # An ALREADY rejected link may still have its facts corrected: it is not going anywhere.
-    rejected = classify(good(formats=["flac"]))
+    rejected = classify(good(trust=1))
     out, diff, errs = amend_link(rejected, {"price": "$9"}, actor="owner", reason="r", today="2026-10-22")
     assert errs == [] and diff == {"price": ("$7", "$9")} and out["status"] == "rejected"
 

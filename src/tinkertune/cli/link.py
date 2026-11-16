@@ -1,7 +1,7 @@
 """`tinkertune link add|reject|amend|list` (§9.6/§10): record where a song can be bought.
 
 Links are download *pages*, never files — `classify()` applies the hard rules (a
-direct file URL, or a FLAC-only offer, is recorded `rejected` on sight, never
+direct file URL, or a trust-1 source, is recorded `rejected` on sight, never
 discarded) before anything is written. `add` advances `missing → sourced` the
 moment it records the first candidate link; `reject` returns `sourced → missing`
 once every link has been rejected. Both go through `state_machine.transition`

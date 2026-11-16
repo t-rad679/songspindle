@@ -313,9 +313,9 @@ def check_link_amend_corrects_a_fact_without_moving_anything(b: StorageBackend):
     assert same[0].action == "unchanged"
     assert len(b.read_links(b.find("song", SONG.identity)).links[0]["amendments"]) == 1, "no second record for no second change"
 
-    bad = b.apply([AmendLink(SONG, url, {"formats": ["flac"]}, "owner", "r", "2026-10-22")], {}, None)
+    bad = b.apply([AmendLink(SONG, url, {"trust": 1}, "owner", "r", "2026-10-22")], {}, None)
     assert bad[0].action == "refused" and "link reject" in bad[0].detail
-    assert b.read_links(b.find("song", SONG.identity)).links[0]["formats"] == ["aiff"], "a refusal writes nothing"
+    assert b.read_links(b.find("song", SONG.identity)).links[0]["trust"] == 5, "a refusal writes nothing"
     assert b.apply([AmendLink(SONG, "https://nowhere.example/x", {"price": "$1"}, "owner", "r", "2026-10-22")], {}, None)[0].action == "refused"
 
     b.corrupt_links(SONG)                                                        # test hook: writes non-JSON into the Links note
