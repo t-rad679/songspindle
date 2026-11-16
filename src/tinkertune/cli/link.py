@@ -106,8 +106,20 @@ def add(
         if not doc.ok:
             raise RefusedError(doc.error or "Links note does not parse")
 
+        # A URL already on the note is never a new candidate, whatever it now classifies as
+        # (R29 retired the format rule, so a re-added format-rejected URL reads as a candidate).
+        # AppendLink would report "already recorded" but a planned SetStatus would still apply,
+        # leaving a `sourced` song whose only link is rejected. Decide here, dry-run included.
+        key = normalize_url(url)
+        hits = [l for l in doc.links if normalize_url(str(l.get("url", ""))) == key]
+        if any(l.get("status") == "rejected" for l in hits):
+            raise RefusedError(
+                f"{url} is already recorded as rejected; a rejected source is not re-proposed. "
+                "If it was rejected in error, the owner can run `tinkertune link restore`."
+            )
+
         plan = [AppendLink(ref, link)]
-        will_transition = link["status"] == "candidate" and record.attributes.get("status") == "missing"
+        will_transition = (not hits) and link["status"] == "candidate" and record.attributes.get("status") == "missing"
         if will_transition:
             state = {"status": "missing", "links": [*doc.links, link]}
             try:
@@ -277,7 +289,8 @@ def restore(
             plan = [RestoreLink(ref, url, reason, actor, today)]
             if record.attributes.get("status") == "missing":
                 simulated = [{**l, "status": "candidate", "rejected_reason": ""}
-                             if normalize_url(str(l.get("url", ""))) == key else l for l in doc.links]
+                             if normalize_url(str(l.get("url", ""))) == key and l.get("status") == "rejected" else l
+                             for l in doc.links]
                 try:
                     sm_transition({"status": "missing", "links": simulated}, "sourced", actor)
                 except IllegalTransition:
@@ -311,7 +324,10 @@ def restore(
                         skip_reason = status_result.detail
                         status_result = None
 
-    typer.echo(f"{ref.identity}: link restored" + (f" ({restore_result.detail})" if restore_result.detail else ""))
+    if restore_result.action == "unchanged":
+        typer.echo(f"{ref.identity}: link already a candidate")
+    else:
+        typer.echo(f"{ref.identity}: link restored" + (f" ({restore_result.detail})" if restore_result.detail else ""))
     if status_result is not None:
         typer.echo(f"{ref.identity}: missing → sourced ({actor}: link restore)")
     elif skip_reason is not None:

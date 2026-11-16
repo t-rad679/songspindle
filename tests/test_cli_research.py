@@ -358,3 +358,54 @@ def test_link_restore_does_not_depend_on_the_songs_status(synced):
     assert code == 0 and "link restored" in out and "→ sourced" not in out
     links = {l["url"]: l for l in _b(synced).read_links(_b(synced).find("song", sid)).links}
     assert links[url]["status"] == "candidate" and links[url]["rejected_reason"] == ""
+
+
+_ADD = ["--trust", "4", "--quality", "4", "--release-scope", "track", "--source-type", "other"]
+
+
+def test_link_add_of_a_rejected_url_is_refused_and_names_restore(synced):
+    """I2: after R29 a re-added format-rejected URL classifies as a candidate; add must not
+    plan missing -> sourced over a Links note whose only entry is rejected."""
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    url = "https://a.example/p"
+    assert run(["link", "add", song.identity, "--url", url, *_ADD], synced)[0] == 0
+    assert run(["link", "reject", song.identity, "--url", url, "--reason", "wrong release"], synced)[0] == 0
+    assert _b(synced).find("song", song.identity).attributes["status"] == "missing"
+
+    for extra in ([], ["--dry-run"]):
+        code, out, err = run(["link", "add", song.identity, "--url", url, *_ADD, *extra], synced)
+        assert code == 8 and "link restore" in (out + err)
+        after = _b(synced).find("song", song.identity)
+        assert after.attributes["status"] == "missing"
+        assert [l["status"] for l in _b(synced).read_links(after).links] == ["rejected"]
+
+
+def test_link_add_of_a_recorded_candidate_is_a_noop_with_no_transition(synced):
+    sid = _sourced(synced)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    for extra in ([], ["--dry-run"]):
+        code, out, err = run(["link", "add", sid, "--url", url, *_ADD, *extra], synced)
+        assert code == 0, err
+        assert "set_status" not in out.lower().replace(" ", "_") and "→ sourced" not in out
+        assert _b(synced).find("song", sid).attributes["status"] == "sourced"
+    code, out, _ = run(["link", "add", sid, "--url", url, *_ADD], synced)
+    assert "already recorded" in out
+
+
+def test_link_restore_of_an_already_candidate_link_says_so(synced):
+    sid = _sourced(synced)
+    url = "https://apashe.bandcamp.com/album/majesty"
+    code, out, err = run(["link", "restore", sid, "--url", url, "--reason", "r"], synced)
+    assert code == 0 and f"{sid}: link already a candidate" in out and "link restored" not in out
+
+
+def test_link_restore_dry_run_does_not_flip_a_used_link(synced):
+    """m2: the simulation must mirror apply_restore, which only touches rejected entries."""
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    url = "https://a.example/p"
+    run(["link", "add", song.identity, "--url", url, *_ADD], synced)
+    run(["link", "reject", song.identity, "--url", url, "--reason", "wrong"], synced)
+    code, out, err = run(["link", "restore", song.identity, "--url", url, "--reason", "r", "--dry-run"], synced)
+    assert code == 0 and "[dry-run]" in out

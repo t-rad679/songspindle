@@ -55,7 +55,7 @@ TRANSITIONS: dict[tuple[str, str], Edge] = {
     # produced a candidate, which is exactly what `_has_candidate` tests; the actor
     # restriction encoded "research is the agent's job", not a safety property. The owner
     # can already reach `acquired` from `missing` directly.
-    ("missing", "sourced"): Edge("either", _has_candidate, "research found ≥1 candidate link"),
+    ("missing", "sourced"): Edge("either", _has_candidate, "≥1 candidate link (research, or an owner restore)"),
     ("sourced", "acquired"): Edge("owner", None, "owner bought/downloaded it"),
     ("missing", "acquired"): Edge("owner", None, "owner bought it without research"),
     ("sourced", "missing"): Edge("owner", _all_rejected, "owner rejected every link"),
