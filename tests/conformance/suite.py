@@ -19,7 +19,7 @@ import subprocess
 
 from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
 from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, SetMemberships, SetStatus,
+from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, RestoreLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView, SystemChild)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
 from tinkertune.errors import LockedError, RefusedError
@@ -317,6 +317,22 @@ def check_link_amend_corrects_a_fact_without_moving_anything(b: StorageBackend):
     assert bad[0].action == "refused" and "link reject" in bad[0].detail
     assert b.read_links(b.find("song", SONG.identity)).links[0]["trust"] == 5, "a refusal writes nothing"
     assert b.apply([AmendLink(SONG, "https://nowhere.example/x", {"price": "$1"}, "owner", "r", "2026-10-22")], {}, None)[0].action == "refused"
+
+    # R29: a rejected link can be restored, and only while no live hard rule rejects it.
+    b.apply([RejectLink(SONG, url, "bought elsewhere")], {}, None)
+    assert b.read_links(b.find("song", SONG.identity)).links[0]["status"] == "rejected"
+
+    rep = b.apply([RestoreLink(SONG, url, "rejected in error", "owner", "2026-11-10")], {}, None)
+    assert rep[0].action == "updated"
+    got = b.read_links(b.find("song", SONG.identity)).links[0]
+    assert got["status"] == "candidate" and got["rejected_reason"] == ""
+    assert got["amendments"][-1]["changes"]["status"] == ["rejected", "candidate"]
+
+    again = b.apply([RestoreLink(SONG, url, "again", "owner", "2026-11-10")], {}, None)
+    assert again[0].action == "unchanged" and again[0].detail == "already a candidate"
+
+    nowhere = b.apply([RestoreLink(SONG, "https://nowhere.example/x", "r", "owner", "2026-11-10")], {}, None)
+    assert nowhere[0].action == "refused"
 
     b.corrupt_links(SONG)                                                        # test hook: writes non-JSON into the Links note
     rep = b.apply([AmendLink(SONG, url, {"price": "$2"}, "owner", "r", "2026-10-22")], {}, None)

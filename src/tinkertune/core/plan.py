@@ -75,6 +75,21 @@ class RejectLink:
 
 
 @dataclass(frozen=True)
+class RestoreLink:
+    """Zone `links`: return a rejected link to `candidate` (§9.6, R29).
+
+    Carries `actor` and `today` unlike `RejectLink`, for `AmendLink`'s reason: a restore
+    appends an `amendments` record, and that record's date must be the one a dry run
+    printed rather than whatever the clock says when the write lands.
+    """
+    ref: Ref
+    url: str
+    reason: str
+    actor: str
+    today: str
+
+
+@dataclass(frozen=True)
 class AmendLink:
     """Zone `links`: correct a recorded link's non-identity facts in place (§9.6).
 
@@ -128,10 +143,10 @@ class ReIdentify:
 
 
 Op = Union[Create, SetSystemAttributes, SetMemberships, SetSystemNote, SetStatus, AppendLink, RejectLink, AmendLink,
-           SetView, Delete, ReIdentify]
+           RestoreLink, SetView, Delete, ReIdentify]
 
 ZONES = {Create: "creation", SetSystemAttributes: "system", SetMemberships: "system", SetSystemNote: "system note",
-         SetStatus: "transition", AppendLink: "links", RejectLink: "links", AmendLink: "links", SetView: "views", Delete: "deletion",
+         SetStatus: "transition", AppendLink: "links", RejectLink: "links", AmendLink: "links", RestoreLink: "links", SetView: "views", Delete: "deletion",
          ReIdentify: "identity"}
 
 ACTIONS = ("created", "updated", "unchanged", "refused", "existing", "deleted")
@@ -187,6 +202,8 @@ def _what(r: OpResult) -> str:
         return f"reject {op.url}" + (f"  {r.detail}" if r.detail else "")
     if isinstance(op, AmendLink):
         return f"amend {op.url} ({op.actor}: {op.reason})" + (f"  {r.detail}" if r.detail else "")
+    if isinstance(op, RestoreLink):
+        return f"restore {op.url} ({op.actor}: {op.reason})" + (f"  {r.detail}" if r.detail else "")
     if isinstance(op, Delete):
         return (op.reason or "delete") + (f"  {r.detail}" if r.detail else "")
     return r.detail
