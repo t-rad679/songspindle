@@ -39,7 +39,7 @@ on-disk snapshots and the notes; applying writes to the Mixxx database through m
 2. **Read the plan** (`reports/<date>-crates-plan.md`): per crate, members / missing / adds / removes;
    adoption candidates (a crate the owner built by hand whose name a rule now produces); empty-crate
    wipeouts; stranded crates in Mixxx and stranded container notes; songs excluded by absent fields;
-   suppressed non-MP3 rows; the rule roll-ups.
+   suppressed rows, lossy-only members, and members whose projected row no CDJ can read (the report's "Suppressed rows", "Lossy-only members" and "Unplayable projected"); the rule roll-ups.
 3. **Present it** to the owner in those terms. For each flag the plan says is required, ask by name:
    `--adopt <crate>` or `--adopt-all`; `--allow-empty <crate>` or `--allow-empty-crates`;
    `--allow-large-expansion` (exit 8 naming the rule, tag count and crate count — usually an unintended

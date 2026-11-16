@@ -512,6 +512,54 @@ legitimately empty; and it is **suppressed entirely when nothing is playable yet
 is the library's state rather than a defect in any rule and would otherwise fire on every rule of
 a fresh setup.
 
+### R29 — a hard rule is for what is categorically and permanently wrong — **spec deviation, mirror**
+
+Three rules across two skills and `core/` encoded one premise: CDJs play AIFF, WAV and MP3,
+so a FLAC is worthless. True of the CDJ-2000/900/850, false of the CDJ-2000NXS2, the
+CDJ-3000 and the XDJ line.
+
+The premise being wrong is not the finding. `link reject` marks a link rejected forever and
+`amend_link` refuses any edit that would newly trip a hard rule, so **every page ever
+rejected for its format is unreachable** — on *Wurme — Fly*, two official artist pages
+(iTunes at $0.29, trust 4; the DistroKid HyperFollow smart link, trust 5), rejected on
+`aac` rather than FLAC, one annotated "Recorded to remember the dead end." The gate was
+never FLAC-specific.
+
+Ruling: a hard rule is for what is categorically and permanently wrong. A direct file URL
+is not a source page — structural. Trust 1 is a scam — safety. Format availability was
+neither; it was a claim about hardware that changed, and encoding a revisable judgement as
+a permanent rejection is what produced unrecoverable state. A judgement that could be
+revised belongs in `quality`, which is advisory and amendable. Any future hard rule must
+pass that test.
+
+What a CDJ can read still matters, so it moves rather than dying: out of `core/links.py`,
+where it gated purchases, into `core/crates.py:_format_rank`, where it is the second
+component of a projection rank and nothing is permanent.
+
+Also reverses the owner decision of 2026-10-15 (Trilium: *Specs → Cycle 2 → Iteration 1 →
+"A Crate Receives One Row Per Song, and It Is Always the MP3"*), which weighed preferring
+lossless and overruled it. **The one-row-per-song ruling stands**; only the MP3 preference
+is reversed. `link restore` recovers a rejected link, and `tools/restorable_links.py`
+separates what the retired rule rejected from judgement rejections; the recovery test is
+"does a retired rule fire on the link's formats", never a match on the stored reason, so
+retiring a rule needs no migration.
+
+What the tool found (measured 2026-11-16): of 18 rejected links, 2 are retired-rule
+rejections (both on *Wurme — Fly*, `aac`), for which it prints `link restore` commands, and
+16 are judgement rejections (wrong release, wrong version, wrong track) listed separately
+with no command. The library holds zero FLAC-format rejections. `restore_link`'s own
+eligibility is unchanged: an owner may still restore a judgement rejection made in error.
+
+Costs if wrong: a genuinely unusable source is recorded as a `quality 2` candidate rather
+than refused, and the owner reads it and declines it by hand. An owner can also now reach
+`sourced` from `missing` without an agent — already true of `missing → acquired` — and
+because that edge no longer carries validate's illegal-status-edit signal, `validate` now
+also raises its `state-invariant` finding for a `sourced` song with no Links note at all.
+
+**Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§8
+transition table: `missing → sourced` is `either`; §10 hard rules: no format clause; §3.1
+and §6.3 via the superseded Iteration 1 note).
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
