@@ -44,22 +44,24 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 2. **Never re-propose a rejected source.** Read a song's existing links — including rejected
    ones — before searching. Do not add a rejected URL again, and do not add another page on
    the same domain for the same track unless it is a genuinely different release.
-3. **FLAC-only is not a candidate.** CDJs play AIFF, WAV, MP3. Record a FLAC-only page with
-   `--formats flac` — it lands as `rejected` with the reason filled in, so it is never
-   rediscovered.
-4. **Check for an album/EP/compilation first** and prefer it when it covers more of the queue
+   If a link was rejected **in error** — including any rejected for its format before R29
+   retired that rule — recover it with `tinkertune link restore NOTE --url … --reason …`,
+   never by adding the URL again. `link add` on a URL already recorded writes nothing, so
+   re-adding is not a workaround; it is a no-op. `tools/restorable_links.py` lists every
+   link a live hard rule no longer rejects.
+3. **Check for an album/EP/compilation first** and prefer it when it covers more of the queue
    at comparable cost. Record **both** the release page and the track page when both exist;
    preference is expressed by order and `--note`, never by withholding an option. Never prefer
    a release that is mostly unwanted: a 12-track album covering one queued track at a higher
    total cost than the single loses.
-5. **Record `--price`, `--formats`, and `--release-scope` on every link.** Unknown price is
+4. **Record `--price`, `--formats`, and `--release-scope` on every link.** Unknown price is
    `"unknown"`, not blank.
-6. **Do not download anything, ever** — not audio, not previews, not "to check the format."
+5. **Do not download anything, ever** — not audio, not previews, not "to check the format."
    Read the page. Fetching a page's HTML with `curl`/WebFetch is reading it; fetching anything
    that *is* audio is not.
-7. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
+6. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
    when it appends a candidate. Nothing else moves status in this skill.
-8. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
+7. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
    page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
 
 ## Procedure
@@ -132,7 +134,6 @@ The rules that most often get broken, restated so you are safe even if that read
   - NEVER invent or guess a URL. Only record a page you actually read. Guessed Bandcamp
     slugs 404 — do not spend turns on them.
   - Never download audio or previews. Reading page HTML is fine.
-  - FLAC-only is not a candidate: record it with --formats flac and it is auto-rejected.
   - Do not re-propose a URL already recorded as rejected for this track.
   - `tinkertune link add` is the ONLY command you may run that writes. Never run sync,
     fetch, crates apply, or transition. Never set status by hand - link add advances
@@ -184,6 +185,20 @@ page embeds a JSON blob in the `data-tralbum` attribute. HTML-unescape it and pa
 Bandcamp offers AIFF, WAV, FLAC and MP3 320 on every paid digital release, so a Bandcamp
 page is `--formats aiff,wav,mp3,flac` and `--quality 5`.
 
+`--quality` is a judgement, not a format lookup — it carries bitrate and mastering too.
+As a floor:
+
+| quality | when |
+|---|---|
+| 5 | lossless offered — AIFF, WAV, FLAC, ALAC |
+| 4 | MP3 320 or the best lossy on offer, no lossless |
+| 3 | MP3 256 or bitrate unstated |
+| 2 | only a lossy format that needs transcoding to play (AAC, OGG, Opus), or an evident transcode |
+| 1 | a stream rip |
+
+FLAC counts as lossless because import converts it to AIFF (R29). A store offering
+`mp3,flac` is a 5, not a 4.
+
 CONFIRM IT IS THE SAME RECORDING. DJ queues are full of remix/original and VIP/edit
 collisions. The decisive check is duration: compare the page's duration in seconds against
 this track's durationMs. An exact match (180.857s vs 180857ms) is definitive - say so in
@@ -233,8 +248,8 @@ against the rest of the queue.
 RATE IT. Two independent numbers, never blended:
   trust   5 artist/label official | 4 Beatport/Juno/Bleep | 3 known aggregator
           | 2 unverified third party | 1 likely scam
-  quality 5 AIFF/WAV offered | 4 320 MP3 | 3 256 or unstated | 2 evident transcode
-          | 1 stream rip
+  quality per the table above — 5 lossless (incl. FLAC) | 4 320 MP3 | 3 256/unstated
+          | 2 AAC/OGG/Opus or transcode | 1 stream rip
 
 RECORD IT:
   tinkertune link add <identity> \
