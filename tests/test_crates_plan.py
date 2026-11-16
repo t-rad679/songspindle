@@ -39,8 +39,8 @@ ROWS = [_row(1), _row(2, "flac"), _row(3, "flac"), _row(4, "mp3"), _row(5, "aiff
 WHOLE = _snap("mixxx:*", "*", "Mixxx library", ROWS, noun="library")
 SONGS = [
     _song("isrc:A", [1], ["color/white"]),                       # one mp3 row
-    _song("isrc:B", [2, 3], ["color/white"]),                    # two flac rows → lowest id 2, flac-only
-    _song("isrc:C", [4, 5], ["color/white"]),                    # mp3 4 wins over aiff 5 (suppressed 1)
+    _song("isrc:B", [2, 3], ["color/white"]),                    # two flac rows → lowest id 2, lossless but unplayable
+    _song("isrc:C", [4, 5], ["color/white"]),                    # aiff 5 wins over mp3 4 (suppressed 1)
     _song("isrc:D", [], ["color/white"], wanted=(Ref("source_container", "spotify:pl1"),)),   # missing
     _song("isrc:E", [6], []),                                    # not white
     _song("isrc:F", [999], ["color/white"]),                     # stale row: not in any snapshot → missing
@@ -55,13 +55,23 @@ def _inputs(**kw):
     return K.CratesInputs(**base)
 
 
-def test_projection_prefers_mp3_then_lowest_id_and_never_omits():
+def test_projection_prefers_lossless_then_playable_then_lowest_id_and_never_omits():
+    """R29: lossless first, CDJ-playable as the tiebreak inside a tier, lowest row id
+    last. ROWS: 1=mp3 2=flac 3=flac 4=mp3 5=aiff 6=mp3."""
     by = {r["provider_item_id"]: r for r in ROWS}
-    assert K.projection_track_id(["2", "3"], by) == ("2", 1, False)
-    assert K.projection_track_id(["5", "4"], by) == ("4", 1, True)
-    assert K.projection_track_id(["6", "1"], by) == ("1", 1, True)
-    assert K.projection_track_id(["999"], by) == (None, 0, False)
-    assert K.projection_track_id(["3", "999"], by) == ("3", 0, False)
+    assert K.projection_track_id(["2", "3"], by) == ("2", 1, True, True)
+    assert K.projection_track_id(["5", "4"], by) == ("5", 1, True, False)
+    assert K.projection_track_id(["6", "1"], by) == ("1", 1, False, False)
+    assert K.projection_track_id(["999"], by) == (None, 0, False, False)
+    assert K.projection_track_id(["3", "999"], by) == ("3", 0, True, True)
+
+
+def test_format_rank_orders_all_four_tiers():
+    """ROWS has no lossy-and-unplayable row to project, so the fourth tier is asserted on
+    the rank itself: lossless+playable < lossless-only < lossy+playable < neither."""
+    assert K._format_rank("aiff") < K._format_rank("flac") < K._format_rank("mp3") < K._format_rank("aac")
+    assert K._format_rank(None) == K._format_rank("") == (1, 1)
+    assert K._format_rank("AIFF") == K._format_rank("aiff"), "filetype is matched case-insensitively"
 
 
 def test_plan_memberships_missing_and_rollups():
@@ -69,9 +79,9 @@ def test_plan_memberships_missing_and_rollups():
     assert plan.blocking_problems() == [] and len(plan.memberships) == 1
     m = plan.memberships[0]
     assert m.crate.name == "White Bass" and [s.identity for s in m.members] == ["isrc:A", "isrc:B", "isrc:C"]
-    assert m.track_ids == ["1", "2", "4"] and [s.identity for s in m.missing] == ["isrc:D", "isrc:F"]
-    assert m.stale_rows == 1 and m.non_mp3_suppressed == 2 and m.flac_only == 1 and m.unknown == 0
-    assert m.existing is None and m.adds == ["1", "2", "4"] and m.removes == []
+    assert m.track_ids == ["1", "2", "5"] and [s.identity for s in m.missing] == ["isrc:D", "isrc:F"]
+    assert m.stale_rows == 1 and m.suppressed_rows == 2 and m.lossy_only == 1 and m.unplayable_projected == 1 and m.unknown == 0
+    assert m.existing is None and m.adds == ["1", "2", "5"] and m.removes == []
     assert plan.rollups == {"White Bass": (3, 2)} and plan.adoption == [] and plan.wipeouts == []
 
 
@@ -90,7 +100,7 @@ def test_claim_by_segments_and_adoption_by_normalised_name():
                   manifest_crate_ids=frozenset({"40", "7"}))
     plan = K.plan_crates(inp)
     m = plan.memberships[0]
-    assert m.existing is claimed and m.current_track_ids == ["1", "2"] and m.adds == ["4"] and m.removes == []
+    assert m.existing is claimed and m.current_track_ids == ["1", "2"] and m.adds == ["5"] and m.removes == []
     assert [(a.record.identity, a.track_count) for a in plan.adoption] == [("mixxx:7", 1)]
     plan2 = K.plan_crates(K.CratesInputs(**{**inp.__dict__, "containers": [inp.containers[0], hand]}))
     assert plan2.memberships[0].existing is None and plan2.adoption and plan2.adoption[0].record is hand
@@ -179,8 +189,10 @@ def test_rows_by_id_first_snapshot_wins_on_conflicting_filetype():
     mp3_first = K.plan_crates(_inputs(songs=[song], library_snaps=[mp3_snap, flac_snap]))
     flac_first = K.plan_crates(_inputs(songs=[song], library_snaps=[flac_snap, mp3_snap]))
 
-    assert mp3_first.memberships[0].flac_only == 0, "the earlier (mp3) snapshot's view of row 2 wins"
-    assert flac_first.memberships[0].flac_only == 1, "the earlier (flac) snapshot's view of row 2 wins"
+    assert mp3_first.memberships[0].lossy_only == 1, "the earlier (mp3) snapshot's view of row 2 wins"
+    assert mp3_first.memberships[0].unplayable_projected == 0
+    assert flac_first.memberships[0].lossy_only == 0, "the earlier (flac) snapshot's view of row 2 wins"
+    assert flac_first.memberships[0].unplayable_projected == 1
 
 
 def test_current_rows_found_by_triple_despite_husk_identity_skew():
@@ -266,7 +278,7 @@ def test_merge_rollups_unions_distinct_songs_across_passes():
     def plan_with(identities):
         crate = F.GeneratedCrate("White Bass", ("White Bass",), "White Bass", C.parse("tag:color/white"), (), 1)
         members = [_song(i, [1]) for i in identities]
-        m = K.CrateMembership(crate, members, [], [], 0, 0, 0, 0, None, [])
+        m = K.CrateMembership(crate, members, [], [], 0, 0, 0, 0, 0, None, [])
         return K.CratePlan(F.Expansion([crate], [], {}), [m], [], [], [], [], {}, frozenset({"White Bass"}))
 
     merged = K.merge_rollups([plan_with(["s1", "s2"]), plan_with(["s2", "s3"])])

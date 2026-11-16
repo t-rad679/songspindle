@@ -38,8 +38,9 @@ class CrateMembership:
     track_ids: list[str]
     unknown: int
     stale_rows: int
-    non_mp3_suppressed: int
-    flac_only: int
+    suppressed_rows: int
+    lossy_only: int
+    unplayable_projected: int
     existing: Record | None
     current_track_ids: list[str]
 
@@ -94,6 +95,28 @@ class ScopeError(ValueError):
 
 def _numeric(v: str) -> tuple[int, int | str]:
     return (0, int(v)) if v.isdigit() else (1, v)
+
+
+# R29: what a CDJ can read lives HERE, not in `core/links.py`. This holds the same four
+# formats `CDJ_FORMATS` held there, and that is a relocation rather than a copy of a
+# deleted constant — worth saying so the earlier work does not read as simply gone. The
+# concept moves from the place it gated PURCHASES to the place it ranks PLAYBACK, which is
+# projection's question and never research's. Only one module holds it at a time. The MP3
+# preference itself moved the same way once, out of `diff.py`'s identity logic.
+PLAYABLE = ("aiff", "aif", "wav", "mp3")
+LOSSLESS = ("aiff", "aif", "wav", "flac", "alac")
+
+
+def _format_rank(filetype: str | None) -> tuple[int, int]:
+    """Lower sorts first: lossless before lossy, then CDJ-playable before not.
+
+    The second component keeps playability a TIEBREAK rather than a gate. After the Phase
+    2 migration the library should hold no FLAC at all, but "should" is doing real work —
+    something imported 120 FLACs outside the import skill once already. With this, a stray
+    FLAC row loses to an AIFF sibling automatically and wins only when it is the only copy.
+    """
+    ft = (filetype or "").lower()
+    return (0 if ft in LOSSLESS else 1, 0 if ft in PLAYABLE else 1)
 
 
 def select_crates(crates: list[F.GeneratedCrate], rule_filter: frozenset[str], crate_filter: frozenset[str]) -> list[F.GeneratedCrate]:
@@ -163,15 +186,20 @@ def _library_refs(paths: StatePaths, pairs: list[PairConfig]) -> list[ContainerR
     return refs
 
 
-def projection_track_id(row_ids: list[str], rows_by_id: dict[str, dict]) -> tuple[str | None, int, bool]:
-    """§6.3 / D4: one library row per song — the MP3 row, lowest id among several MP3s, else
-    the lowest id among whatever rows exist. Rows the snapshots no longer hold are ignored."""
+def projection_track_id(row_ids: list[str], rows_by_id: dict[str, dict]) -> tuple[str | None, int, bool, bool]:
+    """§6.3 / D4 / R29: one library row per song — lossless first, CDJ-playable as the
+    tiebreak within a tier, lowest row id last. Rows the snapshots no longer hold are
+    ignored. Returns `(chosen_id, suppressed, is_lossless, unplayable)`.
+
+    Before R29 this preferred the MP3 row, by owner decision recorded 2026-10-15. The
+    owner reversed that; the one-row-per-song rule it was decided alongside still stands.
+    """
     present = sorted((i for i in row_ids if i in rows_by_id), key=_numeric)
     if not present:
-        return None, 0, False
-    mp3 = [i for i in present if (rows_by_id[i].get("filetype") or "").lower() == "mp3"]
-    chosen = mp3[0] if mp3 else present[0]
-    return chosen, len(present) - 1, bool(mp3)
+        return None, 0, False, False
+    chosen = min(present, key=lambda i: (_format_rank(rows_by_id[i].get("filetype")), _numeric(i)))
+    rank = _format_rank(rows_by_id[chosen].get("filetype"))
+    return chosen, len(present) - 1, rank[0] == 0, rank[1] != 0
 
 
 def _is_crate_record(r: Record, provider: str) -> bool:
@@ -257,12 +285,12 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
     rollup_missing: dict[str, set[str]] = {}
     for crate in chosen:
         members, missing, ids = [], [], []
-        stale = suppressed = flac_only = 0
+        stale = suppressed = lossy_only = unplayable = 0
         for song in universe:
             if not C.evaluate_criteria(crate.criteria, song, ctx):
                 continue
             row_ids = [str(x) for x in (song.attributes.get(track_label) or [])]
-            chosen_id, sup, is_mp3 = projection_track_id(row_ids, rows_by_id)
+            chosen_id, sup, is_lossless, is_unplayable = projection_track_id(row_ids, rows_by_id)
             stale += len([i for i in row_ids if i not in rows_by_id])
             if chosen_id is None:
                 missing.append(song)
@@ -270,7 +298,8 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
             members.append(song)
             ids.append(chosen_id)
             suppressed += sup
-            flac_only += 0 if is_mp3 else 1
+            lossy_only += 0 if is_lossless else 1
+            unplayable += 1 if is_unplayable else 0
         unknown = C.count_unknown(crate.criteria, universe, ctx)
         existing = by_claim.get((crate.rule, crate.segments))
         # Ruling R2: detect the adoption candidate unconditionally — spec §6.2 flags any
@@ -292,7 +321,7 @@ def plan_crates(inp: CratesInputs) -> CratePlan:
                               f"{'is' if len(rival_ids) == 1 else 'are'} ignored (rename one of them in the library provider)")
         if target is not None and current and not ids:
             wipeouts.append(Wipeout(crate, target, len(current)))
-        memberships.append(CrateMembership(crate, members, missing, sorted(set(ids), key=_numeric), unknown, stale, suppressed, flac_only,
+        memberships.append(CrateMembership(crate, members, missing, sorted(set(ids), key=_numeric), unknown, stale, suppressed, lossy_only, unplayable,
                                            existing, current))
         rollup_members.setdefault(crate.rule, set()).update(s.identity for s in members)
         rollup_missing.setdefault(crate.rule, set()).update(s.identity for s in missing)
@@ -323,8 +352,9 @@ def plan_sections(plan: CratePlan, notices: list[str]) -> dict[str, list[str]]:
                                 f"pass --adopt {a.record.attributes.get('containerName')!r} or --adopt-all" for a in plan.adoption],
         "Empty-crate wipeouts": [f"{w.crate.name} ({w.record.identity}) holds {w.previous_count} track(s) and would receive 0; "
                                  f"pass --allow-empty {w.crate.name!r} or --allow-empty-crates" for w in plan.wipeouts],
-        "Suppressed non-MP3 rows": [f"{m.crate.name}: {m.non_mp3_suppressed} row(s) suppressed in favour of another row of the same song" for m in plan.memberships if m.non_mp3_suppressed],
-        "FLAC-only members": [f"{m.crate.name}: {m.flac_only} member(s) have no MP3 row; a non-MP3 row is projected" for m in plan.memberships if m.flac_only],
+        "Suppressed rows": [f"{m.crate.name}: {m.suppressed_rows} row(s) suppressed in favour of another row of the same song" for m in plan.memberships if m.suppressed_rows],
+        "Lossy-only members": [f"{m.crate.name}: {m.lossy_only} member(s) have no lossless row; a lossy row is projected" for m in plan.memberships if m.lossy_only],
+        "Unplayable projected": [f"{m.crate.name}: {m.unplayable_projected} member(s) project a row no CDJ can read" for m in plan.memberships if m.unplayable_projected],
         "Stale rows skipped": [f"{m.crate.name}: {m.stale_rows} stored row id(s) are no longer in any library snapshot (run sync)" for m in plan.memberships if m.stale_rows],
         "Songs excluded by absent fields": [f"{m.crate.name}: {m.unknown}" for m in plan.memberships if m.unknown],
         "Missing (collection gap)": [f"{m.crate.name}: " + ", ".join(song_line(s) for s in m.missing) for m in plan.memberships if m.missing],

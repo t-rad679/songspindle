@@ -63,7 +63,7 @@ def test_plan_writes_orders_by_name_and_classifies_actions():
     assert [(w.membership.crate.name, w.action, w.container_id) for w in writes] == [("Blue Bass", "create", None), ("White Bass", "create", None)]
     claimed = _container(OLD, "White Bass", segments=("White Bass",), generated_by=RULE)
     plan2 = K.plan_crates(_inputs(containers=[_container(LIB, "Mixxx library", "library", cid="*"), claimed],
-                                  library_snaps=[WHOLE, _snap("mixxx:40", "40", "White Bass", ROWS[:1] + ROWS[1:2] + ROWS[3:4])], manifest_crate_ids=frozenset({"40"})))
+                                  library_snaps=[WHOLE, _snap("mixxx:40", "40", "White Bass", ROWS[:1] + ROWS[1:2] + ROWS[4:5])], manifest_crate_ids=frozenset({"40"})))
     assert [(w.action, w.container_id) for w in K.plan_writes(plan2, K.ApplyFlags())] == [("unchanged", "40")]
     hand = _container(HAND, "White Bass")
     plan3 = K.plan_crates(_inputs(containers=[_container(LIB, "Mixxx library", "library", cid="*"), hand],
@@ -75,7 +75,7 @@ def test_plan_writes_orders_by_name_and_classifies_actions():
 def test_write_crates_happy_path_records_restore_point_and_order():
     a = ScriptedAdapter()
     out = K.write_crates(_two_rule_plan(), K.ApplyFlags(), a)
-    assert a.calls == [("create", "Blue Bass"), ("set", "100", ["6"]), ("create", "White Bass"), ("set", "101", ["1", "2", "4"])]
+    assert a.calls == [("create", "Blue Bass"), ("set", "100", ["6"]), ("create", "White Bass"), ("set", "101", ["1", "2", "5"])]
     assert out.written == ["Blue Bass", "White Bass"] and out.restore_point == "/b/1.sqlite" and len(out.mutations) == 4
     assert [w.container_id for w in out.writes] == ["100", "101"]
 
