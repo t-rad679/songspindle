@@ -11,8 +11,8 @@ rule (`hard_rule_rejection`) still rejects, it asks which of two things happened
                  (wrong release, wrong track...). Listed one line each with NO command:
                  restore only if that judgement was itself wrong.
 
-`--reason` on a restore is the owner's to write, so the tool stops at printing, for
-`link_audit.py`'s reason.
+`--reason` on a restore is the owner's to write, so the tool stops at printing, for the
+same reason `link_audit.py` does.
 
     .venv/bin/python tools/restorable_links.py --library iwILnAKRLFnd
     .venv/bin/python tools/restorable_links.py --library iwILnAKRLFnd --json > restorable.json
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -33,8 +34,9 @@ from typing import Any
 import requests
 
 from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.trilium.etapi import EtapiClient, read_token
+from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, read_token
 from tinkertune.core.crates import PLAYABLE
+from tinkertune.errors import TinkerTuneError
 from tinkertune.core.links import hard_rule_rejection
 
 # Module-local, exactly as `tools/link_audit.py:52-53` defines them — the etapi module
@@ -102,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         rows = restorable(_backend(args))
-    except (requests.RequestException, OSError) as exc:
+    except (requests.RequestException, OSError, TinkerTuneError, EtapiError) as exc:
         print(f"could not reach the library: {exc}", file=sys.stderr)
         return 2
     if args.json:
@@ -116,16 +118,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(retired)} rejected by a retired rule, on {len({r['identity'] for r in retired})} song(s):\n")
         for r in retired:
             print(f"# {r['title']} ({r['song_status']}) — was: {r['was_rejected_for']}")
-            print(f"tinkertune link restore {r['identity']} --url {r['url']} --reason '<why this was rejected in error>'\n")
+            print(f"tinkertune link restore {shlex.quote(r['identity'])} --url {shlex.quote(r['url'])} --reason '<why this was rejected in error>'\n")
     if judged:
         by_reason: dict[str, int] = {}
         for r in judged:
             by_reason[r["was_rejected_for"]] = by_reason.get(r["was_rejected_for"], 0) + 1
         print(f"{len(judged)} rejected by judgement, not by a rule — restore only if that judgement was itself wrong:\n")
+        for reason, n in sorted(by_reason.items(), key=lambda kv: -kv[1]):
+            print(f"  {n:>4}  {reason[:100]}{'…' if len(reason) > 100 else ''}")
+        print()
         for r in judged:
             why = r["was_rejected_for"]
             print(f"  {r['title']} | {r['url']} | {why[:100]}{'…' if len(why) > 100 else ''}")
     return 1 if retired else 0
+
 
 if __name__ == "__main__":
     sys.exit(main())
