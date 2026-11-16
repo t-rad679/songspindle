@@ -1,18 +1,26 @@
-"""List every rejected link that a live hard rule no longer rejects.
+"""List rejected links that a RETIRED hard rule rejected, and separately those rejected by judgement.
 
-Reads the library READ-ONLY and writes nothing — not to the library, not to a page. It
-asks one local question of each rejected link: would `hard_rule_rejection` still reject
-it? A `no` means the rule that rejected it has been retired (R29 retired the format
-clause), so the link is recoverable and the owner may want it back.
+Reads the library READ-ONLY and writes nothing. For every rejected link that no LIVE hard
+rule (`hard_rule_rejection`) still rejects, it asks which of two things happened:
 
-It prints a ready-to-run `tinkertune link restore` per finding and stops there, for
-`link_audit.py`'s reason: a tool that misread something would otherwise write itself into
-the library unattended, and `--reason` is the owner's to write.
+  retired-rule   a rule since retired would have fired on it (R29 retired the format
+                 clause: a non-empty `formats` list with nothing CDJ-playable in it). These
+                 were rejected by a rule that no longer exists, so they are recoverable. A
+                 ready-to-run `tinkertune link restore` is printed for each.
+  judgement      no rule, live or retired, fires. The owner or a page audit rejected it
+                 (wrong release, wrong track...). Listed one line each with NO command:
+                 restore only if that judgement was itself wrong.
+
+`--reason` on a restore is the owner's to write, so the tool stops at printing, for
+`link_audit.py`'s reason.
 
     .venv/bin/python tools/restorable_links.py --library iwILnAKRLFnd
     .venv/bin/python tools/restorable_links.py --library iwILnAKRLFnd --json > restorable.json
 
-Exit 0 when nothing is restorable, 1 when something is, 2 on a usage or connection problem.
+With --json, stdout is pure JSON (every row, with a `group` field and `retired_rule`); the
+text summary is skipped entirely.
+
+Exit 0 when the retired-rule group is empty, 1 when it is not, 2 on a usage or connection problem.
 """
 from __future__ import annotations
 
@@ -26,6 +34,7 @@ import requests
 
 from tinkertune.backends.trilium.backend import TriliumBackend
 from tinkertune.backends.trilium.etapi import EtapiClient, read_token
+from tinkertune.core.crates import PLAYABLE
 from tinkertune.core.links import hard_rule_rejection
 
 # Module-local, exactly as `tools/link_audit.py:52-53` defines them — the etapi module
@@ -45,6 +54,19 @@ def _backend(args: argparse.Namespace) -> TriliumBackend:
     return b
 
 
+def _retired_rule_fires(link: dict[str, Any]) -> str:
+    """The old rejection reason if a RETIRED hard rule would fire on `link`, else "".
+
+    Tests the link itself against each retired rule, NOT the stored reason string (R29:
+    eligibility is never a reason-string match). Lists retired rules, so a future
+    retirement adds one clause here.
+    """
+    formats = [str(f).lower() for f in (link.get("formats") or [])]
+    if formats and not any(f in PLAYABLE for f in formats):  # R29: the format clause
+        return f"no CDJ-playable format ({', '.join(formats)})"
+    return ""
+
+
 def restorable(b: TriliumBackend) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for s in b.list("song"):
@@ -61,7 +83,9 @@ def restorable(b: TriliumBackend) -> list[dict[str, Any]]:
             still = hard_rule_rejection(probe)
             if still:
                 continue
-            out.append({"identity": s.identity, "title": s.title, "url": str(l.get("url") or ""),
+            retired = _retired_rule_fires(l)
+            out.append({"group": "retired-rule" if retired else "judgement", "retired_rule": retired,
+                        "identity": s.identity, "title": s.title, "url": str(l.get("url") or ""),
                         "was_rejected_for": str(l.get("rejected_reason") or ""),
                         "formats": [str(f) for f in (l.get("formats") or [])],
                         "trust": l.get("trust"), "quality": l.get("quality"),
@@ -83,21 +107,25 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return 1 if any(r["group"] == "retired-rule" for r in rows) else 0
+    retired = [r for r in rows if r["group"] == "retired-rule"]
+    judged = [r for r in rows if r["group"] == "judgement"]
     if not rows:
-        print("nothing restorable: every rejected link is still rejected by a live hard rule")
-        return 0
-    by_reason: dict[str, int] = {}
-    for r in rows:
-        by_reason[r["was_rejected_for"]] = by_reason.get(r["was_rejected_for"], 0) + 1
-    print(f"{len(rows)} restorable link(s) on {len({r['identity'] for r in rows})} song(s):\n")
-    for reason, n in sorted(by_reason.items(), key=lambda kv: -kv[1]):
-        print(f"  {n:>4}  {reason}")
-    print()
-    for r in rows:
-        print(f"# {r['title']} ({r['song_status']}) — was: {r['was_rejected_for']}")
-        print(f"tinkertune link restore {r['identity']} --url {r['url']} --reason '<why this was rejected in error>'\n")
-    return 1
-
+        print("nothing to report: every rejected link is still rejected by a live hard rule")
+    if retired:
+        print(f"{len(retired)} rejected by a retired rule, on {len({r['identity'] for r in retired})} song(s):\n")
+        for r in retired:
+            print(f"# {r['title']} ({r['song_status']}) — was: {r['was_rejected_for']}")
+            print(f"tinkertune link restore {r['identity']} --url {r['url']} --reason '<why this was rejected in error>'\n")
+    if judged:
+        by_reason: dict[str, int] = {}
+        for r in judged:
+            by_reason[r["was_rejected_for"]] = by_reason.get(r["was_rejected_for"], 0) + 1
+        print(f"{len(judged)} rejected by judgement, not by a rule — restore only if that judgement was itself wrong:\n")
+        for r in judged:
+            why = r["was_rejected_for"]
+            print(f"  {r['title']} | {r['url']} | {why[:100]}{'…' if len(why) > 100 else ''}")
+    return 1 if retired else 0
 
 if __name__ == "__main__":
     sys.exit(main())

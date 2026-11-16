@@ -866,11 +866,10 @@ per finding and stops there, as link_audit.py does."
 ```
 
 
-Measured 2026-11-16 (real library, read-only): 18 restorable links on 17 songs, by was-rejected-for reason:
-- 2: no CDJ-playable format (aac) — need AIFF/WAV/MP3 (both on Wurme — Fly; the only format rejections)
-- 12: wrong release, Beatport (id 4187062 x5, 4984576 x4, 5317457 x3)
-- 1 each: wrong version (Beatport 2221115), wrong release (OTOTOY 3830140), wrong release (OTOTOY 2723659), wrong track (Beatport 19799400)
-Caveat for Phase 2: 16 of the 18 were rejected by the page audit for being the wrong release/version/track, not by the format clause. `hard_rule_rejection` does not reject them, but they should NOT be restored; only the 2 aac links are true format restorations.
+Measured 2026-11-16 (real library, read-only): 18 rejected links that no live hard rule rejects, on 17 songs, in two groups:
+- Retired-rule group (restorable; exit 1): 2 links, both on Wurme — Fly, both "no CDJ-playable format (aac)". The library holds zero FLAC-format rejections.
+- Judgement group (listed, no restore command): 16 links rejected by the page audit or owner, never by a rule. By reason: wrong release, Beatport id 4187062 x5; id 4984576 x4; id 5317457 x3; wrong release, OTOTOY x2; wrong version, Beatport id 2221115 x1; wrong track, Beatport id 19799400 x1.
+Phase 2 should size the format backlog at 2, not 18.
 
 ---
 
