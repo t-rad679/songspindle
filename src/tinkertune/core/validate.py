@@ -540,6 +540,10 @@ def _song(ctx: ValidateContext, r: Record, ref: str, add, by_isrc) -> None:
     if last and status in STATES and status != last and not is_owner_edge(last, status):
         add(ref, "illegal-status-edit", f"status moved {last} → {status} by hand; that is not an owner edge (board drag?)")
     doc = ctx.links_reader(r) if r.system_children.get("Links") else None
+    if doc is None and status == "sourced":
+        # R29: `missing → sourced` is no longer an owner-only-flagged hand edit, so the
+        # invariant is its backstop; a song with no Links note has no candidate either.
+        add(ref, "state-invariant", "status sourced but no link has status candidate (the song has no Links note)")
     if doc is not None:
         if not doc.ok:
             add(ref, "links-unparseable", doc.error or "Links note does not parse")

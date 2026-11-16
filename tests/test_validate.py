@@ -2,6 +2,7 @@ import json
 import pytest
 from tinkertune.backends.fake import FakeBackend
 from tinkertune.core import validate as VAL
+from tinkertune.core import values as V
 from tinkertune.core.features import Capability
 from tinkertune.core.plan import ReIdentify
 from tinkertune.core.records import Ref
@@ -266,3 +267,40 @@ def test_stale_wanted_membership_is_not_raised_by_a_legacy_notation_container(sy
 
 def test_finding_default_severity():
     assert VAL.Finding("x", "y", "z").severity == "finding"
+
+
+def _hand_edit_to_sourced(root, links):
+    """Hand-edit a `missing` song to `sourced` in Trilium. `links` is a list of link dicts
+    for the Links note, or None to leave the song with no Links note at all."""
+    b = _b(root)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    n = b.notes[song.note_id]
+    n.labels = [l for l in n.labels if l[0] != "status"] + [("status", "sourced", False)]
+    links_note = b.notes[song.system_children["Links"]]
+    if links is None:
+        links_note.labels = [l for l in links_note.labels if l[0] != V.SYSTEM_LABEL]
+    else:
+        links_note.content = json.dumps({"links": links})
+    b._save()
+    code, out, _ = run(["validate", "--json"], root)
+    return [(f["check"], f["severity"]) for f in json.loads(out)["findings"] if song.identity in f["ref"]]
+
+
+_CANDIDATE = {"url": "https://a.example/p", "link_kind": "page", "status": "candidate", "trust": 4, "quality": 4, "formats": [],
+              "price": "", "release_scope": "track", "source_type": "other", "found_at": "2026-10-09"}
+
+
+def test_hand_edit_to_sourced_with_a_candidate_is_clean(synced):
+    found = _hand_edit_to_sourced(synced, [_CANDIDATE])
+    assert not [c for c, _ in found if c in ("illegal-status-edit", "state-invariant")]
+
+
+def test_hand_edit_to_sourced_with_no_candidate_breaks_the_invariant(synced):
+    found = _hand_edit_to_sourced(synced, [{**_CANDIDATE, "status": "rejected", "rejected_reason": "x"}])
+    assert [c for c, _ in found if c == "state-invariant"]
+    assert not [c for c, _ in found if c == "illegal-status-edit"]
+
+
+def test_hand_edit_to_sourced_with_no_links_note_breaks_the_invariant(synced):
+    found = _hand_edit_to_sourced(synced, None)
+    assert [c for c, _ in found if c == "state-invariant"]
