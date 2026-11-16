@@ -112,7 +112,7 @@ def amend_link(link: dict[str, Any], changes: dict[str, Any], *, actor: str, rea
     for k in changes:
         if k in IDENTITY_FIELDS:
             errors.append(f"{k!r} identifies the link and is never amended" + (
-                "; use `link reject` to change a status" if k in ("status", "rejected_reason") else ""))
+                "; use `link reject` or `link restore` to change a status" if k in ("status", "rejected_reason") else ""))
         elif k not in AMENDABLE:
             errors.append(f"{k!r} is not a link field; amendable fields are {', '.join(AMENDABLE)}")
     if errors:
@@ -149,6 +149,73 @@ def amend_link(link: dict[str, Any], changes: dict[str, Any], *, actor: str, rea
                              {"at": today, "actor": actor, "reason": str(reason).strip(),
                               "changes": {k: [old, new] for k, (old, new) in diff.items()}}]
     return amended, diff, []
+
+
+def restore_link(link: dict[str, Any], *, actor: str, reason: str,
+                 today: str) -> tuple[dict[str, Any], list[str]]:
+    """Return a rejected link to `candidate` (§9.6, R29).
+
+    Returns `(restored, errors)`; a non-empty `errors` means nothing may be written.
+
+    The eligibility test is "does a hard rule STILL fire", never a match against the
+    stored `rejected_reason`. A reason string records why a rule fired once; a rule that
+    no longer exists leaves nothing in it to match. So retiring a hard rule makes every
+    link it ever rejected restorable with no migration and no string parsing, while a link
+    rejected by a rule that is still live stays unreachable — which is the whole point.
+
+    `status` and `rejected_reason` stay in `IDENTITY_FIELDS`, so `amend_link` keeps
+    refusing them. This is their third sanctioned writer, beside `classify` and the
+    backends' reject path, and the reason no status moves without the state machine
+    seeing it.
+    """
+    errors: list[str] = []
+    if actor not in ACTORS:
+        errors.append(f"actor must be one of {', '.join(ACTORS)}, got {actor!r}")
+    if not str(reason or "").strip():
+        errors.append("a restore needs a reason: a data change nobody explained is the thing this command exists to avoid")
+    if link.get("status") != "rejected":
+        errors.append(f"{REFUSAL}only a rejected link can be restored; this one is {link.get('status')!r}")
+    if errors:
+        return link, errors
+
+    restored = _ordered({**link, "status": "candidate", "rejected_reason": ""})
+    tripped = hard_rule_rejection(restored)
+    if tripped:
+        return link, [f"{REFUSAL}this link is still rejectable ({tripped}); it cannot be restored"]
+    errs = validate_link(restored)
+    if errs:
+        return link, errs
+
+    restored["amendments"] = [*(link.get("amendments") or []),
+                              {"at": today, "actor": actor, "reason": str(reason).strip(),
+                               "changes": {"status": ["rejected", "candidate"],
+                                           "rejected_reason": [link.get("rejected_reason", ""), ""]}}]
+    return restored, []
+
+
+def apply_restore(links: list[dict[str, Any]], url: str, *, actor: str, reason: str,
+                  today: str) -> tuple[bool, str, str]:
+    """Restore every rejected entry in `links` matching `url`, in place. Returns
+    `(changed, detail, error)` on `apply_amendment`'s contract: a non-empty `error` means
+    nothing was touched and the backend must refuse; `changed` False with no error is
+    `unchanged` rather than a write.
+
+    Entries already at `candidate` are skipped rather than refused, so a URL recorded more
+    than once is not held hostage by whichever copy is already fine.
+    """
+    key = normalize_url(url)
+    hits = [i for i, l in enumerate(links) if isinstance(l, dict) and normalize_url(str(l.get("url", ""))) == key]
+    if not hits:
+        return False, "", f"no link with url {url}"
+    rejected = [i for i in hits if links[i].get("status") == "rejected"]
+    if not rejected:
+        return False, "already a candidate", ""
+    for i in rejected:
+        restored, errs = restore_link(links[i], actor=actor, reason=reason, today=today)
+        if errs:
+            return False, "", "; ".join(errs)
+        links[i] = restored
+    return True, "restored to candidate", ""
 
 
 def validate_link(link: dict[str, Any]) -> list[str]:

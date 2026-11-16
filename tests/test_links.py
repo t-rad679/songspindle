@@ -1,5 +1,5 @@
-from tinkertune.core.links import (KEY_ORDER, amend_link, classify, is_direct_file_url, merge_links, normalize_url,
-                                   validate_link)
+from tinkertune.core.links import (KEY_ORDER, REFUSAL, amend_link, apply_restore, classify, is_direct_file_url,
+                                   merge_links, normalize_url, restore_link, validate_link)
 
 
 def good(**over):
@@ -131,3 +131,55 @@ def test_amend_needs_a_reason_and_a_known_actor():
     l = classify(good())
     assert amend_link(l, {"price": "$1"}, actor="owner", reason="  ", today="x")[2], "a silent data change is the thing this prevents"
     assert amend_link(l, {"price": "$1"}, actor="nobody", reason="r", today="x")[2]
+
+
+def test_restore_returns_a_rejected_link_to_candidate():
+    l = classify(good(formats=["flac"], status="rejected", rejected_reason="FLAC only — not CDJ-playable"))
+    assert l["status"] == "rejected"
+    restored, errs = restore_link(l, actor="owner", reason="FLAC is converted on import now", today="2026-11-10")
+    assert errs == []
+    assert restored["status"] == "candidate" and restored["rejected_reason"] == ""
+    assert validate_link(restored) == []
+    assert restored["amendments"] == [{
+        "at": "2026-11-10", "actor": "owner", "reason": "FLAC is converted on import now",
+        "changes": {"status": ["rejected", "candidate"],
+                    "rejected_reason": ["FLAC only — not CDJ-playable", ""]}}]
+
+
+def test_restore_refuses_a_link_that_is_not_rejected():
+    _, errs = restore_link(classify(good()), actor="owner", reason="r", today="2026-11-10")
+    assert errs and "only a rejected link can be restored" in errs[0]
+
+
+def test_restore_refuses_a_link_a_live_hard_rule_still_rejects():
+    """The eligibility test is "does a rule still fire", never a match on the stored
+    reason — which is why Task 1 made every format rejection restorable with no
+    migration, and why these two stay unreachable."""
+    for bad in (good(url="https://cdn.example.com/track.wav"), good(trust=1)):
+        l = classify(bad)
+        assert l["status"] == "rejected"
+        _, errs = restore_link(l, actor="owner", reason="r", today="2026-11-10")
+        assert errs and "still rejectable" in errs[0] and errs[0].startswith(REFUSAL)
+
+
+def test_restore_needs_a_reason_and_a_known_actor():
+    l = classify(good(formats=["flac"], status="rejected", rejected_reason="FLAC only — not CDJ-playable"))
+    _, errs = restore_link(l, actor="owner", reason="   ", today="2026-11-10")
+    assert errs and "needs a reason" in errs[0]
+    _, errs2 = restore_link(l, actor="nobody", reason="r", today="2026-11-10")
+    assert errs2 and "actor must be one of" in errs2[0]
+
+
+def test_apply_restore_over_a_links_list():
+    url = "https://x.example/a"
+    rejected = classify(good(url=url, formats=["flac"], status="rejected", rejected_reason="FLAC only — not CDJ-playable"))
+    links = [rejected, classify(good(url="https://x.example/b"))]
+    changed, detail, err = apply_restore(links, url, actor="owner", reason="r", today="2026-11-10")
+    assert changed and not err and links[0]["status"] == "candidate"
+    assert links[1]["status"] == "candidate", "untouched entries are left alone"
+
+    again, detail2, err2 = apply_restore(links, url, actor="owner", reason="r", today="2026-11-10")
+    assert not again and not err2 and detail2 == "already a candidate"
+
+    _, _, missing = apply_restore(links, "https://nowhere.example/x", actor="owner", reason="r", today="2026-11-10")
+    assert missing == "no link with url https://nowhere.example/x"
