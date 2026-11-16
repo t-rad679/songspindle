@@ -192,7 +192,9 @@ As a floor:
 |---|---|
 | 5 | lossless offered — AIFF, WAV, FLAC, ALAC |
 | 4 | MP3 320 or the best lossy on offer, no lossless |
-| 2 | only a lossy format that needs transcoding to play — AAC, OGG, Opus |
+| 3 | MP3 256 or bitrate unstated |
+| 2 | only a lossy format that needs transcoding to play (AAC, OGG, Opus), or an evident transcode |
+| 1 | a stream rip |
 
 FLAC counts as lossless because import converts it to AIFF (R29). A store offering
 `mp3,flac` is a 5, not a 4.
@@ -246,8 +248,8 @@ against the rest of the queue.
 RATE IT. Two independent numbers, never blended:
   trust   5 artist/label official | 4 Beatport/Juno/Bleep | 3 known aggregator
           | 2 unverified third party | 1 likely scam
-  quality 5 AIFF/WAV offered | 4 320 MP3 | 3 256 or unstated | 2 evident transcode
-          | 1 stream rip
+  quality per the table above — 5 lossless (incl. FLAC) | 4 320 MP3 | 3 256/unstated
+          | 2 AAC/OGG/Opus or transcode | 1 stream rip
 
 RECORD IT:
   tinkertune link add <identity> \
