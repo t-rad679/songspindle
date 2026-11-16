@@ -35,7 +35,7 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 - **exit 8** — a transition or link add was refused (illegal state edge, or a rejected link
   being re-proposed). Read the message; it names the rule that was broken.
 
-## Hard rules (each one is enforced by `tinkertune link add`; break none of them by editing a Links note by hand)
+## Hard rules (the link rules are enforced by `tinkertune link add`/`restore`; break none of them by editing a Links note by hand)
 
 1. **Pages, never files.** Every link is a human-visitable page the owner can buy or download
    from — a Bandcamp release page, a label store product page, a Beatport item, a free-
@@ -44,11 +44,12 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 2. **Never re-propose a rejected source.** Read a song's existing links — including rejected
    ones — before searching. Do not add a rejected URL again, and do not add another page on
    the same domain for the same track unless it is a genuinely different release.
-   If a link was rejected **in error** — including any rejected for its format before R29
-   retired that rule — recover it with `tinkertune link restore NOTE --url … --reason …`,
-   never by adding the URL again. `link add` on a URL already recorded writes nothing, so
-   re-adding is not a workaround; it is a no-op. `tools/restorable_links.py` lists every
-   link a live hard rule no longer rejects.
+   `link add` of a URL already recorded as rejected is refused (exit 8, naming `link restore`);
+   re-adding is not a workaround. If you believe a link was rejected **in error** — including
+   any rejected for its format before R29 retired that rule — REPORT it to the owner with the
+   URL and why. `tinkertune link restore NOTE --url … --reason …` runs only on the owner's
+   go-ahead, with the owner's reason; if you run it on that go-ahead, pass `--actor agent`.
+   `tools/restorable_links.py` lists every link a live hard rule no longer rejects.
 3. **Check for an album/EP/compilation first** and prefer it when it covers more of the queue
    at comparable cost. Record **both** the release page and the track page when both exist;
    preference is expressed by order and `--note`, never by withholding an option. Never prefer
@@ -60,7 +61,8 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
    Read the page. Fetching a page's HTML with `curl`/WebFetch is reading it; fetching anything
    that *is* audio is not.
 6. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
-   when it appends a candidate. Nothing else moves status in this skill.
+   when it appends a candidate. Nothing else moves status in this skill, except an owner-authorised `link restore`, which
+   can take a `missing` song to `sourced` (with `--actor agent`).
 7. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
    page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
 
@@ -135,7 +137,7 @@ The rules that most often get broken, restated so you are safe even if that read
     slugs 404 — do not spend turns on them.
   - Never download audio or previews. Reading page HTML is fine.
   - Do not re-propose a URL already recorded as rejected for this track.
-  - `tinkertune link add` is the ONLY command you may run that writes. Never run sync,
+  - `tinkertune link add` is the ONLY command you may run that writes (never `link restore`; report a wrongly rejected link to the owner instead). Never run sync,
     fetch, crates apply, or transition. Never set status by hand - link add advances
     missing -> sourced itself.
   - If a tinkertune command exits 5, the library is locked: report it and stop. Never
