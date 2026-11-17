@@ -29,9 +29,9 @@ def world(fixtures):
 
 def test_top_tracks_is_max_not_sum():
     pts, d = top_tracks_points({"long_term": 7, "medium_term": 3, "short_term": None})
-    assert pts == pytest.approx(37.06, abs=0.01) and d == {"fired": True, "best_rank": 7, "best_range": "long_term"}
-    assert top_tracks_points({"long_term": 1})[0] == 40.0
-    assert top_tracks_points({"short_term": 50})[0] == pytest.approx(9.6)
+    assert pts == pytest.approx(31.22, abs=0.01) and d == {"fired": True, "best_rank": 3, "best_range": "medium_term"}
+    assert top_tracks_points({"short_term": 1})[0] == 40.0
+    assert top_tracks_points({"long_term": 50})[0] == pytest.approx(9.6)
     assert top_tracks_points({})[0] == 0.0
 
 
@@ -93,17 +93,17 @@ def test_score_is_pure_and_matches_hand_computation(world):
     r1 = score_track(majesty, index, affinity, 4, pct[majesty.added_at], avail, "spotify")
     r2 = score_track(majesty, index, affinity, 4, pct[majesty.added_at], avail, "spotify")
     assert r1 == r2
-    assert r1.points == 83 and r1.tier == "A"
-    assert r1.signals["top_tracks"] == {"fired": True, "best_rank": 7, "best_range": "long_term", "points": 37.1}
+    assert r1.points == 77 and r1.tier == "A"
+    assert r1.signals["top_tracks"] == {"fired": True, "best_rank": 3, "best_range": "medium_term", "points": 31.2}
     assert r1.signals["artist_affinity"]["points"] == 25.0
     assert r1.signals["saved"] == {"fired": True, "points": 20.0}       # matched via the *second* release id's ISRC
     assert r1.signals["recently_played"] == {"fired": False, "points": 0.0}
     assert r1.signals["container_recency"] == {"fired": True, "percentile": 0.25, "points": 1.2}
     assert r1.score_basis == {"provider": "spotify", "signals_available": ["top_tracks", "artist_affinity", "saved", "recently_played", "container_recency"], "weight_scale": 1.0}
-    assert r1.to_dict() == {"score": 83, "tier": "A", "signals": r1.signals, "score_basis": r1.score_basis}
+    assert r1.to_dict() == {"score": 77, "tier": "A", "signals": r1.signals, "score_basis": r1.score_basis}
     rocket = next(t for t in tracks if t.isrc == "QZZEB2531151")
     r = score_track(rocket, index, affinity, 4, pct[rocket.added_at], avail, "spotify")
-    assert r.points == 51 and r.tier == "B" and r.signals["recently_played"]["fired"]
+    assert r.points == 35 and r.tier == "C" and r.signals["recently_played"]["fired"]
 
 
 def test_renormalisation_over_available_signals(world):

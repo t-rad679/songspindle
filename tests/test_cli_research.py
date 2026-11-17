@@ -33,8 +33,8 @@ def _b(root):
 # once signals are loaded (measured directly, via `core.score.order_key`): a real
 # tier spread (B, C, D, D, D), not the all-D fixture the audit found vacuous.
 QUEUE_ORDER = [
-    ("isrc:QZZEB2531151", "B", 51),
-    ("isrc:USLZJ2586638", "C", 36),
+    ("isrc:USLZJ2586638", "C", 42),
+    ("isrc:QZZEB2531151", "C", 35),
     ("isrc:USA2P2130496", "D", 26),
     ("key:noisrcartist::untaggedtune", "D", 5),
     ("isrc:QZZ8A2432980", "D", 1),
@@ -72,16 +72,16 @@ def test_queue_selects_orders_and_leases(synced):
 def test_queue_tier_filters_to_exactly_that_tier(synced):
     """`--tier` has no test anywhere (HIGH-2): `core/queue.py:18`'s `if tier and
     a.get("tier") != tier:` could be replaced with `if False:` (silently ignoring
-    the flag) and nothing would notice. Tier B and D each have real candidates in
+    the flag) and nothing would notice. Tier C and D each have real candidates in
     this fixture (see QUEUE_ORDER); assert the filter actually restricts to them.
     Tier A has no `missing`-status candidate at all in this fixture (the one A-tier
     song, isrc:CA5KR1841691, is already `playable`) — asserting it returns nothing
     still kills the `if False:` mutation, which would return every tier's songs
     regardless of what was asked for."""
-    code, out, err = run(["queue", "--tier", "B", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-b"})
+    code, out, err = run(["queue", "--tier", "C", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-c"})
     assert code == 0, err
     batch = json.loads(out)["batch"]
-    assert [(s["identity"], s["tier"]) for s in batch] == [("isrc:QZZEB2531151", "B")]
+    assert [(s["identity"], s["tier"]) for s in batch] == [("isrc:USLZJ2586638", "C"), ("isrc:QZZEB2531151", "C")]
 
     code, out, err = run(["queue", "--tier", "D", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-d"})
     assert code == 0, err

@@ -34,7 +34,7 @@ SIGNALS: tuple[Signal, ...] = (
     Signal("recently_played", 10, "recently_played"),
     Signal("container_recency", 5, "container_recency"),
 )
-TOP_RANGES = (("long_term", 1.0), ("medium_term", 0.8), ("short_term", 0.6))
+TOP_RANGES = (("long_term", 0.6), ("medium_term", 0.8), ("short_term", 1.0))
 RANGE_FILES = {"long_term": "top-long", "medium_term": "top-medium", "short_term": "top-short"}
 TIERS = (("A", 70), ("B", 50), ("C", 30), ("D", float("-inf")))
 

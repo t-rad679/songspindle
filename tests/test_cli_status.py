@@ -37,8 +37,8 @@ def synced(tmp_path):
 # D), matching tests/test_cli_research.py's QUEUE_ORDER (same underlying data, same
 # `order_key`).
 NEXT_ORDER = [
-    ("isrc:QZZEB2531151", "B", 51),
-    ("isrc:USLZJ2586638", "C", 36),
+    ("isrc:USLZJ2586638", "C", 42),
+    ("isrc:QZZEB2531151", "C", 35),
     ("isrc:USA2P2130496", "D", 26),
     ("key:noisrcartist::untaggedtune", "D", 5),
     ("isrc:QZZ8A2432980", "D", 1),
@@ -70,7 +70,7 @@ def test_status_json(synced):
         "total_tracks": 7,
         "release_date": "2024-11-15",
         "tracks": [
-            {"title": "Rocketship - Skysia Remix", "tier": "B", "score": 51, "status": "missing"},
+            {"title": "Rocketship - Skysia Remix", "tier": "C", "score": 35, "status": "missing"},
             {"title": "Aperture (Seeker Remix)", "tier": "D", "score": 1, "status": "missing"},
         ],
     }]

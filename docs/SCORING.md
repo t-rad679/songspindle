@@ -7,7 +7,7 @@ providers never expose. A score is a pure function of the signal snapshots: same
 
 | Signal | Weight | Fires when | Capability (declared by) |
 |---|---|---|---|
-| top tracks | 40 | the track is in the source's top 50 for any range; `40 × (1 − 0.6 × (rank − 1) / 49) × range weight`, max over ranges (long 1.0, medium 0.8, short 0.6) | `top_tracks` (source) |
+| top tracks | 40 | the track is in the source's top 50 for any range; `40 × (1 − 0.6 × (rank − 1) / 49) × range weight`, max over ranges (short 1.0, medium 0.8, long 0.6) | `top_tracks` (source) |
 | artist affinity | 25 | `25 × log1p(library count of the track's best artist) / log1p(max library count)`; max over the track's artists | `artist_affinity` (library) |
 | saved | 20 | the track is in the owner's saved tracks | `saved` (source) |
 | recently played | 10 | the track is in the 50 most recently played | `recently_played` (source) |
