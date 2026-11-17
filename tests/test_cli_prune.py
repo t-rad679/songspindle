@@ -3,7 +3,7 @@ import json
 import pytest
 
 from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.plan import Create
+from tinkertune.core.plan import Create, SetSystemAttributes
 from tinkertune.core.records import Memberships, Ref
 from tests.helpers import fake_project, run
 
@@ -236,3 +236,96 @@ def test_report_with_the_dump_is_written_before_the_deletions(project, monkeypat
     assert "pending" in report and "halted mid-batch" in report
     monkeypatch.undo()
     assert _backend(project).read_body(_ids(project)["orphan"]) is None, "the first deletion did land"
+
+
+# ── R31: prune asks sync ────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def drifted(tmp_path, monkeypatch):
+    """A library in exactly the shapes the old identity recomputation could not see:
+    a whole-library pair whose unclaimed row (9999) an older sync turned into song and
+    artist notes; a `match` binding that attaches a crate's library-only row (701) to a
+    source track — the Babylon shape; and an album no song points at any more."""
+    import tinkertune.core.plan as core_plan
+    root = fake_project(tmp_path)
+    monkeypatch.setenv("MIXXXLIB_FAKE_STATE", str(tmp_path / "mixxxlib-state.json"))
+    b = _backend(root)
+    prov = {r.attributes.get("providerName"): r.note_id for r in b.list("provider")}
+    b.create_config("pair", {"pairId": "whole-library", "enabled": True, "sourceNoun": "playlist", "sourceContainerId": "3QxQjPKOLDbjtJRUEe7VLi",
+                             "libraryNoun": "library", "libraryContainerId": "*"}, {"sourceProvider": prov["spotify"], "libraryProvider": prov["mixxx"]})
+    assert run(["fetch"], root)[0] == 0
+    with monkeypatch.context() as m:                        # the sync before 727c69a: every whole-library row was managed
+        m.setattr(core_plan, "managed_diffs", lambda diffs: diffs)
+        code, out, err = run(["sync"], root)
+        assert code == 0, err
+    b = _backend(root)
+    stray = next(s for s in b.list("song") if "9999" in (s.attributes.get("mixxxTrackId") or []))
+    hustle = next(s for s in b.list("song") if "701" in (s.attributes.get("mixxxTrackId") or []))
+    wanted = next(s for s in b.list("song") if s.attributes.get("direction") == "source_only" and s.attributes.get("isrc"))
+    b.create_config("binding", {"kind": "match", "sourceItemId": f"isrc:{wanted.attributes['isrc']}", "libraryItemId": ["701"]}, {})
+    ghost = Ref("album", "name:ghost")
+    b.apply([Create(ghost, "Ghost", "<p/>", {"identity": ghost.identity, "albumName": "Ghost"}, Memberships())], {}, None)
+    # Then today's sync, as on the owner's library: it rewrites everything it produces (the
+    # "Feel" album drops the stray's artist) and never touches a note it does not produce.
+    code, out, err = run(["sync"], root)
+    assert code == 0, err
+    assert _backend(root).find("song", stray.identity) is not None and _backend(root).find("song", hustle.identity) is not None
+    return root, {"stray": stray, "hustle": hustle, "wanted": wanted, "ghost": b.find("album", ghost.identity)}
+
+
+def _plan_doc(root):
+    return json.loads(sorted((root / "reports").glob("*-prune-plan.json"))[-1].read_text())
+
+
+def test_prune_targets_bound_unmanaged_and_empty_notes_sync_no_longer_produces(drifted):
+    root, n = drifted
+    code, out, err = run(["prune", "plan"], root)
+    assert code == 0, err
+    got = {(t["type"], t["identity"]): t["reason"] for t in _plan_doc(root)["targets"]}
+    assert got[("song", n["stray"].identity)] == "unmanaged"
+    assert got[("song", n["hustle"].identity)] == "bound"
+    assert got[("album", "name:ghost")] == "empty-album"
+    stray_artists = {r.identity for r in n["stray"].memberships.artists}
+    assert stray_artists and all(got.get(("artist", a)) == "empty-artist" for a in stray_artists)
+    assert [t["type"] for t in _plan_doc(root)["targets"]] == sorted((t["type"] for t in _plan_doc(root)["targets"]),
+                                                                     key=("song", "album", "artist", "library_container").index)
+    md = sorted((root / "reports").glob("*-prune-plan.md"))[-1].read_text()
+    assert "Eligible — albums" in md and "Eligible — artists" in md and "unmanaged" in md and "bound" in md
+
+
+def test_the_next_sync_recreates_nothing_prune_deleted(drifted):
+    """R31's standing property: a note prune marks stale is one the very next sync would
+    not recreate. Prune everything the plan lists, then sync — no Create may name any of
+    it, and none of it may come back."""
+    root, n = drifted
+    assert run(["prune", "plan"], root)[0] == 0
+    doc = _plan_doc(root)
+    pruned = {(t["type"], t["identity"]) for t in doc["targets"]}
+    assert {"song", "album", "artist"} <= {t for t, _ in pruned}
+    plan = sorted((root / "reports").glob("*-prune-plan.json"))[-1]
+    code, out, err = run(["prune", "apply", "--all", "--plan", str(plan), "--yes"], root)
+    assert code == 0, err
+    code, out, err = run(["sync", "--dry-run"], root)
+    assert code == 0, err
+    recreated = [line for line in out.splitlines() if "CREATE" in line and any(f"{t} {i}" in line for t, i in pruned)]
+    assert recreated == [], recreated
+    assert run(["sync"], root)[0] == 0
+    b = _backend(root)
+    assert not [(t, i) for t, i in pruned if b.find(t, i) is not None]
+    assert run(["prune", "plan"], root)[0] == 0
+    assert not {(t["type"], t["identity"]) for t in _plan_doc(root)["targets"]} & pruned
+
+
+def test_explicit_mode_deletes_albums_and_artists_and_still_refuses_immune_ones(drifted):
+    root, n = drifted
+    b = _backend(root)
+    ghost = n["ghost"]
+    artist = b.find("artist", next(iter(n["stray"].memberships.artists)).identity)
+    code, out, err = run(["prune", "apply", artist.note_id, ghost.note_id, n["stray"].note_id, "--dry-run"], root)
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.startswith("DELETE")]
+    assert [line.split()[1] for line in lines] == ["song", "album", "artist"], "explicit targets are ordered too"
+    b.apply([SetSystemAttributes(ghost.ref, {**ghost.attributes})], {}, None)
+    b.corrupt_attribute(ghost.ref, "statusNote", "mine")
+    code, out, err = run(["prune", "apply", ghost.note_id, "--yes"], root)
+    assert code == 8 and "statusNote" in err and _backend(root).find("album", "name:ghost") is not None

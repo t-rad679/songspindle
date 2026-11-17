@@ -1,5 +1,6 @@
-"""`tinkertune prune plan|apply` (Cycle 2 §7): recompute identities over every loaded
-snapshot, audit owner zones, bind batch deletion to a reviewed plan file."""
+"""`tinkertune prune plan|apply` (Cycle 2 §7, R31): ask sync's own plan which song, album
+and artist notes it would produce, audit owner zones, bind batch deletion to a reviewed
+plan file."""
 from __future__ import annotations
 
 import json
@@ -16,16 +17,17 @@ from tinkertune.core import family as F
 from tinkertune.core import guards
 from tinkertune.core import prune as P
 from tinkertune.core import snapshots as SNAP
+from tinkertune.core.bindings import BindingSet
 from tinkertune.core.criteria import CriteriaReferenceError
 from tinkertune.core.plan import Delete, IndexObserver, describe_line
-from tinkertune.core.records import Ref
 from tinkertune.core.report import write_markdown
+from tinkertune.core.sync import plan_sync
 from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import NoLibraryError, RefusedError, UsageError
 from tinkertune.providers.fetch import AdapterPool
 from tinkertune.state.atomic import atomic_write_text
 
-prune_app = typer.Typer(no_args_is_help=True, help="Authorized note pruning: superseded identities, true orphans, stranded containers.")
+prune_app = typer.Typer(no_args_is_help=True, help="Authorized note pruning: songs, albums and artists sync no longer produces, and stranded containers.")
 
 # Ruling R4: an enabled rule's `in:` reference that resolves to nothing, is ambiguous, or
 # names a generated container makes its claims over present songs undecidable — the same
@@ -56,7 +58,7 @@ def _load(s: Session, allow_stale_snapshot: bool) -> Loaded:
     records = {t: s.backend.list(t) for t in CONTENT_TYPES}
     pairs = s.config.enabled_pairs()
     if not pairs:
-        raise UsageError("no enabled pair; prune recomputes identities over every enabled pair's snapshots")
+        raise UsageError("no enabled pair; prune asks sync's plan over every enabled pair which notes it would produce")
     pool = AdapterPool(s.config)
     notices: list[str] = []
     provider = pairs[0].library.provider
@@ -83,7 +85,15 @@ def _load(s: Session, allow_stale_snapshot: bool) -> Loaded:
     if expansion.blocking():
         raise RefusedError("crate rules have blocking problems, so generated-container claims cannot be judged: " + "; ".join(p.message for p in expansion.blocking()),
                            choices=("fix the crate rules (`tinkertune validate` lists them) and re-run prune",))
-    inputs = P.PruneInputs(records, snaps, expansion.crates, manifest_ids, provider.name)
+    # R31: eligibility for songs, albums and artists is "sync's own plan would not produce
+    # it" — the very `build_plan` call `sync` makes, over every enabled pair, so a note
+    # prune deletes is one the next sync will not recreate. `plan_sync` re-runs the
+    # stale-snapshot and library-root guards above; any notice it repeats is dropped.
+    sync_notices: list[str] = []
+    planned = plan_sync(s, pairs, records, False, allow_stale_snapshot, sync_notices)
+    notices += [n for n in dict.fromkeys(sync_notices) if n not in notices]
+    view = P.sync_view(planned.diffs, planned.desired, BindingSet.from_config(s.config.bindings))
+    inputs = P.PruneInputs(records, snaps, expansion.crates, manifest_ids, provider.name, view)
     try:
         built_plan = P.build_prune_plan(inputs)
     except CriteriaReferenceError as exc:
@@ -100,12 +110,18 @@ def _print_plan(plan: P.PrunePlan) -> None:
         typer.echo(f"{t.note_id}  {t.ref.type:<17} {t.ref.identity}  {t.reason}")
     for p in plan.protected:
         typer.echo(f"{p.note_id}  {p.ref.type:<17} {p.ref.identity}  protected by {p.attribute} (would be {p.reason})")
-    typer.echo(f"{len(plan.targets)} eligible, {len(plan.protected)} protected; digest {plan.digest}")
+    for k in plan.kept:
+        typer.echo(f"{k.note_id}  {k.ref.type:<17} {k.ref.identity}  kept (would be {k.reason}): {k.because}")
+    by_reason: dict[str, int] = {}
+    for t in plan.targets:
+        by_reason[t.reason] = by_reason.get(t.reason, 0) + 1
+    counts = ", ".join(f"{r} {by_reason[r]}" for r in P.REASONS if r in by_reason)
+    typer.echo(f"{len(plan.targets)} eligible" + (f" ({counts})" if counts else "") + f", {len(plan.protected)} protected, {len(plan.kept)} kept; digest {plan.digest}")
 
 
 @prune_app.command("plan")
 def plan(ctx: typer.Context, allow_stale_snapshot: bool = typer.Option(False, "--allow-stale-snapshot")) -> None:
-    """Recompute identities across every snapshot and list what `prune apply` may delete. Writes no notes."""
+    """List the notes sync no longer produces (and stranded containers) that `prune apply` may delete. Writes no notes."""
     L = load(ctx, allow_stale_snapshot)
     _print_plan(L.plan)
     today = date.today().isoformat()
@@ -118,14 +134,15 @@ def plan(ctx: typer.Context, allow_stale_snapshot: bool = typer.Option(False, "-
 
 
 def _explicit_targets(L: Loaded, note_ids: list[str]) -> list[P.PruneTarget]:
-    by_id = {r.note_id: r for t in ("song", "library_container") for r in L.inputs.records[t]}
+    by_id = {r.note_id: r for t in P.DELETE_ORDER for r in L.inputs.records[t]}
     out: list[P.PruneTarget] = []
     for nid in note_ids:
         r = by_id.get(nid)
         if r is None:
-            raise NoLibraryError(f"no song or library container note has id {nid!r} (prune deletes only those two types)")
+            raise NoLibraryError(f"no song, album, artist or library container note has id {nid!r} (prune deletes only those types)")
         out.append(P.PruneTarget(r.ref, nid, r.title, "explicit"))
-    return sorted(out, key=lambda t: (0 if t.ref.type == "song" else 1, t.ref.identity))
+    order = {t: i for i, t in enumerate(P.DELETE_ORDER)}
+    return sorted(out, key=lambda t: (order[t.ref.type], t.ref.identity))
 
 
 def _bind_targets(L: Loaded, all_: bool, plan_path: Optional[Path], file: Optional[Path], note_ids: Optional[list[str]]) -> list[P.PruneTarget]:
@@ -179,7 +196,7 @@ def apply(ctx: typer.Context,
          allow_stale_snapshot: bool = typer.Option(False, "--allow-stale-snapshot"),
          dry_run: bool = typer.Option(False, "--dry-run", help="describe the deletions; delete nothing"),
          yes: bool = typer.Option(False, "--yes")) -> None:
-    """Delete eligible notes (songs first, then containers) with a pre-delete dump; `--all` is bound to a reviewed plan file by digest."""
+    """Delete eligible notes (songs, then albums, then artists, then containers) with a pre-delete dump; `--all` is bound to a reviewed plan file by digest."""
     modes = sum(bool(x) for x in (all_, file, note_ids))
     if modes != 1:
         raise UsageError("pass exactly one of: --all --plan PATH, --file PATH, or NOTE_ID...")
