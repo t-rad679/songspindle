@@ -1,6 +1,6 @@
 ---
 name: research
-description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of cheaper subagents and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
+description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of subagents on the controller's own model, each finding up to three sources per track, and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
 ---
 
 # tinkertune:research
@@ -10,7 +10,7 @@ records them. The owner buys. Nothing here downloads audio, except a direct file
 owner has asked you to fetch (§Direct file links).
 
 **You are the controller.** You do not search for tracks yourself — you dispatch a wave of
-cheaper subagents, one per track, and then verify what they bring back (§Fan-out). Searching
+subagents on your own model, one per track, and then verify what they bring back (§Fan-out). Searching
 a track by hand is the exception: a single leftover track, or a track a wave already failed.
 
 ## Where things are
@@ -100,11 +100,9 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 
 ## Fan-out
 
-**Model: always a tier below yourself, named explicitly.** This work is search plus page
-reading against a fixed rubric — it does not need the controller's model, and an omitted
-`model` silently inherits it. Sonnet is the default; Haiku is worth trying for tracks that
-already have a label name in the queue JSON. Dispatch all agents of a wave in **one message**
-so they run concurrently.
+**Model: the same as yourself, named explicitly** (the owner's call, 2026-11-16). Pass your
+own model as `model` rather than omitting it, since an omitted `model` may fall back to a
+configured default subagent model. Dispatch all agents of a wave in **one message** so they run concurrently.
 
 **Wave size: start at 5.** One track per agent, never two agents on one track. The knobs the
 owner may want varied between runs:
@@ -112,7 +110,8 @@ owner may want varied between runs:
 | Knob | Default | Why vary it |
 |---|---|---|
 | Wave size | 5 | Bigger waves finish sooner but spend tokens on tracks a bundle would have cleared for free — step 5 can make later tracks moot. |
-| Model | Sonnet | Haiku is cheaper and often enough; it gives up earlier on redirect loops and ambiguous artist names. |
+| Model | Same as the controller | Only if the owner asks to trial a cheaper one; say which in the report. |
+| Sources per track | 3 | Fewer finishes sooner; more rarely finds anything the first three did not. |
 | Tracks per agent | 1 | 2–3 same-label tracks in one agent shares its page reads and its bundle reasoning, at the cost of durability if it stalls. |
 
 Agents **write** (`link add` is theirs to run) but never `sync`, `fetch`, `crates apply`, or
@@ -126,9 +125,9 @@ skill loaded) and the `TRACK` block, which you fill from the queue JSON. Everyth
 the same for every agent in every wave.
 
 ```
-You are researching ONE track for a DJ library's acquisition queue. Find a legitimate page
-the owner can buy or free-download it from, assess it, and record it. You never buy anything
-and you never download audio.
+You are researching ONE track for a DJ library's acquisition queue. Find up to THREE
+legitimate sources the owner can buy or free-download it from, assess each, and record each.
+You never buy anything and you never download audio.
 
 Read <SKILL_DIR>/SKILL.md first — its "Hard rules" section is authoritative and binds you.
 The rules that most often get broken, restated so you are safe even if that read fails:
@@ -155,7 +154,11 @@ TRACK
   released:   <releaseDate>
   existing links (do not re-propose): <rejected URLs and domains, or "none">
 
-HOW TO SEARCH, in this order. Stop as soon as you have a verified page.
+HOW TO SEARCH, in this order. Do not stop at the first verified source: keep going down
+the list until you have recorded THREE verified links for this track, or have worked
+through every step. Every link you record counts toward the three, a release page and a
+track page included. Three different stores are worth more to the owner than three pages
+on one, so once a store has given you a link, look elsewhere before taking a second from it.
 
 1. Bandcamp's JSON search API. Do this FIRST - it indexes all of Bandcamp, including
    compilation placements that an artist's own page does not list, and it needs no browser
@@ -396,5 +399,5 @@ If they say no, or do not answer, leave the files alone.
   never "most played."
 - A `sourced` track is the owner's decision to make (`sourced → acquired` is owner-only). Do
   not urge; present options with prices.
-- Report a wave honestly: which tracks a cheaper model failed on, and what the verification
+- Report a wave honestly: which tracks the wave failed on, and what the verification
   pass caught. That is how the owner tunes the knobs.
