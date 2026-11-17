@@ -209,7 +209,7 @@ def compute_diff(
         else:
             library_only.append(g)
 
-    near_misses = find_near_misses(source_only, library_only)
+    near_misses = find_near_misses(source_only, library_only, bindings)
     return DiffResult(
         source_only=source_only, both=both, library_only=library_only,
         excluded_source=excluded_source, excluded_library=excluded_library,
@@ -225,18 +225,24 @@ def fresh_matches(t: LogicalTrack, by_title: dict[str, list[LibraryGroup]]) -> l
     return [g for g in by_title.get(t.norm_title, []) if t.artist_set & g.artist_set]
 
 
-def find_near_misses(source_only: list[LogicalTrack], library_only: list[LibraryGroup]) -> list[dict[str, Any]]:
-    """Same normalized title, disjoint artist sets: a human should look (§6, §13.4)."""
+def find_near_misses(source_only: list[LogicalTrack], library_only: list[LibraryGroup],
+                     bindings: "BindingSet | None" = None) -> list[dict[str, Any]]:
+    """Same normalized title, disjoint artist sets: a human should look (§6, §13.4).
+
+    Rows a `notMatch` binding rejects for the track are rows a human already looked at, so
+    they are left out; a pair whose every row is rejected is not reported at all."""
     by_title: dict[str, list[LibraryGroup]] = {}
     for g in library_only:
         by_title.setdefault(g.norm_title, []).append(g)
     out = []
     for t in source_only:
+        rejected = bindings.rejected_ids_for(t.isrc, t.provider_item_ids) if bindings else set()
         for g in by_title.get(t.norm_title, []):
-            if not (t.artist_set & g.artist_set):
+            ids = [i for i in g.item_ids if i not in rejected]
+            if ids and not (t.artist_set & g.artist_set):
                 out.append({
                     "identity": t.identity, "source_title": t.title, "source_artists": t.artists,
-                    "library_item_ids": g.item_ids, "library_title": g.title, "library_artists": g.artists,
+                    "library_item_ids": ids, "library_title": g.title, "library_artists": g.artists,
                     "reason": "identical normalized title, no shared artist",
                 })
     return out

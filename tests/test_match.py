@@ -134,3 +134,21 @@ def test_isrc_rung_does_not_duplicate_a_multi_format_library_group():
                          _rec("mixxx", "2", "CA999", "ALTR", ["CloZee"], path="/y.mp3")])
     r = compute_diff(src, lib, BindingSet([]))
     assert r.both[0].library_item_ids == ["1", "2"] and r.both[0].via == "isrc"
+
+
+def test_a_rejected_near_miss_is_not_reported_again(source, library):
+    # The owner checked "Hold On" vs row 702 and said: different songs. A notMatch binding
+    # records that, and the near-miss list stops asking.
+    b = BindingSet([BindingRule("notMatch", "isrc:USA2P2130496", ("702",))])
+    res = compute_diff(collapse_source(source), group_library(library), b)
+    assert res.near_misses == []
+
+
+def test_a_near_miss_keeps_only_the_rows_not_yet_rejected():
+    src = collapse_source([_rec("spotify", "s1", "QMUY41800079", "Pressure", ["RL Grime"])])
+    lib = group_library([_rec("mixxx", "1125", None, "Pressure ", ["Of The Trees"]),
+                         _rec("mixxx", "1681", None, "Pressure", ["Of The Trees"], path="/m/p2.mp3")])
+    partial = compute_diff(src, lib, BindingSet([BindingRule("notMatch", "isrc:QMUY41800079", ("1125",))]))
+    assert [nm["library_item_ids"] for nm in partial.near_misses] == [["1681"]]
+    full = compute_diff(src, lib, BindingSet([BindingRule("notMatch", "isrc:QMUY41800079", ("1125", "1681"))]))
+    assert full.near_misses == []

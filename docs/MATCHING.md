@@ -72,7 +72,7 @@ exclude: true (from a song note) removes a recording from both directions
 
 ## Near misses
 
-Same normalized title, **no** shared artist. Never auto-resolved; listed in `diff.json` and in the sync report under *Near misses (human adjudication)*. The owner resolves one by typing `manual_match: <library id>` into the song note (promoted to `bindings.yaml` on the next sync) or by adding a `rejected_matches` entry.
+Same normalized title, **no** shared artist. Never auto-resolved; listed in `diff.json` and in the sync report under *Near misses (human adjudication)*. The owner resolves one by typing `manual_match: <library id>` into the song note (promoted to `bindings.yaml` on the next sync) or by adding a `rejected_matches` entry. A row a `notMatch` binding rejects for that track is a near miss someone already checked: it is left out of the list, and a pair whose every row is rejected is not reported again.
 
 ## Filenames (cosmetic, never identity)
 
