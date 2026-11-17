@@ -277,16 +277,18 @@ Note deletion is integrated into the transactional write plan:
 \* **Cascade Scope & Its Strict Limits (per decision** _**Prune Covers Library Containers, and Every Content Type Gets the Full Owner Zone**_**):**  
 \* Applying `Delete(ref)` removes the note and all of its branches (exempt from last-branch refusal), soft-deletes its system children (`Links`, `Sync details`), and removes its record from `state/index.json`.  
 \* **Limit 1 — Deleting a Container Never Deletes Member Songs:** Deleting a `Library Container` note cascades to the container note and its system children only — **never to the member songs**. Member songs are evaluated against their own orphan predicate (§7.2) or not at all. This limit is stated explicitly because mistaking container removal for member deletion is catastrophic.  
-\* **Limit 2 — Deletion Order Is the Reverse of Creation:** A prune plan orders deletion operations in the exact reverse of creation (§4.2): **songs first, then containers**. Because creation instantiates containers before songs (so songs can reference their containers), deleting songs prior to containers guarantees that no membership relations (`~wantedIn`, `~playableIn`) dangle mid-plan during execution.  
+\* **Limit 2 — Deletion Order Is the Reverse of Creation:** A prune plan orders deletion operations as **songs first, then albums, then artists, then containers** (R31). Because creation instantiates artists, albums and containers before songs (so songs can reference them), and albums reference their artists, deleting in this order guarantees that no membership relation (`~wantedIn`, `~playableIn`, `~album`, `~artist`) dangles mid-plan during execution. An album or artist with an owner-placed child note is refused exactly like a song (D15).  
 \* **Trilium Soft Delete & ETAPI Verification:**  
 \* Verified against Trilium concepts (Show Deleted Notes dialog, child note cascade, 7-day default retention window, manual erase capability).  
 \* **Open Verification Task:** Because Trilium's bundled documentation describes deletion as executed through the UI, whether ETAPI's `DELETE /etapi/notes/{noteId}` takes the exact same soft-delete path (moving notes to trash rather than executing an immediate hard purge) must be verified via an integration test against a throwaway instance on the existing `TINKERTUNE_TEST_ETAPI_URL` harness (§12).  
 \* **Pre-Delete Dump:** To eliminate dependency on Trilium's retention window, `prune apply` dumps each deleted note's complete attributes, body, and memberships into a pre-delete JSON block within `reports/-prune-report.md`.  
 \* **Backend Conformance:** Storage backend conformance suite asserts identical deletion semantics on Trilium and Fake backends.
 
-### 7.2 Strict Orphan Definition (Identity Recomputation)
+### 7.2 Strict Orphan Definition (Sync's Own Plan)
 
-Orphan eligibility is evaluated via **identity recomputation** across all loaded snapshots, not by inspecting stored relations or raw database row existence:  
+**R31 (spec deviation):** song, album and artist eligibility is decided by **asking sync**, not by a second copy of its rules. `prune` runs the same `compute_diffs` + `build_plan` call `sync` makes, over every enabled pair, and a song, album or artist note whose ref is not in the plan's `desired` set is a candidate. Prune and sync therefore agree by construction: a note prune deletes is one the next sync will not recreate. This covers what the original recomputation below missed: `match` bindings (a bound library row no longer derives its own `key:` note), the whole-library rows sync deliberately leaves unmanaged, and albums and artists nothing points at. Identity recomputation survives only to label a stale song (orphan vs superseded) and to give clause 3 its snapshot-presence restriction. The original definition follows; its clauses 1–2 are now subsumed by "not in `desired`".
+
+Orphan eligibility was originally evaluated via **identity recomputation** across all loaded snapshots, not by inspecting stored relations or raw database row existence:  
 1\. **Song Notes:** A tool-created song note is eligible for pruning if and only if:  
 \* No track in any loaded source container snapshot derives this note's identity key under current rules; AND  
 \* No track in any loaded library container snapshot (whole library + all discovered crates) derives this note's identity key under current rules; AND  
@@ -296,6 +298,9 @@ Orphan eligibility is evaluated via **identity recomputation** across all loaded
 2\. **Reason Codes:** `prune plan` reports the specific cause:  
 \* `orphan`: The recording is completely gone from all source and library snapshots.  
 \* `superseded-identity`: The recording is still present in Mixxx/sources, but current rules derive a new identity key that has its own note.  
+\* `bound` (R31): A `match` binding attaches this song's library rows to a source track, whose note sync writes instead.  
+\* `unmanaged` (R31): A whole-library pair's library-only row that no managed entry claims; sync no longer manages it.  
+\* `empty-album` / `empty-artist` (R31): No song (or, for an artist, album) that sync produces points at it any more. An album or artist that a surviving note (a produced, protected or crate-claimed song, or a surviving album) still points at is **kept**, not deleted, so no relation dangles; kept notes are listed in the plan beside the protected ones.  
 3\. **Container Notes:** A `Library Container` note is eligible for pruning if:  
 \* _Unclaimed Generated Container:_ It carries `~generatedBy` but no enabled rule's recomputed expansion names it (e.g. rule disabled, rule deleted, `maxSize` reduced, tags removed, or `tagPrefix` or `namePattern` changed).  
 \* _Vanished Discovered Container:_ It represents a manual Mixxx crate that was deleted in Mixxx by hand.  
@@ -337,8 +342,8 @@ Immune notes are reported as `protected` in the audit table, naming the protecti
 ### 7.4 CLI Workflow & Plan Binding
 
 *   `**tinkertune prune plan**`**:**
-*   Recomputes identities across all loaded snapshots and audits owner zones across all content types.
-*   Orders deletion operations in the reverse of creation order (songs first, then containers), ensuring no relation dangles at any point during plan application.
+*   Asks sync's own plan which song, album and artist notes it would produce (R31) and audits owner zones across all content types.
+*   Orders deletion operations in the reverse of creation order (songs, then albums, then artists, then containers), ensuring no relation dangles at any point during plan application.
 *   Writes `reports/-prune-plan.md` (human-readable audit table listing eligible notes with reason codes, immune notes with protecting markers, and explicit confirmation that container deletion leaves member songs untouched).
 *   Writes `reports/-prune-plan.json` (machine-readable plan containing ordered target note IDs with reason codes, snapshot identity hashes/timestamps, and a SHA-256 digest over the sorted target note ID set).
 *   `**tinkertune prune apply --all --plan  --yes**`**:**
@@ -347,7 +352,7 @@ Immune notes are reported as `protected` in the audit table, naming the protecti
     *   Refuses early if the recorded snapshot identities or timestamps in the plan file no longer match current snapshots, ensuring changes in underlying snapshots are distinguished from eligibility changes.
     *   Recomputes the eligible set and verifies its digest against the plan file's digest. **If the digest differs,** `**prune apply**` **refuses with exit 8**, reporting the exact drift as individual notes added and notes removed (not merely an aggregate count).
 *   **Immunity Re-Verification:** Re-verifies owner immunity for every candidate note before execution. The plan binding is a second gate, never a substitute for immunity: a note that gained owner-zone edits since the plan was written is protected even if listed in the plan file.
-*   **Execution:** Executes deletions strictly in plan order (songs first, then containers), soft-deleting target notes and system children while ensuring member songs of deleted containers remain untouched.
+*   **Execution:** Executes deletions strictly in plan order (songs, then albums, then artists, then containers), soft-deleting target notes and system children while ensuring member songs of deleted containers remain untouched.
 *   **Selective Input Modes (Digest-Free):**
 *   `tinkertune prune apply ... [--allow-stale-snapshot] [--dry-run] --yes`: Allows selective pruning of explicit note IDs without requiring a plan file (the IDs themselves provide the explicitness; immunity is re-verified at execution).
 *   `tinkertune prune apply --file  [--allow-stale-snapshot] [--dry-run] --yes`: Supports pruning a long, hand-curated list of note IDs from a file. It is digest-free because the owner curated the IDs directly (immunity is re-verified at execution).

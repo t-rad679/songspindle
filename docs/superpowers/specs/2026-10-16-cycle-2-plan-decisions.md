@@ -587,6 +587,54 @@ guards the scam case.
 **Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§10 hard
 rules: trust 1 only; `link_kind` may be "file").
 
+### R31 — prune asks sync which notes it would produce — **spec deviation, mirror** — 2026-11-16 (owner decision)
+
+§7.2 had prune re-derive identities itself (`core/prune.py::recompute`), a second copy of
+sync's rules. It drifted from sync three ways. It ignored `match` bindings, so a Mixxx row a
+binding attaches to a source track still derived its old `key:` identity and the superseded
+note never looked stale (live: `key:dimondsaints::babylondontstopthis`, rows 1136 and 1365,
+bound to `isrc:USBEB2510081`). It still derived identities for the whole-library rows sync
+stopped managing in 727c69a. And it only ever deleted songs and library containers, so an
+album or artist nothing points at could never be pruned.
+
+Prune now runs sync's own pipeline (`core/sync.py::plan_sync`, the same `compute_diffs` +
+`build_plan` call `sync` makes, over every enabled pair) and reads `desired`. A song, album or
+artist note whose ref is not in `desired` is a candidate. That one comparison covers bindings,
+unmanaged rows and empty albums and artists, and it makes prune and sync agree by
+construction: a note prune deletes is one the next sync will not recreate
+(`tests/test_cli_prune.py::test_the_next_sync_recreates_nothing_prune_deleted` pins it).
+`recompute` survives only to label a stale song and to give clause 3 its snapshot-presence
+restriction; it never decides.
+
+- **Reasons.** `orphan` and `superseded-identity` keep their meanings. New: `bound` (a
+  `match` binding attaches the song's library rows to a source track, whose note sync writes
+  instead), `unmanaged` (a whole-library pair's library-only row no managed entry claims),
+  `empty-album`, `empty-artist`.
+- **Kept.** Clause 3 still holds: a song a generated crate's current expansion claims is
+  never pruned. Clause 3 used to be a no-op, because it only ever claimed songs that were not
+  candidates anyway. Now it can keep a song sync no longer produces. An album or artist that a
+  surviving song (or a surviving album) still points at is kept too, because deleting it would
+  leave that note's relation dangling. Both are listed in the plan under "Kept (still needed)".
+- **Immunity** applies to albums and artists exactly as to songs.
+- **Order.** Deletion runs songs, then albums, then artists, then containers. With
+  MULTI_PARENT, deleting the songs first leaves an album or artist with no song clones
+  under it. An owner-placed child still refuses the delete on both backends (conformance
+  suite).
+- **Cost.** `build_plan` reads every song's Links note, as `sync` already does.
+
+Expected first real run, measured read-only before the change: songs 956 notes, 697
+produced, 259 eligible; albums 399 / 354 / 45; artists 634 / 386 / 248. The post-change
+`prune plan` (over a stale snapshot, `--allow-stale-snapshot`) agreed: 552 eligible, made up
+of superseded-identity 49, bound 1, unmanaged 209, empty-album 45 and empty-artist 248. None
+were protected or kept. The Babylon song (`bound`) and `name:dimondsaints` (`empty-artist`)
+are both targets.
+
+Costs if wrong: prune inherits any bug in sync's plan. A note sync wrongly stops producing
+becomes eligible. The plan review, owner immunity and the pre-delete dump are the backstops.
+
+**Spec deviation — mirror into the Trilium note** *Specs → Cycle 2* (§7.2 eligibility by
+sync's plan, new reason codes, kept notes; §7.1/§7.4 deletion order and album/artist scope).
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to

@@ -1,14 +1,17 @@
 ---
 name: prune
-description: Plan and apply note deletion — recompute identity across every loaded snapshot, audit owner-zone immunity across all content types, present eligible orphans, superseded identities and protected notes to the owner, then delete only with explicit, plan-bound authorization, dumping every deleted note's attributes and body first. Use when the owner asks to clean up, remove stale notes, or finish an identity migration.
+description: Plan and apply note deletion — ask sync's own plan which song, album and artist notes it would still produce, audit owner-zone immunity across all content types, present the stale songs, albums, artists and containers, protected notes and kept notes to the owner, then delete only with explicit, plan-bound authorization, dumping every deleted note's attributes and body first. Use when the owner asks to clean up, remove stale notes, or finish an identity migration.
 ---
 
 # tinkertune:prune
 
-Runs `tinkertune prune plan` and `tinkertune prune apply`. Planning is a pure function of the
-on-disk snapshots and the notes; applying deletes notes through the Storage Backend Interface's
-`Delete(ref)` op, strictly plan-bound for batch deletion, and dumps everything it deletes before
-it deletes it (§7.1, §7.4).
+Runs `tinkertune prune plan` and `tinkertune prune apply`. Planning writes no notes: it runs
+sync's own plan over the on-disk snapshots (exactly what `sync` would do, R31) and treats every
+song, album and artist note that plan would not produce as stale, so nothing prune deletes comes
+back on the next sync. It also flags stranded library containers. Applying deletes notes through
+the Storage Backend Interface's `Delete(ref)` op, strictly plan-bound for batch deletion, and
+dumps everything it deletes before it deletes it (§7.1, §7.4). Prune deletes four kinds of note:
+songs, albums, artists and library containers.
 
 ## Where things are
 
@@ -38,18 +41,31 @@ it deletes it (§7.1, §7.4).
    first and plan again. Never pass `--allow-stale-snapshot` on your own — only when the owner
    authorizes it by name.
 2. **Read the plan** (`reports/<date>-prune-plan.md` and the paired `reports/<date>-prune-plan.json`
-   it names): the audit table in three piles —
-   - **orphan** — gone from every source and library snapshot; no generated container's current
-     expansion references it either.
-   - **superseded** (`superseded-identity`) — still present in Mixxx/sources, but current rules
-     derive a new identity key with its own note; this is the identity-migration case (§7.5).
-   - **protected** — strictly immune: a non-empty owner-zone attribute the tool never writes
-     (`ownerTag`, `statusNote`, `exclude`/`excludeReason`, `recheckAfter`, `ownerRating`) is set.
-     The table names the protecting attribute per note.
-3. **Present it** to the owner in those three piles, plus the explicit confirmation that deleting a
-   container never deletes its member songs. **Ask for authorization** before running anything that
-   deletes: name which notes (orphans, superseded, or both — never protected notes, which have no
-   override) the owner wants pruned, and confirm.
+   it names). The last line of `prune plan`'s output gives the count per reason. Each eligible
+   note carries exactly one reason:
+   - **orphan** (songs): gone from every source and library snapshot.
+   - **superseded** (`superseded-identity`, songs): still present in Mixxx/sources, but sync now
+     writes the recording under another identity, which has its own note. This is the
+     identity-migration case (§7.5).
+   - **bound** (songs): a `match` binding attaches this song's Mixxx rows to a source track, and
+     sync writes that track's note instead.
+   - **unmanaged** (songs): a Mixxx row only the whole-library pair sees, which no source or crate
+     claims. Sync stopped managing these rows.
+   - **empty-album** / **empty-artist**: no song (or album) that sync produces points at it any more.
+   - **unclaimed-generated-container** / **vanished-discovered-container** (library containers):
+     unchanged from before.
+
+   Two more piles are never deleted:
+   - **protected**: strictly immune, whatever the type. A non-empty owner-zone attribute the tool
+     never writes (`ownerTag`, `statusNote`, `exclude`/`excludeReason`, `recheckAfter`,
+     `ownerRating`) is set, and the table names it per note.
+   - **kept**: sync no longer produces the note, but something still needs it. Either a generated
+     crate's current expansion claims the song (§7.2 clause 3), or a song or album that stays
+     still points at the album or artist.
+3. **Present it** to the owner by reason, then protected and kept, and confirm explicitly that
+   deleting a container never deletes its member songs. **Ask for authorization** before running
+   anything that deletes. The owner names which notes or reasons they want pruned (never protected
+   notes, which have no override), and you confirm.
 4. **Apply:** `tinkertune prune apply --all --plan <the .json path the plan printed> --yes`. Batch
    deletion is strictly plan-bound; `prune apply --all` without `--plan` is a usage error (exit 2) by
    design — there is no flag that makes `--all` work without a plan file, and this skill never tries
@@ -58,9 +74,17 @@ it deletes it (§7.1, §7.4).
    memberships are written into a pre-delete JSON block inside `reports/<date>-prune-report.md`
    before anything is soft-deleted, so nothing depends on Trilium's retention window.
 
+## Deletion order
+
+`prune apply` deletes songs first, then albums, then artists, then library containers. Explicit
+note ids are put in this order too. Songs reference albums and artists, and albums reference
+artists, so no relation ever points at a note that is already gone. An album or artist the owner
+filed a note of their own under is refused by the backend, the same as a song (D15).
+
 ## Selective modes (digest-free)
 
-`tinkertune prune apply NOTE_ID... --yes` (explicit note IDs on the command line) and
+`tinkertune prune apply NOTE_ID... --yes` (explicit note IDs on the command line: a song,
+album, artist or library container) and
 `tinkertune prune apply --file PATH --yes` (a hand-curated list of note IDs) both delete without a
 plan file or its digest — the owner-supplied IDs are themselves the explicitness. Immunity is still
 re-verified at execution for every candidate note, so a note that gained owner-zone edits since being

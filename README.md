@@ -78,8 +78,8 @@ a decision is an exit code plus the choices, printed to stderr.
 | `tinkertune test [pytest args]` | no | run this package's own test suite |
 | `tinkertune crates plan [--rule R] [--crate C] [--allow-large-expansion] [--allow-stale-snapshot]` | no | evaluate every enabled crate rule over the library and report what `crates apply` would write |
 | `tinkertune crates apply [--rule R] [--crate C] [--adopt NAME \| --adopt-all] [--allow-empty-crates \| --allow-empty NAME] [--allow-large-expansion] [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | project every planned crate into the library provider, then re-fetch and sync so the backend reflects it |
-| `tinkertune prune plan [--allow-stale-snapshot]` | no | recompute identities across every snapshot and list what `prune apply` may delete |
-| `tinkertune prune apply (--all --plan PATH \| --file PATH \| NOTE_ID...) [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | delete eligible notes (songs first, then containers) with a pre-delete dump; `--all` is bound to a reviewed plan file by digest |
+| `tinkertune prune plan [--allow-stale-snapshot]` | no | list the song, album and artist notes sync's own plan no longer produces, plus stranded library containers, that `prune apply` may delete |
+| `tinkertune prune apply (--all --plan PATH \| --file PATH \| NOTE_ID...) [--allow-stale-snapshot] [--dry-run] --yes` | yes (unless `--dry-run`) | delete eligible notes (songs, then albums, then artists, then containers) with a pre-delete dump; `--all` is bound to a reviewed plan file by digest |
 
 ## The plugin
 
