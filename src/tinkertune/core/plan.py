@@ -330,6 +330,28 @@ def _details_hash(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _managed_diffs(diffs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The diffs with every song TinkerTune does not manage left out.
+
+    A song is managed only when a pair names it explicitly: a source container wants
+    it, or it sits in a paired library container narrower than the whole library (a
+    crate). A whole-library pair (`libraryNoun=library`) is there to MATCH, so that a
+    wanted track already somewhere in Mixxx counts as playable rather than a gap; its
+    `library_only` rows are every Mixxx track outside the pair's source, and turning
+    each into a song (plus album and artist) note made TinkerTune manage the owner's
+    entire Mixxx library. Such a row is kept only when another entry this run already
+    manages claims one of its library rows, so the note it merges onto still records
+    that it is playable in the whole library."""
+    def whole_library(d: dict[str, Any]) -> bool:
+        return d["_meta"]["containers"][d["_meta"]["library"]].get("noun") == "library"
+
+    def unclaimed(d: dict[str, Any], e: dict[str, Any]) -> bool:
+        return whole_library(d) and e["direction"] == "library_only" and not e["wanted_in"]
+
+    claimed = {i for d in diffs for e in d["songs"] if not unclaimed(d, e) for i in e["library_item_ids"]}
+    return [{**d, "songs": [e for e in d["songs"] if not unclaimed(d, e) or claimed & set(e["library_item_ids"])]} for d in diffs]
+
+
 def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats]:
     cfg, stats = inp.config, PlanStats()
     current: dict[Ref, "Record"] = {r.ref: r for t in inp.current for r in inp.current[t]}
@@ -350,6 +372,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # pairs it never looked at are carried over from the stored note.
     synced_pairs = {d["_meta"]["pair"] for d in inp.diffs}
     run_containers = {cid for d in inp.diffs for cid in d["_meta"]["containers"]}
+    song_diffs = _managed_diffs(inp.diffs)     # containers below still see every row; songs, albums, artists don't
 
     def _merge_pairs(cur: Any, computed: set[str]) -> list[str]:
         """This run's pair ids, plus any stored id naming a pair it did not sync."""
@@ -385,7 +408,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # correctly the first time. `setdefault` keeps an existing note's identity (from
     # `current`) over one freshly seen this run, so a note already created never loses
     # the identity it was created under.
-    for d in inp.diffs:
+    for d in song_diffs:
         for e in d["songs"]:
             alb = e.get("album")
             if alb and alb.get("name") and alb.get("provider_album_id"):
@@ -462,7 +485,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # ── albums and artists (aggregated over every pair's songs) ──
     album_acc: dict[Ref, dict[str, Any]] = {}
     artist_acc: dict[Ref, dict[str, Any]] = {}
-    for d in inp.diffs:
+    for d in song_diffs:
         for e in d["songs"]:
             provider = e["provider"]
             queued = e["direction"] == "source_only" and not e["excluded"]
@@ -503,8 +526,12 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
                     r["known"] += 1; r["queued"] += int(queued); r["top"] = r["top"] or top
         for norm, info in (d.get("artists") or {}).items():
             ident = artist_identity(d["_meta"]["score_basis"]["provider"], None, info["name"])
-            r = artist_acc.setdefault(Ref("artist", ident), {"name": info["name"], "provider": None, "artist_id": None, "queued": 0, "known": 0,
-                                                             "top": False, "library_count": 0, "affinity_points": 0.0})
+            # The library-wide affinity table names every artist in the whole Mixxx
+            # library; it annotates the artists of managed songs and never creates
+            # one of its own (see `_managed_diffs`).
+            r = artist_acc.get(Ref("artist", ident))
+            if r is None:
+                continue
             r["library_count"], r["affinity_points"] = info["library_count"], info["affinity_points"]
     for ref, a in album_acc.items():
         adapter = _adapter_of(cfg, a["provider"])
@@ -578,7 +605,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # `current`-based promotion a few lines below still handles the separate case of
     # a note already written under a superseded identity from a PREVIOUS sync.
     song_identity_by_norm_key: dict[str, tuple[int, dict[str, Any]]] = {}
-    for diff_idx, d in enumerate(inp.diffs):
+    for diff_idx, d in enumerate(song_diffs):
         for e in d["songs"]:
             nk = e["norm_key"]
             best = song_identity_by_norm_key.get(nk)
@@ -601,7 +628,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         return best_entry["identity"]
 
     song_acc: dict[Ref, dict[str, Any]] = {}
-    for diff_idx, d in enumerate(inp.diffs):
+    for diff_idx, d in enumerate(song_diffs):
         pair_id = d["_meta"]["pair"]
         lib_provider = d["_meta"]["containers"][d["_meta"]["library"]]["provider"]
         src_hash = {cid: c["snapshot_hash"] for cid, c in d["_meta"]["containers"].items()}

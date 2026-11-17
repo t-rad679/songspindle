@@ -571,3 +571,59 @@ def test_a_sync_still_removes_a_membership_its_own_library_really_dropped(world,
     removals = [op for op in ops2 if isinstance(op, P.SetMemberships) and op.ref == victim.ref
                 and lib2 not in {r.identity for r in op.memberships.playable_in}]
     assert removals, "a full sync must still remove a membership the library dropped"
+
+
+def _whole_library_pair(doc):
+    """`doc` re-labelled as a whole-library pair (`libraryNoun=library`), plus one
+    library-only row no other pair claims — a Mixxx track outside every paired crate
+    and every source playlist."""
+    d, old, lib = _second_pair(doc, pair_id="library", library="mixxx:library:*")
+    d["_meta"]["containers"][lib].update({"noun": "library", "container_id": "*", "name": "Mixxx library"})
+    stray = json.loads(json.dumps(next(e for e in d["songs"] if e["direction"] == "library_only")))
+    stray.update({"identity": "key:astrix|guyj::river", "norm_key": "astrix|guyj::river", "title": "River (Original Mix)",
+                  "library_item_ids": ["2054"], "isrc": None, "album": None,
+                  "artists": [{"name": "Astrix, Guy J", "provider_artist_id": None}]})
+    stray["library_records"] = [dict(r, provider_item_id="2054", title="River (Original Mix)") for r in stray["library_records"][:1]]
+    d["songs"].append(stray)
+    return d, old, lib
+
+
+def test_a_whole_library_pair_matches_but_never_manages_an_unclaimed_row(world, tmp_path):
+    """Only songs a pair explicitly names are TinkerTune's: wanted by a source
+    container, or in a paired crate. A whole-library pair (`libraryNoun=library`) is
+    there to MATCH — a wanted track already somewhere in Mixxx is playable, not a gap —
+    not to turn every Mixxx row into a song note. Confirmed failing before the fix: the
+    owner's library grew by ~500 unrelated Mixxx rows and a dry run planned a song note
+    for every one of them."""
+    root, b, doc = world
+    doc2, crate, whole = _whole_library_pair(doc)
+    inputs, idx = _inputs(tmp_path, b, [doc, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+
+    songs = [op for op in ops if isinstance(op, P.Create) and op.ref.type == "song"]
+    assert not [op for op in songs if op.attributes.get("normKey") == "astrix|guyj::river"], \
+        "a Mixxx row only the whole-library pair sees must not become a song note"
+    assert not [op for op in ops if isinstance(op, P.Create) and op.ref.type == "artist" and op.ref.identity in ("name:astrix", "name:guyj")], \
+        "nor may its artists"
+
+    # Everything the crate pair names is still managed, and still sees the whole library.
+    crate_norm_keys = {e["norm_key"] for e in doc["songs"]}
+    assert crate_norm_keys <= {op.attributes.get("normKey") for op in songs}
+    created_lib_only = [op for op in songs if op.attributes.get("direction") == "library_only"]
+    assert created_lib_only, "a crate's library-only rows are explicitly paired and stay managed"
+
+
+def test_a_whole_library_pair_still_marks_a_wanted_track_playable(world, tmp_path):
+    """The whole-library pair's job: a track the source wants that sits in Mixxx
+    outside the paired crate is playable, not a purchase."""
+    root, b, doc = world
+    doc2, crate, whole = _whole_library_pair(doc)
+    wanted = next(e for e in doc2["songs"] if e["direction"] == "source_only")
+    lib_rec = json.loads(json.dumps(next(e for e in doc2["songs"] if e["direction"] == "library_only")["library_records"][0]))
+    wanted.update({"direction": "both", "playable_in": [whole], "library_item_ids": ["3001"],
+                   "library_records": [dict(lib_rec, provider_item_id="3001")]})
+    inputs, idx = _inputs(tmp_path, b, [doc, doc2])
+    ops, desired, _ = P.build_plan(inputs)
+    note = next(op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == wanted["norm_key"])
+    assert note.attributes["direction"] == "both"
+    assert whole in {r.identity for r in note.memberships.playable_in}
