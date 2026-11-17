@@ -330,7 +330,7 @@ def _details_hash(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _managed_diffs(diffs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def managed_diffs(diffs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The diffs with every song TinkerTune does not manage left out.
 
     A song is managed only when a pair names it explicitly: a source container wants
@@ -372,7 +372,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
     # pairs it never looked at are carried over from the stored note.
     synced_pairs = {d["_meta"]["pair"] for d in inp.diffs}
     run_containers = {cid for d in inp.diffs for cid in d["_meta"]["containers"]}
-    song_diffs = _managed_diffs(inp.diffs)     # containers below still see every row; songs, albums, artists don't
+    song_diffs = managed_diffs(inp.diffs)     # containers below still see every row; songs, albums, artists don't
 
     def _merge_pairs(cur: Any, computed: set[str]) -> list[str]:
         """This run's pair ids, plus any stored id naming a pair it did not sync."""
@@ -535,7 +535,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
             ident = artist_identity(d["_meta"]["score_basis"]["provider"], None, info["name"])
             # The library-wide affinity table names every artist in the whole Mixxx
             # library; it annotates the artists of managed songs and never creates
-            # one of its own (see `_managed_diffs`).
+            # one of its own (see `managed_diffs`).
             r = artist_acc.get(Ref("artist", ident))
             if r is None:
                 continue

@@ -81,6 +81,28 @@ def compute_diffs(session, pairs: list[PairConfig], freeze_scores: bool, current
     return diffs
 
 
+@dataclass
+class SyncPlan:
+    """Everything `build_plan` decided for one run, before anything is described or applied."""
+    diffs: list[dict[str, Any]]
+    links: dict[str, list[dict[str, Any]]]
+    ops: list
+    desired: dict
+    stats: Any
+
+
+def plan_sync(session, pairs: list[PairConfig], current: dict[str, list], freeze_scores: bool = False,
+              allow_stale_snapshot: bool = False, notices: list[str] | None = None) -> SyncPlan:
+    """Diff every pair and build sync's write plan, writing nothing. `run_sync` applies
+    it; `prune` (R31) reads `desired` to learn which notes sync would produce, so the
+    two commands assemble their `PlanInputs` in exactly one place and cannot drift."""
+    diffs = compute_diffs(session, pairs, freeze_scores, current["song"], allow_stale_snapshot, notices)
+    links = {s.identity: session.backend.read_links(s).links for s in current["song"] if s.system_children.get("Links")}
+    ops, desired, stats = build_plan(PlanInputs(diffs, current, session.index, session.config, date.today().isoformat(), utcnow_iso(),
+                                                VAL.load_flagged(session.paths), links))
+    return SyncPlan(diffs, links, ops, desired, stats)
+
+
 def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: bool, out: Callable[[str], None],
              skip_validate: bool = False, allow_stale_snapshot: bool = False) -> SyncOutcome:
     pairs = [resolve_pair(session.config, p) for p in pair_ids] if pair_ids else session.config.enabled_pairs()
@@ -88,14 +110,12 @@ def run_sync(session, pair_ids: list[str] | None, dry_run: bool, freeze_scores: 
         resolve_pair(session.config, None)            # raises the usage error with the hint
     current = {t: session.backend.list(t) for t in CONTENT_TYPES}
     notices: list[str] = []
-    diffs = compute_diffs(session, pairs, freeze_scores, current["song"], allow_stale_snapshot, notices)
-    for notice in notices:
-        out(notice)
-    links = {s.identity: session.backend.read_links(s).links for s in current["song"] if s.system_children.get("Links")}
-    flagged = VAL.load_flagged(session.paths)
     today = date.today().isoformat()
     known = session.index.known_ids()
-    ops, desired, stats = build_plan(PlanInputs(diffs, current, session.index, session.config, today, utcnow_iso(), flagged, links))
+    planned = plan_sync(session, pairs, current, freeze_scores, allow_stale_snapshot, notices)
+    for notice in notices:
+        out(notice)
+    diffs, links, ops, desired, stats = planned.diffs, planned.links, planned.ops, planned.desired, planned.stats
     if dry_run:
         # Task 20 fix: `describe()` is declared `describe(self, plan, known)` on the
         # Storage Backend Interface (shared-interfaces.md, Ruling 30: "known added") —
