@@ -290,9 +290,9 @@ grep -o '<title>[^<]*</title>' /tmp/p.html
 grep -o 'minimum_price[^,]*' /tmp/p.html
 ```
 
-Confirm four things: the page returns 200; **the queued track's title appears on it**; the
-recorded `--release-title` is the release the page actually offers; and the price matches what
-was recorded.
+Confirm four things: the page returns 200; **the queued track's title appears on it in the
+correct place**; the recorded `--release-title` is the release the page actually offers;
+and the price matches what was recorded.
 
 **The first grep is the one that decides**, and the `<title>` is the weakest of the four. On a
 JavaScript store there may not be a usable title at all — every Beatport page returns
