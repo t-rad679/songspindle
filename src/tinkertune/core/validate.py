@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from tinkertune.config.records import wanted_containers
+from tinkertune.config.records import live_wanted
 from tinkertune.config.titles import canonical_config_titles
 from tinkertune.core import criteria as C
 from tinkertune.core import family as FAM
@@ -158,16 +158,7 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
     # does the identical `frozenset(i for h in hits for i in h.identities)` test) and
     # compare against the whole equivalence group — the survivor's identity plus every
     # superseded notation it absorbed — not the canonical rendering alone.
-    container_resolver = ContainerResolver.from_records(ctx.records.get("source_container", []))
-    live_wanted_identities: set[str] = set()
-    enabled_tag_values: set[str] = set()
-    for pair in ctx.config.enabled_pairs():
-        for w in wanted_containers(ctx.config, pair, ctx.records.get("source_container", [])):
-            canonical = container_identity(w.ref.provider.name, w.ref.noun, w.ref.container_id)
-            entry = next((n for n in container_resolver.entries
-                          if n.provider == w.ref.provider.name and n.noun == w.ref.noun and n.container_id == w.ref.container_id), None)
-            live_wanted_identities.update(entry.identities if entry is not None else (canonical,))
-            enabled_tag_values.update(w.tag_values)
+    live_wanted_identities, enabled_tag_values = live_wanted(ctx.config, ctx.records.get("source_container", []))
     # Fix round 1 (follow-up): `wanted_containers` cannot attribute a tag value to a
     # pair at all when its mapping's `~container` note hasn't been created/synced
     # yet — it has no source_container Record to hang the tag on, so it reports the
@@ -204,8 +195,8 @@ def run_checks(ctx: ValidateContext) -> list[Finding]:
                 add(ref, "stale-wanted-membership",
                     f"wantedIn membership to source container {w.identity!r} is not among any currently-enabled "
                     "pair's or tag mapping's wanted containers; the pair or mapping that justified it was disabled "
-                    "or removed. `tinkertune sync` will not revisit this song to clear the membership (an accepted "
-                    "limitation, not a bug) — review by hand.")
+                    "or removed. `tinkertune sync` clears it on any song a synced container still names; this song "
+                    "is in none of them, so review it by hand (or `tinkertune:prune` it).")
 
     for role, want in VIEW_LABELS.items():
         have = ctx.roles_labels.get(role)

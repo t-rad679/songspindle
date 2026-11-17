@@ -350,3 +350,27 @@ def wanted_containers(cfg: LibraryConfig, pair: PairConfig, source_containers: l
         else:
             out.append(WantedContainer(ref, pair, (m.tag_value,), False))
     return out
+
+
+def live_wanted(cfg: LibraryConfig, source_containers: list[Record]) -> tuple[set[str], set[str]]:
+    """Every source-container identity some enabled pair or tag mapping still wants,
+    and the tag values those containers carry.
+
+    The identities are the whole R29 equivalence group of each wanted container —
+    the survivor's identity plus every superseded notation it absorbed — because a
+    stored `wantedIn` identity is read off the target note's own `identity` label and
+    may still be in a pre-R29 notation. `validate` reports a membership outside this
+    set as stale; `sync` drops it."""
+    from tinkertune.core.containers import ContainerResolver
+    from tinkertune.core.records import container_identity
+    resolver = ContainerResolver.from_records(source_containers)
+    identities: set[str] = set()
+    tag_values: set[str] = set()
+    for pair in cfg.enabled_pairs():
+        for w in wanted_containers(cfg, pair, source_containers):
+            canonical = container_identity(w.ref.provider.name, w.ref.noun, w.ref.container_id)
+            entry = next((n for n in resolver.entries
+                          if n.provider == w.ref.provider.name and n.noun == w.ref.noun and n.container_id == w.ref.container_id), None)
+            identities.update(entry.identities if entry is not None else (canonical,))
+            tag_values.update(w.tag_values)
+    return identities, tag_values

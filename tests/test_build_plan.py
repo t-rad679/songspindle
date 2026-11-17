@@ -627,3 +627,38 @@ def test_a_whole_library_pair_still_marks_a_wanted_track_playable(world, tmp_pat
     note = next(op for op in ops if isinstance(op, P.Create) and op.ref.type == "song" and op.attributes.get("normKey") == wanted["norm_key"])
     assert note.attributes["direction"] == "both"
     assert whole in {r.identity for r in note.memberships.playable_in}
+
+
+def _other_source(doc, pair_id="retired", container_id="2F82u6VRMgzPaiXdoneztD"):
+    """The same diff under another pair whose source is a DIFFERENT playlist — the
+    owner's old pair source, before they pointed the pair somewhere else."""
+    d = json.loads(json.dumps(doc))
+    d["_meta"]["pair"] = pair_id
+    old = next(cid for cid, c in d["_meta"]["containers"].items() if c["role"] == "source")
+    new = f"spotify:playlist:{container_id}"
+    d["_meta"]["containers"][new] = dict(d["_meta"]["containers"].pop(old), container_id=container_id, name="World Bass")
+    for e in d["songs"]:
+        e["wanted_in"] = [new if c == old else c for c in e["wanted_in"]]
+    return d, new
+
+
+def test_a_sync_drops_a_wanted_membership_no_enabled_pair_or_mapping_still_wants(world, tmp_path):
+    """The owner re-pointed a pair from one playlist to another. Every song the old
+    playlist had wanted kept `wantedIn` to it for ever: the run no longer loads that
+    container, so the out-of-scope merge retained it as if it belonged to a pair this
+    run merely didn't sync, and `validate` reported ~550 `stale-wanted-membership`
+    findings nothing would ever clear. A membership out of this run's scope is kept
+    only while some enabled pair or tag mapping still wants its container."""
+    root, b, doc = world
+    retired, gone = _other_source(doc)
+    inputs, idx = _inputs(tmp_path, b, [doc, retired])
+    ops, desired, _ = P.build_plan(inputs)
+    _apply(b, idx, ops, desired)
+    carrying = [s for s in b.list("song") if gone in {r.identity for r in s.memberships.wanted_in}]
+    assert carrying, "setup: songs must carry a wantedIn membership to the retired playlist"
+
+    inputs2, _ = _inputs(tmp_path, b, [doc])
+    ops2, desired2, _ = P.build_plan(inputs2)
+    _apply(b, idx, ops2, desired2)
+    still = [s.identity for s in b.list("song") if gone in {r.identity for r in s.memberships.wanted_in}]
+    assert not still, f"{len(still)} song(s) kept wantedIn to a playlist no enabled pair or mapping wants"

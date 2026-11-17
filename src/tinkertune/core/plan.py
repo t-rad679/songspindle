@@ -379,7 +379,14 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         stored = set(cur.attributes.get("pair") or []) if cur is not None else set()
         return sorted(computed | (stored - synced_pairs))
 
-    def _merge_containers(cur_refs: tuple[Ref, ...], computed: tuple[Ref, ...]) -> tuple[Ref, ...]:
+    # A stored ref out of this run's scope is retained only for a pair the run merely
+    # didn't sync. A `wantedIn` ref to a source container NO enabled pair or tag
+    # mapping wants any more (the owner re-pointed or disabled the pair) has nothing
+    # left to justify it; retaining it left every such song stale for ever.
+    from tinkertune.config.records import live_wanted      # config -> backends -> plan: import here, not at module top
+    live_wanted_ids, _ = live_wanted(cfg, inp.current.get("source_container", []))
+
+    def _merge_containers(cur_refs: tuple[Ref, ...], computed: tuple[Ref, ...], live: set[str] | None = None) -> tuple[Ref, ...]:
         """This run's container refs, plus stored refs no in-scope container accounts
         for. A container this run DID load stays this run's to add or remove.
 
@@ -389,7 +396,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         retained ref. With this ordering an unchanged full run returns `cur_refs`
         exactly, which is what keeps §9.4 ("a second sync over unchanged inputs
         applies zero operations") true for the membership half."""
-        keep = set(computed) | {r for r in cur_refs if r.identity not in run_containers}
+        keep = set(computed) | {r for r in cur_refs if r.identity not in run_containers and (live is None or r.identity in live)}
         ordered = [r for r in cur_refs if r in keep] + [r for r in computed if r not in cur_refs]
         return tuple(dict.fromkeys(ordered))
     albums_by_norm_name = {normalize_title(r.attributes.get("albumName") or "", ()): r.identity
@@ -680,7 +687,7 @@ def build_plan(inp: PlanInputs) -> tuple[list[Op], dict[Ref, Desired], PlanStats
         # in the pair being synced but source-only in a pair that is not would other-
         # wise be labelled `library_only` while still carrying a retained `wantedIn`.
         wanted_in = _merge_containers(cur.memberships.wanted_in if cur else (),
-                                      tuple(Ref("source_container", c) for c in acc["wanted"]))
+                                      tuple(Ref("source_container", c) for c in acc["wanted"]), live_wanted_ids)
         playable_in = _merge_containers(cur.memberships.playable_in if cur else (),
                                         tuple(Ref("library_container", c) for c in acc["playable"]))
         wanted, playable = bool(wanted_in), bool(playable_in)
