@@ -525,6 +525,10 @@ class TriliumBackend(StorageBackend):
         for a in self._labels(note, V.IDENTITY_LABEL):
             self.c.delete_attribute(a["attributeId"])
 
+    def place_owner_child(self, ref: Ref, title: str) -> str:
+        note, _ = self.c.create_note(self._resolve(ref, {}), title, "text", "<p>mine</p>")
+        return note["noteId"]
+
     def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
         """Force `ref`'s owner note to carry `raw_value` for label `name`, writing
         directly through the ETAPI attribute endpoints (never `_set_label`/

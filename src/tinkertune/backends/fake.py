@@ -334,6 +334,11 @@ class FakeBackend(StorageBackend):
     def hide_from_find(self, note_id: str) -> None:
         self._hidden_from_find.add(note_id)
 
+    def place_owner_child(self, ref: Ref, title: str) -> str:
+        n = self._new(title, self._resolve(ref, {}))
+        self._save()
+        return n.note_id
+
     def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
         owner = self._resolve(ref, {})
         self._set_label(self.notes[owner], name, raw_value)

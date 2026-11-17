@@ -883,6 +883,38 @@ def check_delete_refuses_unknown_ref_and_owner_children(b: StorageBackend):
     assert b.find("song", SONG.identity) is not None
 
 
+def check_delete_album_and_artist_in_prune_order(b: StorageBackend):
+    """R31: prune deletes albums and artists too, in its order — songs, then albums, then
+    artists. With MULTI_PARENT a song is a clone under its album and artists; deleting the
+    song first leaves them childless, and the album's own `~artist` relation is gone
+    before its artist is."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    ids = {ref: b.find(ref.type, ref.identity).note_id for ref in (SONG, ALBUM, ARTIST)}
+    ops = [Delete(SONG, "orphan"), Delete(ALBUM, "empty-album"), Delete(ARTIST, "empty-artist")]
+    dry = b.describe(ops, {})
+    assert [r.action for r in dry] == ["deleted"] * 3 and b.find("album", ALBUM.identity) is not None, "describe never writes"
+    rep = b.apply(ops, {}, None)
+    assert [(r.action, r.note_id) for r in rep] == [("deleted", ids[SONG]), ("deleted", ids[ALBUM]), ("deleted", ids[ARTIST])]
+    for ref in (SONG, ALBUM, ARTIST):
+        assert b.find(ref.type, ref.identity) is None and b.read_body(ids[ref]) is None, ref
+    for ref in (SRC, LIB):
+        assert b.find(ref.type, ref.identity) is not None, f"{ref} must survive"
+
+
+def check_delete_album_or_artist_with_an_owner_child_is_refused(b: StorageBackend):
+    """D15 holds for every content type: an album or artist the owner filed a note of
+    their own under is refused, and so is the note itself left alone."""
+    b.open()
+    b.apply(_seed_plan(), {}, None)
+    b.apply([Delete(SONG, "orphan")], {}, None)
+    for ref, reason in ((ALBUM, "empty-album"), (ARTIST, "empty-artist")):
+        child = b.place_owner_child(ref, f"My notes on {ref.identity}")
+        rep = b.apply([Delete(ref, reason)], {}, None)
+        assert rep[0].action == "refused" and "owner-placed child" in rep[0].detail and child in rep[0].detail, ref
+        assert b.find(ref.type, ref.identity) is not None and b.read_body(child) is not None, ref
+
+
 def check_delete_resolves_known_before_find(b: StorageBackend):
     """Plan decision D12: `prune apply` passes known={ref: note_id}; the backend must
     delete THAT note even when `find()` cannot see it (search lag, duplicates)."""
@@ -937,4 +969,5 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_generated_by_relation_round_trips,
               check_delete_removes_note_and_system_children_only, check_delete_container_never_touches_member_songs,
               check_delete_refuses_unknown_ref_and_owner_children, check_delete_resolves_known_before_find,
+              check_delete_album_and_artist_in_prune_order, check_delete_album_or_artist_with_an_owner_child_is_refused,
               check_reidentify_rewrites_label_and_refuses_conflicts]

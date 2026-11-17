@@ -254,6 +254,13 @@ class StorageBackend(ABC):
         ...
 
     @abstractmethod
+    def place_owner_child(self, ref: Ref, title: str) -> str:
+        """Test-only: put a plain note of the owner's own (no system label, no template)
+        under `ref`'s note, as an owner would by hand in the backend's UI, and return its
+        id. `Delete` must refuse a note with such a child (D15) whatever its content type."""
+        ...
+
+    @abstractmethod
     def corrupt_attribute(self, ref: Ref, name: str, raw_value: str) -> None:
         """Test-only: force `ref`'s owner note to carry `raw_value` for label `name`,
         bypassing the write path's own validation — simulating an owner hand-editing a
