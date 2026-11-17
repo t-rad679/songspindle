@@ -1,15 +1,15 @@
 """`tinkertune link add|reject|restore|amend|list` (§9.6/§10): record where a song can be bought.
 
-Links are download *pages*, never files — `classify()` applies the hard rules (a
-direct file URL, or a trust-1 source, is recorded `rejected` on sight, never
-discarded) before anything is written. `add` advances `missing → sourced` the
+Links are download pages or, since R30, direct file URLs (`link_kind` "file") —
+`classify()` applies the hard rules (a trust-1 source is recorded `rejected` on
+sight, never discarded) before anything is written. `add` advances `missing → sourced` the
 moment it records the first candidate link; `reject` returns `sourced → missing`
 once every link has been rejected. Both go through `state_machine.transition`
 for the guard, never decide the edge themselves.
 
 `restore` is `reject`'s mirror (R29): it returns a rejected link to `candidate` and
 advances `missing → sourced` if it is the first candidate. It refuses anything a live
-hard rule still rejects, so a direct file URL or a trust-1 source can never come back.
+hard rule still rejects, so a trust-1 source can never come back.
 
 `amend` is the one command that writes over a link already recorded, and it is bounded so
 that doing so cannot move a song: it refuses every identity field, refuses `status`, and

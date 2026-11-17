@@ -560,6 +560,33 @@ also raises its `state-invariant` finding for a `sourced` song with no Links not
 transition table: `missing → sourced` is `either`; §10 hard rules: no format clause; §3.1
 and §6.3 via the superseded Iteration 1 note).
 
+### R30 — a direct file URL is a link, not a hard-rule rejection — **spec deviation, mirror** — 2026-11-16 (owner decision)
+
+R29 kept the direct-file-URL clause as "structural: not a source page". The owner overruled
+that. An artist's or label's own free download is a legitimate source, and refusing to record
+it loses it. So `hard_rule_rejection` now holds trust 1 alone. `classify` records a file URL
+as a candidate with `link_kind` "file" (new; every other link stays "page"), and it moves a
+song `missing → sourced` like any page. `validate_link` accepts either kind; a file link
+stored before R30 kept `link_kind` "page" and stays valid without migration.
+
+Rejected file links recorded before R30 are restorable: `tools/restorable_links.py` lists
+the direct-file-URL clause as a retired rule, beside R29's format clause. Nothing is
+restored automatically.
+
+The research skill now records file links with `link add`, verifies them with a `HEAD`
+request instead of reading a page, and asks the owner at the end of a wave whether to
+download and import them. On a yes, the owner's approval stands in for their `acquired`
+transition, the agent fetches the file into a fresh directory, and `tinkertune:import` takes
+it from there. The design spec's "Never: … storing direct file URLs" and "never download"
+are amended to match.
+
+Costs if wrong: a file link to something that is not the track is recorded as a candidate,
+and is caught only by the duration check after download or by the owner. Trust still
+guards the scam case.
+
+**Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§10 hard
+rules: trust 1 only; `link_kind` may be "file").
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to

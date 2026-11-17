@@ -15,15 +15,18 @@ def test_normalize_url():
     assert normalize_url("https://a.com/x?b=1&a=2") == "https://a.com/x?b=1&a=2"
 
 
-def test_direct_file_urls_are_rejected_not_stored_as_candidates():
+def test_direct_file_urls_are_candidates_of_kind_file():
+    """R30: a direct file URL is no longer a hard rule. It is recorded as a candidate,
+    and `link_kind` says it is a file rather than a page."""
     assert is_direct_file_url("https://cdn.example.com/track.mp3?sig=abc")
     assert not is_direct_file_url("https://example.com/track.mp3.html")
     l = classify({"url": "https://cdn.example.com/track.WAV", "trust": 4, "quality": 5})
-    assert l["status"] == "rejected" and l["rejected_reason"] == "direct file link — no source page"
-    assert l["link_kind"] == "page"
+    assert l["status"] == "candidate" and l["rejected_reason"] == ""
+    assert l["link_kind"] == "file"
     assert validate_link(l) == []
-    bad = good(url="https://cdn.example.com/track.wav")
-    assert any("direct file URL" in e for e in validate_link(bad))
+    assert classify(good())["link_kind"] == "page"
+    # a file link stored before R30 kept link_kind "page"; it is still a valid entry
+    assert validate_link(good(url="https://cdn.example.com/track.wav")) == []
 
 
 def test_flac_only_is_a_candidate():
@@ -45,7 +48,7 @@ def test_trust_1_is_rejected():
 
 def test_validate_link_checks():
     assert validate_link(good()) == []
-    errs = validate_link(good(trust=7, quality="5", status="maybe", release_scope="ep", link_kind="file"))
+    errs = validate_link(good(trust=7, quality="5", status="maybe", release_scope="ep", link_kind="blob"))
     joined = " ".join(errs)
     for frag in ("trust", "quality", "status", "release_scope", "link_kind"):
         assert frag in joined
@@ -153,13 +156,19 @@ def test_restore_refuses_a_link_that_is_not_rejected():
 
 def test_restore_refuses_a_link_a_live_hard_rule_still_rejects():
     """The eligibility test is "does a rule still fire", never a match on the stored
-    reason — which is why Task 1 made every format rejection restorable with no
-    migration, and why these two stay unreachable."""
-    for bad in (good(url="https://cdn.example.com/track.wav"), good(trust=1)):
-        l = classify(bad)
-        assert l["status"] == "rejected"
-        _, errs = restore_link(l, actor="owner", reason="r", today="2026-11-10")
-        assert errs and "still rejectable" in errs[0] and errs[0].startswith(REFUSAL)
+    reason — which is why every format rejection (R29) and every direct-file-URL
+    rejection (R30) became restorable with no migration, and why trust 1 stays unreachable."""
+    l = classify(good(trust=1))
+    assert l["status"] == "rejected"
+    _, errs = restore_link(l, actor="owner", reason="r", today="2026-11-10")
+    assert errs and "still rejectable" in errs[0] and errs[0].startswith(REFUSAL)
+
+
+def test_a_file_url_rejected_before_r30_is_restorable():
+    old = good(url="https://cdn.example.com/track.wav", status="rejected",
+               rejected_reason="direct file link — no source page")
+    restored, errs = restore_link(old, actor="owner", reason="artist's own free download", today="2026-11-16")
+    assert errs == [] and restored["status"] == "candidate" and restored["rejected_reason"] == ""
 
 
 def test_restore_needs_a_reason_and_a_known_actor():

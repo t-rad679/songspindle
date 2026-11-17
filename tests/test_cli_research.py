@@ -107,9 +107,15 @@ def test_link_add_advances_and_rejects_by_rule(synced):
     assert after.attributes["status"] == "sourced" and _b(synced).read_links(after).links[0]["status"] == "candidate"
     code, out, _ = run(args, synced)
     assert code == 0 and "already recorded" in out
+    # R30: a direct file URL is a candidate like any page, marked link_kind "file"
     code, out, err = run(["link", "add", song.identity, "--url", "https://x.example/track.mp3", "--trust", "3", "--quality", "4",
                           "--release-scope", "track", "--source-type", "other"], synced)
-    assert code == 0 and "rejected" in out and "direct file link" in out
+    assert code == 0 and "link recorded (candidate)" in out, out + err
+    links = {l["url"]: l for l in _b(synced).read_links(_b(synced).find("song", song.identity)).links}
+    assert links["https://x.example/track.mp3"]["link_kind"] == "file"
+    code, out, err = run(["link", "add", song.identity, "--url", "https://scam.example/p", "--trust", "1", "--quality", "4",
+                          "--release-scope", "track", "--source-type", "other"], synced)
+    assert code == 0 and "rejected" in out and "trust 1" in out
     code, out, err = run(["link", "add", song.identity, "--url", "https://x.example/flac", "--trust", "4", "--quality", "5",
                           "--release-scope", "track", "--source-type", "other", "--formats", "flac"], synced)
     assert code == 0 and "link recorded (candidate)" in out and "FLAC only" not in out
@@ -335,8 +341,8 @@ def test_link_restore_recovers_a_rejected_link_and_resources_the_song(synced):
 def test_link_restore_refuses_a_live_hard_rule_and_an_unknown_link(synced):
     b = _b(synced)
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
-    bad = "https://cdn.example.com/track.mp3"      # a direct file URL: rejected on sight, and permanently
-    run(["link", "add", song.identity, "--url", bad, "--trust", "4", "--quality", "5",
+    bad = "https://scam.example/track"      # a trust-1 source: rejected on sight, and permanently
+    run(["link", "add", song.identity, "--url", bad, "--trust", "1", "--quality", "5",
          "--release-scope", "track", "--source-type", "other", "--formats", "mp3"], synced)
     code, out, err = run(["link", "restore", song.identity, "--url", bad, "--reason", "r"], synced)
     assert code == 8 and "still rejectable" in (out + err)

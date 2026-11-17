@@ -1,12 +1,13 @@
 ---
 name: research
-description: Find legitimate download PAGES for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of cheaper subagents and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Never downloads anything.
+description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of cheaper subagents and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
 ---
 
 # tinkertune:research
 
 Works the acquisition queue of the library. You find and assess sources; `tinkertune`
-records them. The owner buys. Nothing here ever downloads audio.
+records them. The owner buys. Nothing here downloads audio, except a direct file link the
+owner has asked you to fetch (§Direct file links).
 
 **You are the controller.** You do not search for tracks yourself — you dispatch a wave of
 cheaper subagents, one per track, and then verify what they bring back (§Fan-out). Searching
@@ -37,11 +38,7 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 
 ## Hard rules (the link rules are enforced by `tinkertune link add`/`restore`; break none of them by editing a Links note by hand)
 
-1. **Pages, never files.** Every link is a human-visitable page the owner can buy or download
-   from — a Bandcamp release page, a label store product page, a Beatport item, a free-
-   download gate. A URL ending in `.mp3`/`.wav`/`.aiff`/`.flac`/`.zip` is recorded as
-   `rejected`, not as a candidate.
-2. **Never re-propose a rejected source.** Read a song's existing links — including rejected
+1. **Never re-propose a rejected source.** Read a song's existing links — including rejected
    ones — before searching. Do not add a rejected URL again, and do not add another page on
    the same domain for the same track unless it is a genuinely different release.
    `link add` of a URL already recorded as rejected is refused (exit 8, naming `link restore`);
@@ -50,20 +47,22 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
    URL and why. `tinkertune link restore NOTE --url … --reason …` runs only on the owner's
    go-ahead, with the owner's reason; if you run it on that go-ahead, pass `--actor agent`.
    `tools/restorable_links.py` lists every link a live hard rule no longer rejects.
-3. **Check for an album/EP/compilation first** and prefer it when it covers more of the queue
+2. **Check for an album/EP/compilation first** and prefer it when it covers more of the queue
    at comparable cost. Record **both** the release page and the track page when both exist;
    preference is expressed by order and `--note`, never by withholding an option. Never prefer
    a release that is mostly unwanted: a 12-track album covering one queued track at a higher
    total cost than the single loses.
-4. **Record `--price`, `--formats`, and `--release-scope` on every link.** Unknown price is
+3. **Record `--price`, `--formats`, and `--release-scope` on every link.** Unknown price is
    `"unknown"`, not blank.
-5. **Do not download anything, ever** — not audio, not previews, not "to check the format."
-   Read the page. Fetching a page's HTML with `curl`/WebFetch is reading it; fetching anything
-   that *is* audio is not.
-6. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
+4. **Do not download anything on your own initiative** — not audio, not previews, not "to
+   check the format." Read the page. Fetching a page's HTML with `curl`/WebFetch is reading
+   it; fetching anything that *is* audio is not. The one exception is a direct file link the
+   owner has said yes to (§Direct file links).
+5. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
    when it appends a candidate. Nothing else moves status in this skill, except an owner-authorised `link restore`, which
-   can take a `missing` song to `sourced` (with `--actor agent`).
-7. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
+   can take a `missing` song to `sourced` (with `--actor agent`), and the `acquired`
+   transition for a direct file link the owner said yes to (§Direct file links).
+6. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
    page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
 
 ## Procedure
@@ -96,7 +95,8 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 8. Report to the owner per track: what was found, the recommended link, price, formats, and
    any doubt about version identity. Mention the sync that was run: notes updated, and any
    status that advanced to `sourced`. Say which wave size and model you used, so the owner can
-   compare runs.
+   compare runs. If the wave turned up any direct file links, list them here and ask about
+   them (§Direct file links).
 
 ## Fan-out
 
@@ -132,7 +132,9 @@ and you never download audio.
 
 Read <SKILL_DIR>/SKILL.md first — its "Hard rules" section is authoritative and binds you.
 The rules that most often get broken, restated so you are safe even if that read fails:
-  - Record PAGES, never direct file URLs (.mp3/.wav/.aiff/.flac/.zip).
+  - If you find a direct file URL (.mp3/.wav/.aiff/.flac/.zip), record it with `link add`
+    like any page, but do not download it. Also list it in your report under DIRECT
+    FILES; the controller asks the owner whether to fetch it.
   - NEVER invent or guess a URL. Only record a page you actually read. Guessed Bandcamp
     slugs 404 — do not spend turns on them.
   - Never download audio or previews. Reading page HTML is fine.
@@ -270,7 +272,8 @@ IF NOTHING LEGITIMATE EXISTS: leave the track `missing`. Do NOT transition it to
 
 REPORT BACK: for the track - found or not; the URL(s) recorded; price; formats; trust and
 quality with one line of reasoning; the identity evidence (the duration comparison); any
-release tracklist you saw; and every dead end you ruled out, with the reason. Be explicit
+release tracklist you saw; any DIRECT FILES (URL, format, and what page it was on); and
+every dead end you ruled out, with the reason. Be explicit
 about anything you could not verify. Do not dispatch subagents of your own.
 ```
 
@@ -356,6 +359,36 @@ track page when both exist; and if nothing legitimate exists, leave it `missing`
 owner it may belong in `unavailable` — that transition needs their own `--status-note` and a
 `--recheck-after` date:
 `tinkertune transition <songIdentity> unavailable --actor agent --status-note "…" --recheck-after YYYY-MM-DD`.
+
+## Direct file links
+
+Sometimes a search turns up a link straight to an audio file or archive (`.mp3`, `.wav`,
+`.aiff`, `.flac`, `.zip`) rather than a page: a free download an artist posted, a label's
+promo zip. Record them with `link add` like any other source; the link is stored with
+`link_kind` "file", and it moves the song to `sourced` as a page would. Rate trust by who
+posted the file: an artist's or label's own download is as good as their store page, an
+unknown file host is not. Put the page you found it on in `--found-at`.
+
+Verifying one is a little different, since there is no page to grep: send a `HEAD`
+request (`curl -sIL`) and check that it answers 200 with an audio or zip content type, and
+grep the page it was found on for the track's title. Do not fetch the body.
+
+In the end-of-wave report, list each file link with its URL, format, size if known, and
+the page it was found on, and ask the owner whether they would like you to download it and
+import it.
+
+If they say yes, for each file they named:
+
+1. Move the song to `acquired` on the owner's behalf. It is their edge, and their yes is the
+   go-ahead: `tinkertune transition <songIdentity> acquired --actor owner`.
+2. Download the file into a new, empty directory under the scratchpad. Unzip an archive
+   there, too. Do not open or run anything from it.
+3. Check that it is audio of the track you expected: compare the duration with the queued
+   track's, as in identity checking above. If it is not, stop and tell the owner.
+4. Hand off to `tinkertune:import` with that directory. Import does the matching, the
+   owner's confirmation, the beets import and the move to `imported`.
+
+If they say no, or do not answer, leave the files alone.
 
 ## Things to say, things not to say
 

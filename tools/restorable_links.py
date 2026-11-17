@@ -4,7 +4,8 @@ Reads the library READ-ONLY and writes nothing. For every rejected link that no 
 rule (`hard_rule_rejection`) still rejects, it asks which of two things happened:
 
   retired-rule   a rule since retired would have fired on it (R29 retired the format
-                 clause: a non-empty `formats` list with nothing CDJ-playable in it). These
+                 clause: a non-empty `formats` list with nothing CDJ-playable in it; R30
+                 retired the direct-file-URL clause). These
                  were rejected by a rule that no longer exists, so they are recoverable. A
                  ready-to-run `tinkertune link restore` is printed for each.
   judgement      no rule, live or retired, fires. The owner or a page audit rejected it
@@ -37,7 +38,7 @@ from tinkertune.backends.trilium.backend import TriliumBackend
 from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, read_token
 from tinkertune.core.crates import PLAYABLE
 from tinkertune.errors import TinkerTuneError
-from tinkertune.core.links import hard_rule_rejection
+from tinkertune.core.links import hard_rule_rejection, is_direct_file_url
 
 # Module-local, exactly as `tools/link_audit.py:52-53` defines them — the etapi module
 # exports neither.
@@ -63,6 +64,8 @@ def _retired_rule_fires(link: dict[str, Any]) -> str:
     eligibility is never a reason-string match). Lists retired rules, so a future
     retirement adds one clause here.
     """
+    if is_direct_file_url(str(link.get("url") or "")):  # R30: the direct-file-URL clause
+        return "direct file link — no source page"
     formats = [str(f).lower() for f in (link.get("formats") or [])]
     if formats and not any(f in PLAYABLE for f in formats):  # R29: the format clause
         return f"no CDJ-playable format ({', '.join(formats)})"

@@ -1,7 +1,8 @@
 """links[] — the shared, append-only zone (DESIGN.md §5.1, §10, §13.3).
 
-Links are download *pages*, never files. Anything that fails a hard rule is
-recorded as `rejected` (so it is never rediscovered) rather than discarded.
+Links are usually download *pages*; a direct file URL is a link too (R30), recorded with
+`link_kind` "file". Anything that fails a hard rule is recorded as `rejected` (so it is
+never rediscovered) rather than discarded.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from tinkertune.core.state_machine import ACTORS
 
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a", ".ogg", ".opus", ".alac", ".zip")
+LINK_KINDS = ("page", "file")
 LINK_STATUSES = ("candidate", "rejected", "used")
 RELEASE_SCOPES = ("album", "compilation", "single", "track")
 SOURCE_TYPES = ("bandcamp", "label_store", "beatport", "juno", "bleep", "hypeddit", "toneden", "soundcloud", "artist_site", "other")
@@ -24,8 +26,8 @@ DEFAULTS: dict[str, Any] = {
 KEY_ORDER = ("url", "link_kind", "release_scope", "release_title", "covers_isrcs", "source_type", "trust", "quality",
              "formats", "price", "status", "rejected_reason", "found_at", "note")
 # What `link amend` may and may not touch. The split is the whole design of the command:
-# `url` IS the identity a link is found and deduplicated by, `link_kind` is always "page"
-# (§10.3), `status`/`rejected_reason` belong to `add` and `reject` so that no status ever
+# `url` IS the identity a link is found and deduplicated by, `link_kind` follows from the
+# url (R30), `status`/`rejected_reason` belong to `add` and `reject` so that no status ever
 # changes without the state machine seeing it, and `found_at` records how the link was
 # found once and is not a fact that can be re-read later. Everything else is a claim about
 # the page that research can simply get wrong.
@@ -56,16 +58,17 @@ def hard_rule_rejection(link: dict[str, Any]) -> str:
     refuse an edit that would newly trip a rule, and by `restore_link` to refuse a restore
     that would be undone immediately.
 
-    R29 (2026-11-10): a hard rule is for what is categorically and permanently wrong. A
-    direct file URL is not a source page; trust 1 is a scam. The format clause that used to
-    live here was neither — it was a claim about CDJ hardware, and encoding a revisable
+    R29 (2026-11-10): a hard rule is for what is categorically and permanently wrong; trust
+    1 is a scam. The format clause that used to live here was not — it was a claim about CDJ hardware, and encoding a revisable
     judgement as a PERMANENT rejection is what made every FLAC- and AAC-only page
     unreachable. Format now informs `quality`, which is advisory and amendable. What a CDJ
     can read still matters, but it is a playback fact, so it lives in crate projection
     (`core/crates.py:_format_rank`) and not in a purchasing gate.
+
+    R30 (2026-11-16): a direct file URL is no longer a hard rule either. An artist's own
+    free download is a legitimate source; it is recorded as a candidate with `link_kind`
+    "file", and the owner decides whether to fetch it. Trust still guards the scam case.
     """
-    if is_direct_file_url(str(link.get("url") or "")):
-        return "direct file link — no source page"
     if int(link.get("trust") or 0) <= 1:
         return "trust 1 — likely scam or malware"
     return ""
@@ -76,9 +79,10 @@ def _ordered(link: dict[str, Any]) -> dict[str, Any]:
 
 
 def classify(link: dict[str, Any]) -> dict[str, Any]:
-    """Apply the hard rules of §10: a direct file URL or a trust-1 source becomes rejected."""
+    """Apply the hard rules of §10: a trust-1 source becomes rejected. `link_kind` is derived
+    from the url: "file" for a direct file URL, "page" for everything else (R30)."""
     out = {**DEFAULTS, **{k: v for k, v in link.items() if v is not None}}
-    out["link_kind"] = "page"
+    out["link_kind"] = "file" if is_direct_file_url(str(out.get("url") or "")) else "page"
     out["formats"] = [str(f).lower() for f in (out.get("formats") or [])]
     reason = hard_rule_rejection(out)
     if reason:
@@ -228,10 +232,8 @@ def validate_link(link: dict[str, Any]) -> list[str]:
     url = str(link.get("url") or "")
     if not url.startswith(("http://", "https://")):
         errs.append(f"link url is not http(s): {url!r}")
-    if link.get("link_kind") != "page":
-        errs.append(f"link_kind must be 'page', got {link.get('link_kind')!r} (§10.3)")
-    if is_direct_file_url(url) and link.get("status") != "rejected":
-        errs.append(f"direct file URL stored as {link.get('status')!r}; must be rejected (§10.3)")
+    if link.get("link_kind") not in LINK_KINDS:
+        errs.append(f"link_kind {link.get('link_kind')!r} not in {LINK_KINDS} (§10.3)")
     for k in ("trust", "quality"):
         v = link.get(k)
         if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 5:
