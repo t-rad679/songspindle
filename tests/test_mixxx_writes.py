@@ -40,12 +40,14 @@ def test_create_container_then_set_members_round_trip(tmp_path):
     assert sorted(r.provider_item_id for r in snap.records) == ["551", "783"]
 
 
-def test_mutations_pass_yes_and_json(tmp_path):
+def test_mutations_pass_json_and_yes_only_where_mixxxlib_accepts_it(tmp_path):
+    # mixxxlib's `crate create` has no --yes option (it rejects it with a usage error);
+    # only the destructive `crate set-tracks` requires it.
     a = _adapter(tmp_path, MIXXXLIB_FAKE_LOG=str(tmp_path / "log"))
     a.create_container("crate", "X")
     a.set_members("crate", "100", [])
     calls = [json.loads(l) for l in (tmp_path / "log").read_text().splitlines()]
-    assert calls[0][:3] == ["crate", "create", "X"] and "--yes" in calls[0] and "--json" in calls[0]
+    assert calls[0][:3] == ["crate", "create", "X"] and "--yes" not in calls[0] and "--json" in calls[0]
     assert calls[1][:4] == ["crate", "set-tracks", "100", "--id"] and "--yes" in calls[1]
 
 

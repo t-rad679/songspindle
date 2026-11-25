@@ -16,6 +16,8 @@ WHOLE_LIBRARY = "*"
 WHOLE_LIBRARY_NAME = "Mixxx library"
 EXIT_NAMES = {1: "internal", 2: "usage", 3: "not_found", 4: "validation", 5: "mixxx_running", 6: "schema_unsupported",
               7: "database", 8: "confirmation_required", 9: "tag_error", 10: "unhealthy"}
+# mixxxlib commands that require --yes (exit 8 confirmation_required without it).
+_NEEDS_YES = frozenset({("crate", "set-tracks")})
 CAPS = AdapterCapabilities(roles=frozenset({"library"}), nouns=frozenset({"crate", "playlist", "library"}),
                            signals=frozenset({"artist_affinity"}), writable_membership=True)   # Cycle 2: crate create / set-tracks
 
@@ -231,7 +233,9 @@ class MixxxAdapter(Adapter):
         if self.provider.settings_path:
             argv += ["--settings-path", self.provider.settings_path]
         argv += [*cmd, "--json"]
-        if mutating:
+        # Only mixxxlib's destructive commands take --yes; `crate create` rejects it
+        # with a usage error (exit 2), so it must not be passed there.
+        if mutating and tuple(cmd[:2]) in _NEEDS_YES:
             argv.append("--yes")
         return argv
 
