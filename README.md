@@ -59,7 +59,7 @@ a decision is an exit code plus the choices, printed to stderr.
 | 5 | the library is locked by another run that is still alive — a lock whose holder process is gone is reclaimed, not refused |
 | 6 | the backend is unreachable or below its version floor |
 | 7 | a feature this command needs is unsupported by the active backend's capabilities |
-| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed (`link add` of a rejected URL; `link restore` is the way back), …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
+| 8 | a transition or link add was refused (illegal state edge, rejected link re-proposed (`link add` of a rejected URL; `link restore` is the way back), a page `link add` could not verify (R32: pass `--unverified` with what was seen, or do not record it), …), or a Cycle 2 crates/prune refusal (adoption, empty-crate wipeout, expansion ceiling, name collision, over-length name, plan-digest drift, immune note) |
 | 9 | a provider error (a snapshot, a credential, or `mixxxlib` itself), including a stale-snapshot refusal on `crates plan`/`apply` or `prune` |
 | 10 | partial `crates apply`: the library provider was mutated but the backend could not be settled afterward (`UnsettledApplyError`) — read the report named in the error before touching the library again |
 
