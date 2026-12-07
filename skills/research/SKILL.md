@@ -1,13 +1,14 @@
 ---
 name: research
-description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of subagents on the controller's own model, each finding at most three sources per track (zero is an acceptable answer), and verifies what they report through link add's own page check (R32). Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
+description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of subagents on the controller's own model, each finding at most three sources per track (zero is an acceptable answer), and verifies what they report through link add's own page check (R32). Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found, in conversation or as a standing yes for free files in the library's RESEARCH.md.
 ---
 
 # tinkertune:research
 
 Works the acquisition queue of the library. You find and assess sources; `tinkertune`
 records them. The owner buys. Nothing here downloads audio, except a direct file link the
-owner has asked you to fetch (§Direct file links).
+owner has asked you to fetch, in conversation or as a standing yes in the library's
+RESEARCH.md (§Direct file links).
 
 **You are the controller.** You do not search for tracks yourself — you dispatch a wave of
 subagents on your own model, one per track, and then verify what they bring back (§Fan-out). Searching
@@ -57,11 +58,13 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 4. **Do not download anything on your own initiative** — not audio, not previews, not "to
    check the format." Read the page. Fetching a page's HTML with `curl`/WebFetch is reading
    it; fetching anything that *is* audio is not. The one exception is a direct file link the
-   owner has said yes to (§Direct file links).
+   owner has said yes to, in this conversation or as a standing yes in RESEARCH.md, inside
+   that yes's floor (§Direct file links).
 5. **Never set `status` by hand.** `tinkertune link add` advances `missing → sourced` itself
    when it appends a candidate. Nothing else moves status in this skill, except an owner-authorised `link restore`, which
    can take a `missing` song to `sourced` (with `--actor agent`), and the `acquired`
-   transition for a direct file link the owner said yes to (§Direct file links).
+   transition for a direct file link the owner said yes to, in conversation or as a standing
+   yes (§Direct file links).
 6. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
    page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
    A page you could not read yourself — a 403, a bot challenge, a search listing, a WebFetch
@@ -134,19 +137,29 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
    its own `--unverified`. A comp found for one track routinely carries two or three more.
    This is the single highest-yield step in the skill and no per-track agent can do it,
    because none of them can see the whole queue.
-6. `tinkertune queue --release` when the batch is done (leases also expire on their own after
+6. **Direct files on a standing yes.** Only if the effective **Direct files** preference
+   grants one: take each file the wave recorded that is inside the floor
+   (§Direct file links → A standing yes). Files outside it wait for step 9's question.
+7. `tinkertune queue --release` when the batch is done (leases also expire on their own after
    an hour).
-7. **Re-render the notes** (the **After the wave** preference; default: run the sync yourself,
+8. **Re-render the notes** (the **After the wave** preference; default: run the sync yourself,
    do not just suggest it).
    `tinkertune sync --dry-run` then `tinkertune sync`. `link add` writes the links list but
    only `sync` rebuilds the rendered Sources section inside each note, so until this runs the
    dashboard and the note's own content lag behind what was just recorded.
-   - Do it **after** step 6, so no lease is held while notes are rewritten, and never
+   - Do it **after** step 7, so no lease is held while notes are rewritten, and never
      alongside a `fetch`.
    - Skip it only if no links were recorded at all; say so if skipped.
    - Expect UPDATEs confined to the notes just touched. A CREATE, or anything on a note not
      part of this batch, means something changed that was not done here — report it.
-8. Report to the owner as the **Report** preference says (default: per track, what was
+9. When a standing yes is in force, the report opens with **Downloaded on your standing
+   yes**, ahead of everything else: for each file, the song; the file URL and the page it
+   was found on; the size; where the file was saved; the duration check (both figures); and
+   the status change. Then every file that failed a check and was left alone, with the
+   check it failed. If nothing was downloaded, the section says "none". When no standing
+   yes is in force, leave the section out.
+
+   Then report to the owner as the **Report** preference says (default: per track, what was
    found, the recommended link, price, formats, and any doubt about version identity, and
    the wave size and model you used). Mention the sync that was run: notes updated, and any
    status that advanced to `sourced`. List every link recorded with --unverified — URL, verdict and the agent's reason — so the owner can confirm each one by eye.
@@ -470,6 +483,37 @@ If they say yes, for each file they named:
 
 If they say no, or do not answer, leave the files alone.
 
+### A standing yes
+
+`RESEARCH.md` may grant a standing yes under **Direct files**. The owner's note is the
+owner's yes, written down. Whatever the note says, it covers a file only when **every one**
+of these holds:
+
+- it is a direct file link (`link_kind` "file", R30) that this wave recorded, still a
+  `candidate`. Read it with `tinkertune link list <songIdentity>`;
+- it is free: the recorded price is `free` or zero, and getting it involves no purchase and
+  no checkout. A name-your-price Bandcamp page is never a direct file, because Bandcamp's
+  checkout is in the way, so it is always the owner's to get;
+- trust 4 or higher: the recorded `trust` is 4 or 5;
+- a `HEAD` request you send just before downloading (`curl -sIL '<url>'`) answers 200 with
+  an audio content type (`audio/…`) or a zip (`application/zip`);
+- it is within the note's own scope, if the note narrows it further (for example "artist
+  and label sites only").
+
+Anything outside the floor goes back to asking, as above. For each file inside it:
+
+1. Download it into a new, empty directory under the scratchpad, and unzip an archive
+   there. Nothing from it is opened or run.
+2. Check its duration against the song's `durationMs`, as in the identity check. On a
+   mismatch, stop for that file: no transition, and it goes in the report as failed.
+3. `tinkertune transition <songIdentity> acquired --actor owner --status-note "standing yes
+   in RESEARCH.md (note <id>): <file URL>"`. It is the owner's edge, taken on the owner's
+   written word, and the status note records that it was.
+4. Stop there. Import still goes through `tinkertune:import` and asks for its own
+   confirmation, so nothing reaches beets or the library without the owner seeing it.
+
+The end-of-wave report opens with **Downloaded on your standing yes** (§Procedure step 9).
+
 ## Default preferences
 
 These are defaults, not hard rules: the owner's taste in what research looks for and how
@@ -593,7 +637,10 @@ Run the sync yourself (§Procedure); do not just suggest it.
 
 *Controller only.*
 
-Ask before downloading (§Direct file links).
+Ask before downloading (§Direct file links). `RESEARCH.md` may instead grant a **standing
+yes** for free files ("grab free songs without asking"), and may narrow it (for example,
+"artist and label sites only"). Whatever it says, a standing yes reaches only as far as the
+floor in §Direct file links → A standing yes. That floor is a rule, not a preference.
 
 ### Report
 

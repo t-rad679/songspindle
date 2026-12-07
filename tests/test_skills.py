@@ -105,3 +105,21 @@ def test_research_procedure_starts_with_prefs_research():
     for needle in ("found: false", "exit 8", "Never pick one", "keeps the default", "ignored and reported",
                    "never the note's text", "preferences in force"):
         assert needle in flat, needle
+
+
+def test_research_skill_bounds_a_standing_yes_and_reports_it_first():
+    text = _skill("research")
+    standing = _flat(_section(_section(text, "Direct file links"), "A standing yes", level=3))
+    for needle in ('`link_kind` "file"', "free", "no purchase", "no checkout", "trust 4 or higher", "HEAD", "200",
+                   "audio", "zip", "own scope", "name-your-price", "never a direct file", "goes back to asking",
+                   "new, empty directory", "durationMs", "no transition", "acquired --actor owner", "--status-note",
+                   "standing yes", "tinkertune:import", "its own confirmation"):
+        assert needle in standing, needle
+    assert standing.index("durationMs") < standing.index("acquired --actor owner"), "duration check before the transition"
+    defaults = _section(text, "Default preferences")
+    assert "standing yes" in _flat(_section(defaults, "Direct files", level=3))
+    proc = _flat(_section(text, "Procedure"))
+    assert "**Downloaded on your standing yes**" in proc and '"none"' in proc
+    assert proc.index("Downloaded on your standing yes") < proc.index("the **Report** preference says"), "the section leads the report"
+    hard = _flat(re.search(r"^## Hard rules.*?\n(.*?)(?=^## |\Z)", text, re.S | re.M).group(1))
+    assert hard.count("standing yes") >= 2, "rules 4 and 5 name the standing yes as their exception"
