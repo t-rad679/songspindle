@@ -3,8 +3,9 @@
 Pure: page text in, verdict out. The network half lives in `tools/link_audit.py`, which
 has nothing in it but the fetch loop and the report.
 """
-from tinkertune.core.storepage import (CURRENCY, MISMATCH, OK, SOFT, UNCHECKABLE, SUSPECT, UNREADABLE, WRONG_RELEASE,
-                                       audit_price, audit_release, base_title, page_prices, page_release)
+from tinkertune.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, REACHABLE, SOFT, UNCHECKABLE, SUSPECT,
+                                       UNREADABLE, WRONG_RELEASE, audit_price, audit_release, base_title, evidence_of,
+                                       head_verdict, page_prices, page_release, response_verdict, verify_fetched)
 
 # Trimmed real shapes. `LD` is the schema.org block every Bandcamp page carries and the
 # only place the SELLER's currency can be read: the page also carries a viewer-country
@@ -160,38 +161,54 @@ def test_a_next_app_that_is_not_a_store_page_is_not_mistaken_for_one():
 
 # ── is it the right release? the question that mattered more than the price ──
 
-def _bp_release(name, artists, tracks, mixes=None):
-    """A Beatport release page. `tracks` are (title, isrc) pairs; `mixes` their mix names.
+def _bp_release(name, artists, tracks, mixes=None, lengths=None, row_artists=None):
+    """A Beatport release page. `tracks` are (title, isrc) pairs; `mixes` their mix names;
+    `lengths` their `length_ms` (omitted when None: the field name is assumed from Beatport's
+    API and unconfirmed against a live page); `row_artists` each row's own artists, which
+    default to the release's.
     The recommendation carousel is included on purpose: it is a second `results` list, it
     names OTHER releases, and reading it as the tracklist would make every page match
     everything."""
     import json as J
     mixes = mixes or ["Original Mix"] * len(tracks)
+    lengths = lengths or [None] * len(tracks)
+    row_artists = row_artists or [artists] * len(tracks)
+    rows = []
+    for (t, i), m, ln, ra in zip(tracks, mixes, lengths, row_artists):
+        row = {"name": t, "mix_name": m, "isrc": i, "artists": [{"name": a} for a in ra]}
+        if ln is not None:
+            row["length_ms"] = ln
+        rows.append(row)
     blob = {"props": {"pageProps": {
         "release": {"name": name, "artists": [{"name": a} for a in artists],
                     "price": {"code": "USD", "value": 9.99}},
         "dehydratedState": {"queries": [
             {"state": {"data": {"results": [{"name": "Some Other Record"}]}}},        # carousel: no ISRCs
-            {"state": {"data": {"results": [{"name": t, "mix_name": m, "isrc": i}
-                                            for (t, i), m in zip(tracks, mixes)]}}},
+            {"state": {"data": {"results": rows}}},
         ]},
     }}}
     return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
 
 
-def _bp_track(track_name, mix, isrc, artists, on_release):
+def _bp_track(track_name, mix, isrc, artists, on_release, length_ms=None):
     import json as J
-    blob = {"props": {"pageProps": {"track": {
-        "track_name": track_name, "mix_name": mix, "isrc": isrc,
-        "artists": [{"name": a} for a in artists], "release": {"name": on_release},
-        "price": {"currency": "USD", "value": 1.49}}}}}
+    track = {"track_name": track_name, "mix_name": mix, "isrc": isrc,
+             "artists": [{"name": a} for a in artists], "release": {"name": on_release},
+             "price": {"currency": "USD", "value": 1.49}}
+    if length_ms is not None:
+        track["length_ms"] = length_ms
+    blob = {"props": {"pageProps": {"track": track}}}
     return '<script id="__NEXT_DATA__" type="application/json">%s</script>' % J.dumps(blob)
 
 
 def _bc_album(artist, title, tracks):
-    return _ld("USD") + _tralbum('{"artist":"%s","item_type":"album","current":{"minimum_price":10.0,"title":"%s"},'
-                                 '"trackinfo":[%s]}'
-                                 % (artist, title, ",".join('{"title":"%s","price":null}' % t for t in tracks)))
+    """A Bandcamp album page. Each track is a title string, or a dict with `title` and any of
+    `duration` (seconds, as Bandcamp publishes it) and `artist` (set on compilations)."""
+    import json as J
+    info = [t if isinstance(t, dict) else {"title": t} for t in tracks]
+    body = J.dumps({"artist": artist, "item_type": "album", "current": {"minimum_price": 10.0, "title": title},
+                    "trackinfo": [{"price": None, **t} for t in info]})
+    return _ld("USD") + _tralbum(body)
 
 
 def test_base_title_drops_a_version_qualifier_only():
@@ -297,3 +314,118 @@ def test_a_different_artist_is_what_actually_condemns_a_page():
     assert v == WRONG_RELEASE and "different artist" in m and "Wave Mc" in m
     # With no artists recorded on either side there is nothing to discriminate on.
     assert audit_release(page, track_title="MOONLIGHT (Comisar Remix)")[0] == SUSPECT
+
+
+# ── R32: duration and ISRC as evidence (D3), per-track performers (D5), blocked (D6) ──
+
+def test_page_release_keeps_durations_and_per_track_performers():
+    b = page_release(_bc_album("Various Artists", "Bass Comp",
+                               [{"title": "Heya", "duration": 180.857, "artist": "CloZee"}, "Plain"]))
+    assert b["tracks"][0] == {"title": "Heya", "isrc": None, "duration_ms": 180857, "artists": ["CloZee"]}
+    assert b["tracks"][1]["duration_ms"] is None and b["tracks"][1]["artists"] == []
+    r = page_release(_bp_release("Requiem", ["Apashe"], [("Majesty", "CA5KR1714619")], ["Original Mix"], lengths=[264031]))
+    assert r["tracks"][0]["duration_ms"] == 264031 and r["tracks"][0]["artists"] == ["Apashe"]
+    t = page_release(_bp_track("1 More Mile", "Original Mix", "USA2P1822442", ["MEMBA"], "SAGA-II"))
+    assert t["tracks"][0]["duration_ms"] is None, "length_ms is unconfirmed on a live page: absent means no duration evidence"
+    assert t["tracks"][0]["artists"] == ["MEMBA"]
+    assert page_release(_bp_track("1 More Mile", "Original Mix", "U", ["MEMBA"], "S", length_ms=201000))["tracks"][0]["duration_ms"] == 201000
+
+
+def test_a_title_match_at_a_different_length_is_suspect_not_condemned():
+    """D3: which version the owner wants is their call, so a radio edit against an
+    extended mix is handed over, not rejected."""
+    page = page_release(_bc_album("CloZee", "Neon Jungle", [{"title": "Heya", "duration": 240.0}]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"], duration_ms=180000)
+    assert v == SUSPECT and "same title, different length (radio edit vs extended?)" in m
+    assert audit_release(page, track_title="Heya", artists=["CloZee"], duration_ms=238000)[0] == OK, "within 3 s is the same length"
+    assert audit_release(page, track_title="Heya", artists=["CloZee"])[0] == OK, "no durationMs: no duration evidence, nothing changes"
+
+
+def test_an_isrc_hit_beats_a_different_length():
+    page = page_release(_bp_release("R", ["A"], [("T", "ISRC1")], lengths=[100000]))
+    assert audit_release(page, track_title="T", artists=["A"], isrc="ISRC1", duration_ms=300000)[0] == OK
+
+
+def test_a_title_miss_with_one_matching_duration_by_the_same_artist_is_ok():
+    """D3 retires the "Spirits of The Wild" class of false suspect: same artist, a title
+    one letter apart, and exactly one track the same length."""
+    page = page_release(_bc_album("Josh Teed", "Leaves In The Wind",
+                                  [{"title": "Spirits of The Wild", "duration": 222.4}, {"title": "The Jungle", "duration": 300.0}]))
+    v, m = audit_release(page, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)
+    assert v == OK and "title differs, duration matches" in m and "Spirits of The Wild" in m
+    twin = page_release(_bc_album("Josh Teed", "R", [{"title": "A", "duration": 222.4}, {"title": "B", "duration": 222.1}]))
+    assert audit_release(twin, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)[0] == SUSPECT, \
+        "two tracks the same length: no rescue"
+    other = page_release(_bc_album("Somebody", "R", [{"title": "Spirits of The Wild", "duration": 222.4}]))
+    assert audit_release(other, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)[0] == WRONG_RELEASE, \
+        "a duration never rescues a different artist"
+
+
+def test_a_compilation_entry_by_someone_else_is_the_wrong_release():
+    """D5: on a compilation the page artist says nothing about who performs the matched track."""
+    page = page_release(_bc_album("Various Artists", "Bass Comp", [{"title": "Heya", "artist": "Someone Else"}]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"])
+    assert v == WRONG_RELEASE and "Someone Else" in m
+    dashed = page_release(_bc_album("Various Artists", "Bass Comp", ["Someone Else - Heya"]))
+    assert audit_release(dashed, track_title="Heya", artists=["CloZee"])[0] == WRONG_RELEASE
+    bp = page_release(_bp_release("Bass Comp", ["Various Artists"], [("Heya", "X1")], row_artists=[["Someone Else"]]))
+    assert audit_release(bp, track_title="Heya", artists=["CloZee"])[0] == WRONG_RELEASE
+
+
+def test_a_compilation_entry_by_the_songs_artist_passes():
+    page = page_release(_bc_album("Various Artists", "Bass Comp", [{"title": "Heya", "artist": "CloZee"}]))
+    assert audit_release(page, track_title="Heya", artists=["CloZee"])[0] == OK
+    dashed = page_release(_bc_album("Various Artists", "Bass Comp", ["CloZee - Heya"]))
+    assert audit_release(dashed, track_title="Heya", artists=["CloZee"])[0] == OK
+
+
+def test_an_entry_naming_no_performer_on_a_various_artists_page_needs_a_duration():
+    page = page_release(_bc_album("Various Artists", "Bass Comp", [{"title": "Heya", "duration": 180.0}]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"])
+    assert v == SUSPECT and "names no performer" in m
+    assert audit_release(page, track_title="Heya", artists=["CloZee"], duration_ms=181500)[0] == OK
+    label = page_release(_bc_album("Deep Dark & Dangerous", "DDD Comp", [{"title": "Heya"}]))
+    assert audit_release(label, track_title="Heya", artists=["CloZee"])[0] == SUSPECT, "a label's own page is the same case"
+
+
+def test_a_remixer_account_page_passes_because_remixers_are_the_songs_artists():
+    """D5: Spotify lists remixers in artistNames, so the KILBOURNE account's page for
+    "Saturna - Luna (KILBOURNE Remix)" keeps passing."""
+    page = page_release(_bc_album("KILBOURNE", "Luna (KILBOURNE Remix)", ["Saturna - Luna (KILBOURNE Remix)"]))
+    assert audit_release(page, track_title="Luna (KILBOURNE Remix)", artists=["Saturna", "KILBOURNE"])[0] == OK
+
+
+def test_what_a_response_means_before_the_page_is_read():
+    assert response_verdict(200, "<html>a page</html>") is None
+    for status in (401, 403, 429, 503, 500):
+        assert response_verdict(status, "")[0] == BLOCKED, status
+    for status in (404, 410):
+        assert response_verdict(status, "")[0] == DEAD, status
+    assert response_verdict(None, "", "ConnectionError: refused") == (BLOCKED, "ConnectionError: refused")
+    assert response_verdict(200, "<html><head><title>Just a moment...</title></head></html>")[0] == BLOCKED
+    assert response_verdict(200, "<script>window._cf_chl_opt={}</script>")[0] == BLOCKED
+    assert response_verdict(200, '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>' + PLAIN) is None, \
+        "Cloudflare injects this script into ordinary pages; it is not a challenge"
+
+
+def test_a_head_answer_is_reachable_dead_or_blocked():
+    assert head_verdict(200, "audio/wav", "") == (REACHABLE, "HTTP 200 audio/wav")
+    assert head_verdict(404, "", "")[0] == DEAD
+    assert head_verdict(None, "", "Timeout: x")[0] == BLOCKED
+
+
+def test_evidence_of_reads_the_song_attributes():
+    assert evidence_of({"title": "Heya", "artistNames": ["CloZee"], "isrc": "X", "durationMs": 180857.0}) == {
+        "track_title": "Heya", "artists": ["CloZee"], "isrc": "X", "duration_ms": 180857}
+    assert evidence_of({})["duration_ms"] is None and evidence_of({"durationMs": "n/a"})["duration_ms"] is None
+
+
+def test_verify_fetched_gates_then_audits():
+    html = _bc_album("CloZee", "Neon Jungle", [{"title": "Heya", "duration": 180.0}])
+    ev = evidence_of({"title": "Heya", "artistNames": ["CloZee"], "durationMs": 180000})
+    v, m, page = verify_fetched(200, html, "", ev)
+    assert v == OK and page["title"] == "Neon Jungle"
+    v, m, page = verify_fetched(403, "", "", ev)
+    assert v == BLOCKED and page is None
+    assert verify_fetched(404, "", "", ev)[0] == DEAD
+    assert verify_fetched(200, "<html>no store data</html>", "", ev)[0] == UNREADABLE

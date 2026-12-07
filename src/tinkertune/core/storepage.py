@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import re
 from html import unescape
-from typing import Any
+from typing import Any, Mapping
 
 from tinkertune.core.normalize import VERSION_WORDS, normalize_artists, normalize_title
 from tinkertune.core.sources import BASE_CURRENCY, parse_currency, parse_price, price_is_soft
@@ -51,6 +51,25 @@ DEAD = "dead"
 # condemned outright; anything else is handed to the owner to look at.
 WRONG_RELEASE = "wrong-release"
 SUSPECT = "suspect-release"
+# R32. Not a finding about the page at all: the store would not show it to a script — a
+# 401/403/429/503, a bot challenge served as a 200, a network error, or any other status
+# that is neither a page nor a 404. `dead` is kept for 404/410, the only answers that say
+# the page is gone. TinkerTune does not try to get round a store's bot blocking, so a
+# blocked page stays unverified and goes to the owner.
+BLOCKED = "blocked"
+# R32, direct file links only: the HEAD answered 2xx. A file has no tracklist to read, so
+# this is never `ok`, which means the parser read the page and found the song.
+REACHABLE = "reachable"
+DEAD_STATUSES = (404, 410)
+BLOCKED_STATUSES = (401, 403, 429, 503)
+# Strict markers only. `/cdn-cgi/challenge-platform/` is NOT one: Cloudflare injects that
+# script into ordinary pages it serves, and matching it would call a good page blocked.
+_CHALLENGE = re.compile(r"<title>\s*Just a moment\.\.\.\s*</title>|_cf_chl_opt|Attention Required! \| Cloudflare"
+                        r"|captcha-delivery\.com|px-captcha", re.I)
+# D3. A title match further off than this is probably another version of the track; a title
+# miss this close, and alone on the page, is the same recording spelled differently.
+SAME_LENGTH_MS = 3000
+RESCUE_MS = 1000
 
 # Bandcamp embeds its release object as HTML-entity-encoded JSON in a `data-tralbum`
 # attribute. Parsing that properly beats scraping it, and the scrape had two real bugs:
@@ -255,19 +274,41 @@ def _compose(name: Any, mix: Any) -> str:
     return f"{name} ({mix})" if name and mix else name
 
 
+def _ms(value: Any, scale: float = 1.0) -> int | None:
+    """A positive duration in milliseconds, or None. Bandcamp publishes seconds as a float,
+    Beatport (assumed, unconfirmed) milliseconds as `length_ms`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return int(round(value * scale))
+
+
+def _names(rows: Any) -> list[str]:
+    return [str(a.get("name")) for a in (rows or []) if isinstance(a, dict) and a.get("name")]
+
+
 def page_release(html: str) -> dict[str, Any] | None:
     """Who the page says it is selling: `{title, artists, kind, tracks}`, where each track
-    is `{title, isrc}`. `None` when the page publishes nothing this can read.
+    is `{title, isrc, duration_ms, artists}`. `None` when the page publishes nothing this
+    can read.
 
     Bandcamp and Beatport again, and Beatport is the one worth having: it publishes an ISRC
     per track, which identifies a recording outright and settles the question without any
     title comparison at all.
+
+    R32 keeps two more things per track. `duration_ms` is Bandcamp's
+    `trackinfo[].duration` (seconds) or Beatport's `length_ms`. The Beatport field name is
+    assumed from its API and unconfirmed against a live page, because Beatport blocks
+    scripts; when it is absent there is simply no duration evidence. `artists` is the
+    entry's own performer: Bandcamp's `trackinfo[].artist` (set on compilations) or
+    Beatport's per-row `artists`. A leading "Artist - " in the title is read later, in
+    `audit_release`, because whether it is a performer depends on the song's own title.
     """
     text = str(html or "")
     data = _tralbum(text)
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
-        tracks = [{"title": t.get("title"), "isrc": None}
+        tracks = [{"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
+                   "artists": [str(t["artist"])] if t.get("artist") else []}
                   for t in (data.get("trackinfo") or []) if isinstance(t, dict) and t.get("title")]
         title = current.get("title") or data.get("album_title")
         if not title and not tracks:
@@ -283,9 +324,9 @@ def page_release(html: str) -> dict[str, Any] | None:
     release = props.get("release") if isinstance(props.get("release"), dict) else None
     if track is not None:
         on = track.get("release") if isinstance(track.get("release"), dict) else {}
-        return {"title": on.get("name"), "artists": [a.get("name") for a in (track.get("artists") or []) if isinstance(a, dict)],
-                "kind": "track",
-                "tracks": [{"title": _compose(track.get("track_name"), track.get("mix_name")), "isrc": track.get("isrc")}]}
+        return {"title": on.get("name"), "artists": _names(track.get("artists")), "kind": "track",
+                "tracks": [{"title": _compose(track.get("track_name"), track.get("mix_name")), "isrc": track.get("isrc"),
+                            "duration_ms": _ms(track.get("length_ms")), "artists": _names(track.get("artists"))}]}
     if release is None:
         return None
     tracks = []
@@ -296,32 +337,83 @@ def page_release(html: str) -> dict[str, Any] | None:
         # an ISRC. The others are recommendation carousels for OTHER releases, and reading
         # one as this release's tracklist would make every page match everything.
         if isinstance(rows, list) and any(isinstance(r, dict) and r.get("isrc") for r in rows):
-            tracks = [{"title": _compose(r.get("name"), r.get("mix_name")), "isrc": r.get("isrc")}
+            tracks = [{"title": _compose(r.get("name"), r.get("mix_name")), "isrc": r.get("isrc"),
+                       "duration_ms": _ms(r.get("length_ms")), "artists": _names(r.get("artists"))}
                       for r in rows if isinstance(r, dict)]
             break
-    return {"title": release.get("name"), "artists": [a.get("name") for a in (release.get("artists") or []) if isinstance(a, dict)],
-            "kind": "album", "tracks": tracks}
+    return {"title": release.get("name"), "artists": _names(release.get("artists")), "kind": "album", "tracks": tracks}
+
+
+def _mmss(ms: int) -> str:
+    return f"{ms // 60000}:{(ms // 1000) % 60:02d}"
+
+
+def _performer(track: dict[str, Any], song_title: Any) -> tuple[frozenset[str], str]:
+    """Who a tracklist entry says performs it (D5), as `(normalised names, shown text)`.
+
+    The entry's own `artists` first. Otherwise a leading "Artist - " in its title, which is
+    how Bandcamp compilations and remixer-account pages name the performer — except when
+    that dash cannot be one: a single dash followed by a version (`"Rocketship - Skysia
+    Remix"`), or a song whose own title has a dash in it, where the dash is the title's."""
+    explicit = [str(a) for a in (track.get("artists") or []) if a]
+    if explicit:
+        return normalize_artists(", ".join(explicit)), ", ".join(explicit)
+    title = str(track.get("title") or "")
+    if " - " not in title or " - " in str(song_title or ""):
+        return frozenset(), ""
+    if title.count(" - ") == 1 and _DASH_VERSION.search(title):
+        return frozenset(), ""
+    prefix = title.split(" - ", 1)[0].strip()
+    return normalize_artists(prefix), prefix
+
+
+_PREFERENCE = (OK, SUSPECT, WRONG_RELEASE)
+
+
+def _judge_match(t: dict[str, Any], page: dict[str, Any], *, track_title: Any, artists: Any, names: frozenset[str],
+                 page_names: frozenset[str], by: str, duration_ms: int | None) -> tuple[str, str]:
+    """A tracklist entry whose full title matches. `(OK, suffix)` or a verdict and message."""
+    perf, shown = _performer(t, track_title)
+    if names and perf and not (perf & names):
+        return WRONG_RELEASE, (f"{t.get('title')!r} on this page is performed by {shown}, not by "
+                               f"{', '.join(str(a) for a in artists or [])} ({page.get('title')!r})")
+    d = t.get("duration_ms")
+    off = None if not duration_ms or d is None else abs(d - duration_ms)
+    if off is not None and off > SAME_LENGTH_MS:
+        return SUSPECT, (f"same title, different length (radio edit vs extended?): the page's {t.get('title')!r} runs "
+                         f"{_mmss(d)}, this song {_mmss(duration_ms)} — which version the owner wants is their call")
+    if names and not perf and page_names and not (page_names & names) and off is None:
+        return SUSPECT, (f"{t.get('title')!r} is on this page, but the page is by {by} and the entry names no performer; "
+                         "with no duration to compare, nothing says it is this song's recording — look at it")
+    return OK, (f"; duration matches ({_mmss(d)})" if off is not None else "")
 
 
 def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any = (),
-                  isrc: Any = None, release_title: Any = "") -> tuple[str, str]:
+                  isrc: Any = None, release_title: Any = "", duration_ms: int | None = None) -> tuple[str, str]:
     """Does this page sell the recording the link was recorded for? `(verdict, message)`.
 
     Order of authority, strongest first:
 
-    1. **ISRC.** It names a recording, so a hit settles it. A *miss* settles nothing — the
-       same recording carries different ISRCs across pressings — so it falls through rather
-       than condemning the link.
+    1. **ISRC.** It names a recording, so a hit settles it, whatever else disagrees. A
+       *miss* settles nothing — the same recording carries different ISRCs across
+       pressings — so it falls through rather than condemning the link.
     2. **The full title, version qualifier included.** `"Majesty (CloZee Remix)"` must match
        a tracklist entry composed the same way. Matching the base alone is what let a link
        to Apashe's *Requiem* (five tracks, instrumental and original mixes) pass as a link
-       to its remix EP.
+       to its remix EP. A match is then checked further (R32):
+       - D5: an entry that names its own performer must share a name with the song's
+         artists, or the page is the wrong release;
+       - D3: a duration more than 3 s off makes it `SUSPECT` (radio edit vs extended?);
+       - D5: on a page by someone else entirely (Various Artists, a label) an entry naming
+         no performer needs a duration within 3 s to be `OK`.
     3. **The artists.** A page by people with no name in common with the song is wrong,
        whatever its titles say. This is what carries the verdict, because titles disagree
        for innocent reasons all the time.
     4. **The base title.** A hit at the base with a miss at step 2 means the page sells this
        recording in a version nobody asked for — a real error, and the one that slipped past
        a hand check, since the base title matching looks like a match.
+    5. **The duration (D3).** A title miss by the same artist with exactly one track within
+       1 s of the song's length is `OK`: the same recording spelled differently.
 
     Anything else — a title this page does not list, by an artist it shares — is `SUSPECT`
     rather than condemned. That is the "Spirits of The Wild" case: one letter apart in the
@@ -339,24 +431,86 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
     if isrc and str(isrc) in {str(t.get("isrc")) for t in tracks if t.get("isrc")}:
         return OK, f"ISRC {isrc} is on the page"
 
+    by = ", ".join(str(a) for a in (page.get("artists") or [])[:2])
+    page_names = normalize_artists(", ".join(str(a) for a in (page.get("artists") or []) if a))
     want_full = normalize_title(track_title, names)
     want_base = normalize_title(base_title(track_title), names)
-    have_full = {normalize_title(t.get("title"), names) for t in tracks}
-    if want_full in have_full:
+    matched = [t for t in tracks if normalize_title(t.get("title"), names) == want_full]
+    if matched:
+        verdict, why = min((_judge_match(t, page, track_title=track_title, artists=artists, names=names,
+                                         page_names=page_names, by=by, duration_ms=duration_ms) for t in matched),
+                           key=lambda r: _PREFERENCE.index(r[0]))
+        if verdict != OK:
+            return verdict, why
         note = ""
         if release_title and normalize_title(release_title) != normalize_title(page.get("title")):
             note = f"; recorded as {release_title!r}, page calls itself {page.get('title')!r}"
-        return OK, f"{track_title!r} is in the page's tracklist{note}"
+        return OK, f"{track_title!r} is in the page's tracklist{why}{note}"
 
     shown = 8 if len(tracks) > 4 else 4
     listed = ", ".join(repr(t.get("title")) for t in tracks[:shown]) + (f" … +{len(tracks) - shown}" if len(tracks) > shown else "")
-    by = ", ".join(str(a) for a in (page.get("artists") or [])[:2])
-    page_names = normalize_artists(", ".join(str(a) for a in (page.get("artists") or []) if a))
     if names and page_names and not (names & page_names):
         return WRONG_RELEASE, (f"different artist: this page sells {page.get('title')!r} by {by}, "
                                f"not {track_title!r} ({len(tracks)} track(s): {listed})")
     if want_base and want_base != want_full and want_base in {normalize_title(base_title(t.get("title")), names) for t in tracks}:
         return WRONG_RELEASE, (f"the page sells this track in another version, not {track_title!r} "
                                f"({page.get('title')!r}: {listed})")
+    if duration_ms and names & page_names:
+        near = [t for t in tracks if t.get("duration_ms") is not None and abs(t["duration_ms"] - duration_ms) <= RESCUE_MS]
+        if len(near) == 1:
+            perf, _ = _performer(near[0], track_title)
+            if not perf or perf & names:
+                return OK, (f"title differs, duration matches: the page lists {near[0].get('title')!r} at "
+                            f"{_mmss(near[0]['duration_ms'])}, and {track_title!r} runs {_mmss(duration_ms)}")
     return SUSPECT, (f"{track_title!r} is not among this page's titles, but it is by the same artist "
                      f"({page.get('title')!r}{' by ' + by if by else ''}, {len(tracks)} track(s): {listed}) — look at it")
+
+
+# ── R32: from a raw response to a verdict. Shared by `link add` and tools/link_audit.py ──
+
+def response_verdict(status: int | None, text: str = "", error: str = "") -> tuple[str, str] | None:
+    """What the response says before the page is read: `(DEAD|BLOCKED, detail)`, or None
+    when a page came back and should be read. The request itself is made by
+    `tinkertune.pagefetch`; nothing here touches the network."""
+    if error or status is None:
+        return BLOCKED, error or "no response"
+    if status in DEAD_STATUSES:
+        return DEAD, f"HTTP {status}: the page is gone"
+    if not 200 <= status < 300:
+        return BLOCKED, f"HTTP {status}" + (" (the store refuses scripts)" if status in BLOCKED_STATUSES else "")
+    if _CHALLENGE.search(str(text or "")[:20000]):
+        return BLOCKED, f"HTTP {status}, but the body is a bot challenge, not the page"
+    return None
+
+
+def head_verdict(status: int | None, content_type: str = "", error: str = "") -> tuple[str, str]:
+    """A direct file link's HEAD answer (R30/R32): stored, never gated."""
+    gate = response_verdict(status, "", error)
+    if gate is not None:
+        return gate
+    return REACHABLE, f"HTTP {status}" + (f" {content_type}" if content_type else "")
+
+
+def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
+    """The song-note attributes `audit_release` judges a page against, keyed as its
+    keyword arguments: `title`, `artistNames`, `isrc` and `durationMs`."""
+    raw = attributes.get("durationMs")
+    try:
+        duration = int(round(float(raw))) if raw not in (None, "") and not isinstance(raw, bool) else None
+    except (TypeError, ValueError):
+        duration = None
+    return {"track_title": attributes.get("title") or "",
+            "artists": [str(a) for a in (attributes.get("artistNames") or []) if a],
+            "isrc": attributes.get("isrc") or None, "duration_ms": duration if duration and duration > 0 else None}
+
+
+def verify_fetched(status: int | None, text: str, error: str, evidence: Mapping[str, Any],
+                   release_title: str = "") -> tuple[str, str, dict[str, Any] | None]:
+    """One fetched page, judged: `(verdict, detail, parsed page or None)`. The parsed page
+    is returned so `link add` can audit `--covers-isrcs` against the same read (D4)."""
+    gate = response_verdict(status, text, error)
+    if gate is not None:
+        return gate[0], gate[1], None
+    page = page_release(text)
+    verdict, detail = audit_release(page, release_title=release_title, **evidence)
+    return verdict, detail, page
