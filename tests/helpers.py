@@ -74,3 +74,18 @@ def dead_local_holder() -> str:
     proc = subprocess.Popen(["true"])
     proc.wait()
     return f"{socket.gethostname()}:{proc.pid}"
+
+
+def bandcamp_page(artist: str, album: str, tracks: list[tuple[str, float]], price: float | None = 7.0) -> str:
+    """A trimmed Bandcamp album page: the schema.org currency block and the `data-tralbum`
+    blob `core/storepage.py` reads. `tracks` are `(title, seconds)`. `price=None` leaves
+    every price field out, so the release reads and the price does not."""
+    import html
+    import json
+    current: dict = {"title": album}
+    if price is not None:
+        current.update({"minimum_price": price, "set_price": price, "is_set_price": True})
+    info = [{"title": t, "duration": d, **({"price": 1.0} if price is not None else {})} for t, d in tracks]
+    blob = json.dumps({"artist": artist, "item_type": "album", "current": current, "trackinfo": info})
+    return ('<script type="application/ld+json">{"offers":{"priceCurrency":"USD"}}</script>'
+            '<div data-tralbum="%s"></div>' % html.escape(blob, quote=True))

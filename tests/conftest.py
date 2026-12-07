@@ -28,3 +28,37 @@ def _clean_env(monkeypatch, tmp_path):
 @pytest.fixture
 def fixtures() -> Path:
     return FIXTURES
+
+
+class StorePages:
+    """What the stubbed page fetcher serves. `serve(url, text, status)` registers a page;
+    `calls` records every request as `(method, url)`. A URL nobody registered comes back
+    as a network error, which `core.storepage.response_verdict` calls `blocked`."""
+
+    def __init__(self):
+        self.pages: dict[str, tuple[int, str, str]] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def serve(self, url: str, text: str = "", status: int = 200, content_type: str = "text/html") -> None:
+        self.pages[url] = (status, text, content_type)
+
+
+@pytest.fixture(autouse=True)
+def store_pages(monkeypatch):
+    """R32 / §14: no test may fetch a real store page. `link add` and tools/link_audit.py
+    both go through `tinkertune.pagefetch.get`/`head`, replaced here for every test."""
+    from tinkertune import pagefetch
+    pages = StorePages()
+
+    def stub(method):
+        def fetch(url, *, timeout=pagefetch.TIMEOUT, session=None):
+            pages.calls.append((method, url))
+            if url not in pages.pages:
+                return pagefetch.Fetched(url, None, "", "stubbed: tests never touch the network (§14)")
+            status, text, ctype = pages.pages[url]
+            return pagefetch.Fetched(url, status, text if method == "GET" else "", "", ctype)
+        return fetch
+
+    monkeypatch.setattr(pagefetch, "get", stub("GET"))
+    monkeypatch.setattr(pagefetch, "head", stub("HEAD"))
+    return pages

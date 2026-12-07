@@ -15,8 +15,9 @@ cost of records nobody wanted.
 
 Nothing in the recorded data can catch either: the only witness is the page.
 
-`tools/link_audit.py` supplies the fetch loop and the report; everything that decides
-anything is here, so it can be tested without the network.
+`tinkertune.pagefetch` makes the request, for `link add` (R32) and for
+`tools/link_audit.py`; everything that decides anything is here, so it can be tested
+without the network.
 
 Deliberately NOT a `validate` check. `validate` never makes a network request (§9.5), and
 a check whose verdict depends on a live page would make a local, offline, deterministic

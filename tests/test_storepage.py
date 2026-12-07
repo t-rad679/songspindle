@@ -1,7 +1,7 @@
 """Auditing a recorded link against the page it was read from (`core/storepage.py`).
 
-Pure: page text in, verdict out. The network half lives in `tools/link_audit.py`, which
-has nothing in it but the fetch loop and the report.
+Pure: page text in, verdict out. The request itself lives in `tinkertune.pagefetch`, which
+`link add` and `tools/link_audit.py` share and the test suite replaces (tests/conftest.py).
 """
 from tinkertune.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, REACHABLE, SOFT, UNCHECKABLE, SUSPECT,
                                        UNREADABLE, WRONG_RELEASE, audit_price, audit_release, base_title, evidence_of,
