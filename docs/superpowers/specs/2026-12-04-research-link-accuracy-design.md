@@ -96,9 +96,13 @@ links pass `--unverified`.
   - A title match whose duration is off by more than 3 s becomes `suspect`, with the
     message "same title, different length (radio edit vs extended?)". It is not
     condemned, since which version the owner wants is their call.
-  - A title miss by the same artist, with exactly one track within 1 s of `durationMs`,
-    becomes `ok`, with "title differs, duration matches" in the detail. This retires the
-    "Spirits of The Wild" class of false `suspect`.
+  - A title miss by the same artist, with exactly one track within 1 s of `durationMs`
+    **whose title is a near-spelling of the song's** (similarity 0.8 or more after
+    normalising), becomes `ok`, with "title differs, duration matches" in the detail. This
+    retires the "Spirits of The Wild" class of false `suspect`.
+  - Length alone never rescues a title (amended 2026-12-07, from review). On a 12-track
+    album some other track lands within 1 s of the song about one time in ten, so a
+    duration-only rescue would record the wrong song as `ok`.
 - The dispatch prompt's TRACK block gains `isrc:`, and says that an ISRC printed on the
   page is decisive.
 

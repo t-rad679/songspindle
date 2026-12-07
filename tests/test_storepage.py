@@ -429,3 +429,12 @@ def test_verify_fetched_gates_then_audits():
     assert v == BLOCKED and page is None
     assert verify_fetched(404, "", "", ev)[0] == DEAD
     assert verify_fetched(200, "<html>no store data</html>", "", ev)[0] == UNREADABLE
+
+
+def test_duration_alone_never_rescues_a_different_title():
+    """Same artist, one track within 1 s, but a different song: about one album in ten has
+    such a track by chance, and calling it `ok` records the wrong song."""
+    page = page_release(_bc_album("Josh Teed", "Pressure Tide",
+                                  [{"title": "The Jungle", "duration": 222.4}, {"title": "Leaves in The Wind", "duration": 300.0}]))
+    v, m = audit_release(page, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)
+    assert v == SUSPECT, m

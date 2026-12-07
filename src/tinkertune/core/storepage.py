@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+from difflib import SequenceMatcher
 from html import unescape
 from typing import Any, Mapping
 
@@ -369,6 +370,13 @@ def _performer(track: dict[str, Any], song_title: Any) -> tuple[frozenset[str], 
 
 
 _PREFERENCE = (OK, SUSPECT, WRONG_RELEASE)
+# D3's rescue: how alike two normalised titles must be to count as one title spelled two
+# ways. "spirit of the wild" / "spirits of the wild" is 0.97; unrelated titles sit far below.
+CLOSE_TITLE = 0.8
+
+
+def _close_titles(a: str, b: str) -> bool:
+    return bool(a and b) and SequenceMatcher(None, a, b).ratio() >= CLOSE_TITLE
 
 
 def _judge_match(t: dict[str, Any], page: dict[str, Any], *, track_title: Any, artists: Any, names: frozenset[str],
@@ -414,7 +422,8 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
        recording in a version nobody asked for — a real error, and the one that slipped past
        a hand check, since the base title matching looks like a match.
     5. **The duration (D3).** A title miss by the same artist with exactly one track within
-       1 s of the song's length is `OK`: the same recording spelled differently.
+       1 s of the song's length, whose title is a near-spelling of the song's, is `OK`: the
+       same recording spelled differently. Length alone never rescues a title.
 
     Anything else — a title this page does not list, by an artist it shares — is `SUSPECT`
     rather than condemned. That is the "Spirits of The Wild" case: one letter apart in the
@@ -458,7 +467,10 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
                                f"({page.get('title')!r}: {listed})")
     if duration_ms and names & page_names:
         near = [t for t in tracks if t.get("duration_ms") is not None and abs(t["duration_ms"] - duration_ms) <= RESCUE_MS]
-        if len(near) == 1:
+        # A length match alone is not enough: on a 12-track album some OTHER track lands
+        # within 1 s of the song about one time in ten. The titles must be near-spellings
+        # of each other too ("Spirit of the Wild" / "Spirits of The Wild").
+        if len(near) == 1 and _close_titles(normalize_title(near[0].get("title"), names), want_full):
             perf, _ = _performer(near[0], track_title)
             if not perf or perf & names:
                 return OK, (f"title differs, duration matches: the page lists {near[0].get('title')!r} at "
