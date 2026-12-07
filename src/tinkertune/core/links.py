@@ -24,14 +24,16 @@ DEFAULTS: dict[str, Any] = {
     "quality": 3, "formats": [], "price": "", "status": "candidate", "rejected_reason": "", "found_at": "", "note": "",
 }
 KEY_ORDER = ("url", "link_kind", "release_scope", "release_title", "covers_isrcs", "source_type", "trust", "quality",
-             "formats", "price", "status", "rejected_reason", "found_at", "note")
+             "formats", "price", "status", "rejected_reason", "found_at", "note", "verification", "unverified_reason")
 # What `link amend` may and may not touch. The split is the whole design of the command:
 # `url` IS the identity a link is found and deduplicated by, `link_kind` follows from the
 # url (R30), `status`/`rejected_reason` belong to `add` and `reject` so that no status ever
 # changes without the state machine seeing it, and `found_at` records how the link was
-# found once and is not a fact that can be re-read later. Everything else is a claim about
-# the page that research can simply get wrong.
-IDENTITY_FIELDS = ("url", "link_kind", "status", "rejected_reason", "found_at")
+# found once and is not a fact that can be re-read later. `verification` and
+# `unverified_reason` (R32) record what `link add` saw at record time, and a later
+# amendment rewriting them would make that record say something that never happened.
+# Everything else is a claim about the page that research can simply get wrong.
+IDENTITY_FIELDS = ("url", "link_kind", "status", "rejected_reason", "found_at", "verification", "unverified_reason")
 AMENDABLE = ("release_scope", "release_title", "covers_isrcs", "source_type", "trust", "quality", "formats", "price", "note")
 # An error carrying this prefix is a well-formed request the tool DECLINES (§10 exit 8),
 # not a malformed one (exit 2). The distinction is the caller's to make and it must not be

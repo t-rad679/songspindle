@@ -7,6 +7,14 @@ moment it records the first candidate link; `reject` returns `sourced → missin
 once every link has been rejected. Both go through `state_machine.transition`
 for the guard, never decide the edge themselves.
 
+R32: before writing a candidate it has not seen before, `add` makes ONE request for the
+page (`tinkertune.pagefetch`) and judges it against the song with `core.storepage`. The
+verdict is stored on the link as `verification`. `ok` records; `wrong-release` and `dead`
+refuse (exit 8), and only the owner's `--override "<reason>"` lifts a `wrong-release`;
+every other verdict refuses unless `--unverified "<what was seen on the page>"` is given,
+which is stored as `unverified_reason` and shown to the owner. A direct file link gets one
+HEAD, stored and never gated. A link already recorded, or rejected on sight, is not fetched.
+
 `restore` is `reject`'s mirror (R29): it returns a rejected link to `candidate` and
 advances `missing → sourced` if it is the first candidate. It refuses anything a live
 hard rule still rejects, so a trust-1 source can never come back.
@@ -18,15 +26,17 @@ refuses any change that would newly trip a hard rule. See `core.links.amend_link
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 
 import typer
 
+from tinkertune import pagefetch
 from tinkertune.cli._context import open_session
 from tinkertune.cli._notes import resolve_song
 from tinkertune.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, restore_link, validate_link
 from tinkertune.core.plan import AmendLink, AppendLink, RejectLink, RestoreLink, SetStatus, describe_line
 from tinkertune.core.state_machine import ACTORS, IllegalTransition, transition as sm_transition
+from tinkertune.core.storepage import DEAD, OK, WRONG_RELEASE, evidence_of, head_verdict, verify_fetched
 from tinkertune.errors import RefusedError, UsageError
 
 link_app = typer.Typer(add_completion=False, no_args_is_help=True, help="where a song can be bought (§9.6)")
@@ -60,6 +70,42 @@ def _print_plan(s, plan) -> None:
         typer.echo(f"[dry-run] {describe_line(r)}")
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _verify(url: str, link: dict, record) -> tuple[dict, dict | None]:
+    """R32: one request, then the verdict. Returns `(verification, parsed page or None)`."""
+    if link["link_kind"] == "file":
+        f = pagefetch.head(url)
+        verdict, detail = head_verdict(f.status, f.content_type, f.error)
+        return {"verdict": verdict, "detail": detail, "checked_at": _now()}, None
+    f = pagefetch.get(url)
+    verdict, detail, page = verify_fetched(f.status, f.text, f.error, evidence_of(record.attributes),
+                                           str(link.get("release_title") or ""))
+    return {"verdict": verdict, "detail": detail, "checked_at": _now()}, page
+
+
+def _gate(verification: dict, *, link_kind: str, unverified: str | None, override: str | None) -> str | None:
+    """R32's table. Returns the `unverified_reason` to store, or None; raises `RefusedError`
+    for every row that refuses. `--override` is written into `verification` itself."""
+    verdict, detail = verification["verdict"], verification["detail"]
+    if link_kind == "file" or verdict == OK:
+        return None
+    if verdict == WRONG_RELEASE:
+        if override:
+            verification["override"] = override.strip()
+            return None
+        raise RefusedError(f"wrong-release: {detail}. This page sells something else; do not record it. "
+                           "Only the owner may record it anyway, with --override \"<reason>\".")
+    if verdict == DEAD:
+        raise RefusedError(f"dead: {detail}. There is nothing to record.")
+    if unverified:
+        return unverified.strip()
+    raise RefusedError(f"{verdict}: {detail}. link add could not verify this page (R32). Record it only with "
+                       "--unverified \"<what you saw on the page>\", or not at all.")
+
+
 @link_app.command("add")
 def add(
     ctx: typer.Context,
@@ -75,9 +121,16 @@ def add(
     covers_isrcs: str | None = typer.Option(None, "--covers-isrcs"),
     note_text: str | None = typer.Option(None, "--note"),
     found_at: str | None = typer.Option(None, "--found-at"),
+    unverified: str | None = typer.Option(None, "--unverified",
+                                          help="R32: record a page link add could not verify; say what you saw on the page"),
+    override: str | None = typer.Option(None, "--override",
+                                        help="R32, the OWNER's only: record a page that verifies as wrong-release, with the reason"),
     dry_run: bool = typer.Option(False, "--dry-run"),
 ) -> None:
     """Record a candidate download page. §10's hard rules may reject it on sight."""
+    for flag, value in (("--unverified", unverified), ("--override", override)):
+        if value is not None and not value.strip():
+            raise UsageError(f"{flag} needs a reason")
     s = open_session(ctx, writing=True)
     # Fix round 1, Finding 6: resolve/read/decide now run under the lock, not
     # before it, so nothing else can change the song's status or Links note
@@ -118,6 +171,17 @@ def add(
                 "If it was rejected in error, the owner can run `tinkertune link restore`."
             )
 
+        # R32: a candidate this note has never seen is checked against its page before it is
+        # written. A URL already recorded is not (it will write nothing), nor is a link the
+        # hard rules rejected on sight (it is kept so it is never re-proposed, not trusted).
+        verification = None
+        if not hits and link["status"] == "candidate":
+            verification, page = _verify(url, link, record)
+            if dry_run:
+                typer.echo(f"[dry-run] verification: {verification['verdict']} — {verification['detail']}")
+            reason = _gate(verification, link_kind=link["link_kind"], unverified=unverified, override=override)
+            link = classify({**link, "verification": verification, "unverified_reason": reason})
+
         plan = [AppendLink(ref, link)]
         will_transition = (not hits) and link["status"] == "candidate" and record.attributes.get("status") == "missing"
         if will_transition:
@@ -143,6 +207,14 @@ def add(
         typer.echo(f"{ref.identity}: link rejected — {link['rejected_reason']}")
     else:
         typer.echo(f"{ref.identity}: link recorded (candidate)")
+        if verification is not None:
+            typer.echo(f"{ref.identity}: verification {verification['verdict']} — {verification['detail']}")
+            if link.get("unverified_reason"):
+                typer.echo(f"{ref.identity}: recorded UNVERIFIED (R32) — {link['unverified_reason']}")
+            elif verification.get("override"):
+                typer.echo(f"{ref.identity}: recorded over a wrong-release verdict on the owner's --override — {verification['override']}")
+            elif unverified and link["link_kind"] == "page":
+                typer.echo(f"{ref.identity}: the page verified, so --unverified not needed and not stored")
 
     if len(report) > 1:
         status_result = report[1]

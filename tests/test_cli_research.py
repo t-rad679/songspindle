@@ -1,7 +1,7 @@
 import json
 import pytest
 from tinkertune.backends.fake import FakeBackend
-from tests.helpers import fake_project, run
+from tests.helpers import bandcamp_page, fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
 
@@ -98,7 +98,8 @@ def test_link_add_advances_and_rejects_by_rule(synced):
     b = _b(synced)
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
     args = ["link", "add", song.identity, "--url", "https://apashe.bandcamp.com/album/majesty", "--trust", "5", "--quality", "5",
-            "--release-scope", "album", "--source-type", "bandcamp", "--formats", "aiff,mp3", "--price", "$7", "--note", "Official."]
+            "--release-scope", "album", "--source-type", "bandcamp", "--formats", "aiff,mp3", "--price", "$7", "--note", "Official.",
+            "--unverified", "test: no page is fetched in tests"]
     code, out, err = run([*args, "--dry-run"], synced)
     assert code == 0 and "[dry-run]" in out and _b(synced).find("song", song.identity).attributes["status"] == "missing"
     code, out, err = run(args, synced)
@@ -117,7 +118,7 @@ def test_link_add_advances_and_rejects_by_rule(synced):
                           "--release-scope", "track", "--source-type", "other"], synced)
     assert code == 0 and "rejected" in out and "trust 1" in out
     code, out, err = run(["link", "add", song.identity, "--url", "https://x.example/flac", "--trust", "4", "--quality", "5",
-                          "--release-scope", "track", "--source-type", "other", "--formats", "flac"], synced)
+                          "--release-scope", "track", "--source-type", "other", "--formats", "flac", "--unverified", "test: no page is fetched in tests"], synced)
     assert code == 0 and "link recorded (candidate)" in out and "FLAC only" not in out
     idx = json.loads((synced / "state/index.json").read_text())
     assert idx["entries"][f"song:{song.identity}"]["status"] == "sourced"
@@ -127,7 +128,8 @@ def test_link_add_advances_and_rejects_by_rule(synced):
 def test_link_reject_returns_to_missing_and_refuses_unknown(synced):
     b = _b(synced)
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
-    run(["link", "add", song.identity, "--url", "https://a.example/p", "--trust", "4", "--quality", "4", "--release-scope", "track", "--source-type", "other"], synced)
+    run(["link", "add", song.identity, "--url", "https://a.example/p", "--trust", "4", "--quality", "4", "--release-scope", "track", "--source-type", "other",
+         "--unverified", "test: no page is fetched in tests"], synced)
     code, out, err = run(["link", "reject", song.identity, "--url", "https://nowhere.example/", "--reason", "x"], synced)
     assert code == 8
     code, out, err = run(["link", "reject", song.identity, "--url", "https://a.example/p", "--reason", "scam"], synced)
@@ -222,7 +224,7 @@ def test_link_reject_does_not_block_on_unrelated_link_status(synced):
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
     url = "https://a.example/p"
     run(["link", "add", song.identity, "--url", url, "--trust", "4", "--quality", "4",
-         "--release-scope", "track", "--source-type", "other"], synced)
+         "--release-scope", "track", "--source-type", "other", "--unverified", "test: no page is fetched in tests"], synced)
     after = _b(synced).find("song", song.identity)
     assert after.attributes["status"] == "sourced"
 
@@ -277,7 +279,7 @@ def _sourced(root):
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
     assert run(["link", "add", song.identity, "--url", "https://apashe.bandcamp.com/album/majesty", "--trust", "5",
                 "--quality", "5", "--release-scope", "album", "--source-type", "bandcamp", "--formats", "aiff,mp3",
-                "--price", "$4.99", "--note", "Official."], root)[0] == 0
+                "--price", "$4.99", "--note", "Official.", "--unverified", "test: no page is fetched in tests"], root)[0] == 0
     return song.identity
 
 
@@ -328,7 +330,7 @@ def test_link_restore_recovers_a_rejected_link_and_resources_the_song(synced):
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
     url = "https://a.example/p"
     run(["link", "add", song.identity, "--url", url, "--trust", "4", "--quality", "4",
-         "--release-scope", "track", "--source-type", "other"], synced)
+         "--release-scope", "track", "--source-type", "other", "--unverified", "test: no page is fetched in tests"], synced)
     assert run(["link", "reject", song.identity, "--url", url, "--reason", "wrong release"], synced)[0] == 0
     assert _b(synced).find("song", song.identity).attributes["status"] == "missing"
 
@@ -356,7 +358,7 @@ def test_link_restore_does_not_depend_on_the_songs_status(synced):
     sid = _sourced(synced)
     url = "https://apashe.bandcamp.com/album/majesty"
     run(["link", "add", sid, "--url", "https://b.example/other", "--trust", "4", "--quality", "4",
-         "--release-scope", "track", "--source-type", "other"], synced)
+         "--release-scope", "track", "--source-type", "other", "--unverified", "test: no page is fetched in tests"], synced)
     assert run(["link", "reject", sid, "--url", url, "--reason", "wrong release"], synced)[0] == 0
     assert _b(synced).find("song", sid).attributes["status"] == "sourced", "another candidate remains"
 
@@ -366,7 +368,8 @@ def test_link_restore_does_not_depend_on_the_songs_status(synced):
     assert links[url]["status"] == "candidate" and links[url]["rejected_reason"] == ""
 
 
-_ADD = ["--trust", "4", "--quality", "4", "--release-scope", "track", "--source-type", "other"]
+_ADD = ["--trust", "4", "--quality", "4", "--release-scope", "track", "--source-type", "other",
+        "--unverified", "test: no page is fetched in tests"]
 
 
 def test_link_add_of_a_rejected_url_is_refused_and_names_restore(synced):
@@ -415,3 +418,114 @@ def test_link_restore_dry_run_does_not_flip_a_used_link(synced):
     run(["link", "reject", song.identity, "--url", url, "--reason", "wrong"], synced)
     code, out, err = run(["link", "restore", song.identity, "--url", url, "--reason", "r", "--dry-run"], synced)
     assert code == 0 and "[dry-run]" in out
+
+
+# ── R32: link add verifies the page it records ──
+# The fixture's two "Overture (Remixes)" songs, both `missing`, and a third by other artists.
+APERTURE, ROCKETSHIP, HOLD_ON = "isrc:QZZ8A2432980", "isrc:QZZEB2531151", "isrc:USA2P2130496"
+OVERTURE_URL = "https://skysia.bandcamp.com/album/overture-remixes"
+OVERTURE = bandcamp_page("Skysia", "Overture (Remixes)",
+                         [("Aperture (Seeker Remix)", 223.295), ("Rocketship (Skysia Remix)", 198.428)])
+_PAGE = ["--trust", "5", "--quality", "5", "--release-scope", "album", "--source-type", "bandcamp",
+         "--formats", "aiff,mp3", "--price", "$7"]
+
+
+def _links(root, identity):
+    return _b(root).read_links(_b(root).find("song", identity)).links
+
+
+def test_link_add_records_a_page_that_verifies_and_stores_the_verdict(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)
+    assert code == 0 and "link recorded (candidate)" in out and "verification ok" in out, out + err
+    link = _links(synced, APERTURE)[0]
+    assert link["verification"]["verdict"] == "ok" and "tracklist" in link["verification"]["detail"]
+    assert link["verification"]["checked_at"][:4].isdigit() and "unverified_reason" not in link
+    assert store_pages.calls == [("GET", OVERTURE_URL)], "one GET and nothing more"
+    assert _b(synced).find("song", APERTURE).attributes["status"] == "sourced"
+
+
+def test_link_add_refuses_a_wrong_release_and_only_override_records_it(synced, store_pages):
+    url = "https://www.beatport.com/release/vital-signs-remixed/4187062"
+    store_pages.serve(url, bandcamp_page("Dj Nastypants", "Bass Mode Pop Punk", [("Akira", 200.0)]))
+    for extra in ([], ["--unverified", "it looked right"]):
+        code, out, err = run(["link", "add", APERTURE, "--url", url, *_PAGE, *extra], synced)
+        assert code == 8 and "wrong-release" in err and "Bass Mode Pop Punk" in err and "--override" in err, err
+        assert _links(synced, APERTURE) == [] and _b(synced).find("song", APERTURE).attributes["status"] == "missing"
+    code, out, err = run(["link", "add", APERTURE, "--url", url, *_PAGE, "--override", "owner checked: right page"], synced)
+    assert code == 0, err
+    v = _links(synced, APERTURE)[0]["verification"]
+    assert v["verdict"] == "wrong-release" and v["override"] == "owner checked: right page"
+
+
+def test_link_add_refuses_a_dead_page_whatever_the_flags(synced, store_pages):
+    url = "https://skysia.bandcamp.com/album/gone"
+    store_pages.serve(url, status=404)
+    code, out, err = run(["link", "add", APERTURE, "--url", url, *_PAGE, "--unverified", "saw it yesterday"], synced)
+    assert code == 8 and "dead" in err and _links(synced, APERTURE) == []
+
+
+def test_link_add_needs_unverified_for_a_page_it_cannot_check(synced, store_pages):
+    blocked = "https://www.junodownload.com/products/x/1-02/"           # never served: blocked
+    store_pages.serve("https://label.example/shop/overture", "<html>a shop page with no store data</html>")
+    store_pages.serve("https://skysia.bandcamp.com/album/overture", bandcamp_page("Skysia", "Overture", [("Something Else", 100.0)]))
+    for url, verdict in ((blocked, "blocked"), ("https://label.example/shop/overture", "unreadable"),
+                         ("https://skysia.bandcamp.com/album/overture", "suspect-release")):
+        code, out, err = run(["link", "add", APERTURE, "--url", url, *_PAGE], synced)
+        assert code == 8 and verdict in err and "--unverified" in err, (url, err)
+        code, out, err = run(["link", "add", APERTURE, "--url", url, *_PAGE, "--unverified", f"read {verdict} page in a browser"], synced)
+        assert code == 0 and "UNVERIFIED" in out, (url, err)
+        link = next(l for l in _links(synced, APERTURE) if l["url"] == url)
+        assert link["verification"]["verdict"] == verdict and link["unverified_reason"] == f"read {verdict} page in a browser"
+
+
+def test_link_add_ignores_unverified_on_a_page_that_verifies(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE, "--unverified", "just in case"], synced)
+    assert code == 0 and "--unverified not needed" in out
+    assert "unverified_reason" not in _links(synced, APERTURE)[0]
+
+
+def test_link_add_dry_run_fetches_prints_the_verdict_and_writes_nothing(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE, "--dry-run"], synced)
+    assert code == 0 and "[dry-run] verification: ok" in out, err
+    assert _links(synced, APERTURE) == [] and _b(synced).find("song", APERTURE).attributes["status"] == "missing"
+    code, out, err = run(["link", "add", APERTURE, "--url", "https://unserved.example/p", *_PAGE, "--dry-run"], synced)
+    assert code == 8 and "[dry-run] verification: blocked" in out, "a dry run refuses where the real run would"
+
+
+def test_links_that_skip_the_check_make_no_page_request(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    assert run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)[0] == 0
+    store_pages.calls.clear()
+    code, out, _ = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)
+    assert code == 0 and "already recorded" in out and store_pages.calls == [], "an already-recorded link is not fetched"
+    code, out, _ = run(["link", "add", APERTURE, "--url", "https://scam.example/p", "--trust", "1", "--quality", "4",
+                        "--release-scope", "track", "--source-type", "other"], synced)
+    assert code == 0 and "rejected" in out and store_pages.calls == [], "rejected on sight: no fetch"
+    assert run(["link", "reject", APERTURE, "--url", OVERTURE_URL, "--reason", "test"], synced)[0] == 0
+    store_pages.calls.clear()
+    assert run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)[0] == 8
+    assert store_pages.calls == [], "a rejected URL is refused before any fetch"
+
+
+def test_a_direct_file_link_gets_one_head_and_no_gate(synced, store_pages):
+    url = "https://skysia.example/aperture.wav"
+    code, out, err = run(["link", "add", APERTURE, "--url", url, "--trust", "4", "--quality", "5",
+                          "--release-scope", "track", "--source-type", "artist_site"], synced)
+    assert code == 0 and "link recorded (candidate)" in out, err
+    assert store_pages.calls == [("HEAD", url)]
+    link = _links(synced, APERTURE)[0]
+    assert link["link_kind"] == "file" and link["verification"]["verdict"] == "blocked" and "unverified_reason" not in link
+    served = "https://skysia.example/rocketship.wav"
+    store_pages.serve(served, status=200, content_type="audio/wav")
+    assert run(["link", "add", ROCKETSHIP, "--url", served, "--trust", "4", "--quality", "5",
+                "--release-scope", "track", "--source-type", "artist_site"], synced)[0] == 0
+    assert _links(synced, ROCKETSHIP)[0]["verification"]["verdict"] == "reachable"
+
+
+def test_an_empty_unverified_or_override_reason_is_a_usage_error(synced):
+    for flag in ("--unverified", "--override"):
+        code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE, flag, "  "], synced)
+        assert code == 2, (flag, err)

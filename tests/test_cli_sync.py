@@ -391,7 +391,7 @@ def test_sync_puts_a_sourced_song_on_the_sources_dashboard(project):
     song = next(s for s in b.list("song") if s.attributes.get("status") == "missing")
     code, out, err = run(["link", "add", song.identity, "--url", "https://apashe.bandcamp.com/album/majesty", "--trust", "5", "--quality", "5",
                           "--release-scope", "album", "--release-title", "Majesty", "--source-type", "bandcamp", "--formats", "aiff,mp3", "--price", "$7",
-                          "--note", "exact duration match"], project)
+                          "--note", "exact duration match", "--unverified", "test: no page is fetched in tests"], project)
     assert code == 0, err
     assert run(["sync"], project)[0] == 0
     b = _backend(project)

@@ -192,3 +192,11 @@ def test_apply_restore_over_a_links_list():
 
     _, _, missing = apply_restore(links, "https://nowhere.example/x", actor="owner", reason="r", today="2026-11-10")
     assert missing == "no link with url https://nowhere.example/x"
+
+
+def test_the_r32_keys_are_identity_fields_and_never_amended():
+    from tinkertune.core.links import IDENTITY_FIELDS
+    assert KEY_ORDER[-2:] == ("verification", "unverified_reason")
+    assert {"verification", "unverified_reason"} <= set(IDENTITY_FIELDS)
+    _, _, errs = amend_link(good(), {"verification": {"verdict": "ok"}}, actor="owner", reason="r", today="2026-12-04")
+    assert errs and "identifies the link" in errs[0]
