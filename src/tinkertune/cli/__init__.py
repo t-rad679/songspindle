@@ -97,3 +97,5 @@ from tinkertune.cli.prune import prune_app as _prune_app   # noqa: E402
 app.add_typer(_prune_app, name="prune")
 from tinkertune.cli.reidentify import reidentify_app as _reidentify_app   # noqa: E402
 app.add_typer(_reidentify_app, name="reidentify")
+from tinkertune.cli.prefs import prefs_app as _prefs_app   # noqa: E402
+app.add_typer(_prefs_app, name="prefs")
