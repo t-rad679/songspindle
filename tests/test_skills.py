@@ -35,3 +35,17 @@ def test_plugin_manifest_names_the_new_skills():
     import json
     desc = json.loads((SKILLS.parent / ".claude-plugin" / "plugin.json").read_text())["description"]
     assert "crates" in desc and "prune" in desc
+
+
+def test_research_skill_carries_r32():
+    text = _skill("research")
+    for needle in ("--unverified", "--override", "owner's only", "R32", "tools/link_audit.py", "--covers-isrcs",
+                   "Zero is an acceptable answer", "isrc:       <isrc, or none>", "a ceiling, not a quota", "LEADS",
+                   "## Default preferences", "### Page access", "RESEARCH.md", "leads only, never evidence"):
+        assert needle in text, needle
+    assert re.search(r"\bgrep\b", text, re.I) is None, "D1: verification is a structured read or nothing"
+    assert "--price unknown" not in text, "D7: a page seen only in a search listing is never recorded"
+    assert "record the link anyway" not in text, "D7: unsure means don't record, or --unverified"
+    prefs = text.split("## Default preferences", 1)[1]
+    assert prefs.index("store's API") < prefs.index("raw page fetch") < prefs.index("A browser, read-only") < prefs.index("WebFetch"), \
+        "D9's default order"

@@ -1,6 +1,6 @@
 ---
 name: research
-description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of subagents on the controller's own model, each finding up to three sources per track, and verifies what they report. Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
+description: Find legitimate download sources for the highest-priority tracks the owner loves but cannot yet play, rate each source for trust and quality, prefer album/EP releases that clear several queued tracks at once, and record everything on the song notes. Fans the per-track searching out to a wave of subagents on the controller's own model, each finding at most three sources per track (zero is an acceptable answer), and verifies what they report through link add's own page check (R32). Use when the owner asks to research sources, work the queue, or find where to buy tracks. The only TinkerTune skill that exercises judgement. Downloads nothing unless the owner says yes to a direct file link it found.
 ---
 
 # tinkertune:research
@@ -33,8 +33,9 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 - **exit 6** — Trilium unreachable or too old. Say so and stop.
 - **exit 7** — a feature this run needs is unsupported. Quote the feature and capability
   named; ask whether to set up Trilium or Obsidian; never work around it.
-- **exit 8** — a transition or link add was refused (illegal state edge, or a rejected link
-  being re-proposed). Read the message; it names the rule that was broken.
+- **exit 8** — a transition or link add was refused (illegal state edge, a rejected link
+  being re-proposed, or a page `link add` could not verify — R32). Read the message; it
+  names the rule that was broken, and for R32 the verdict and what the page actually sells.
 
 ## Hard rules (the link rules are enforced by `tinkertune link add`/`restore`; break none of them by editing a Links note by hand)
 
@@ -64,6 +65,27 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
    transition for a direct file link the owner said yes to (§Direct file links).
 6. **Never invent a URL.** A plausible slug is not a source. Every recorded link is one whose
    page was actually read. Slug-guessing against an artist's Bandcamp wastes a wave on 404s.
+   A page you could not read yourself — a 403, a bot challenge, a search listing, a WebFetch
+   summary — is a lead for your report, never a link.
+7. **`link add` verifies the page it records (R32).** Before writing a new candidate page it
+   fetches the URL once and reads it with the same parser `tools/link_audit.py` uses
+   (Bandcamp, including custom domains, and Beatport when it answers). The verdict is stored
+   on the link:
+   - `ok` — recorded.
+   - `wrong-release` — refused (exit 8); the message names what the page actually sells. Do
+     not record it. `--override "<reason>"` records it anyway, and it is **the owner's only**:
+     never pass it yourself, not even when you are sure the parser is wrong. Report it.
+   - `dead` (404/410) — refused. There is nothing to record.
+   - `blocked`, `unreadable`, `uncheckable`, `suspect-release` — refused unless you pass
+     `--unverified "<what you saw on the page>"`: the release title, the track's position,
+     its duration and the price, as the page showed them. The link is then flagged to the
+     owner, who confirms it by eye. If you did not see the page itself, do not record it.
+   A direct file link is not checked against anything; `link add` sends one `HEAD` and
+   stores the answer.
+8. **Summaries and snippets are leads, never evidence.** A WebFetch summary is a model's
+   account of a page, not the page; a search-result snippet is the store's advertising.
+   Never record a link on their word. This is a hard rule. The *order* in which you read
+   pages is a preference (§Default preferences); this rule is not.
 
 ## Procedure
 
@@ -76,11 +98,18 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 3. **Dispatch a wave** of researchers, one per track — see §Fan-out for the model, the wave
    size and the prompt. Record nothing yourself yet.
 4. **Verify every reported link before trusting it** (§Verification). A subagent's report is
-   model output, not evidence.
-5. **Sweep the bundles the wave surfaced.** For each album/compilation any agent found, pull
-   its tracklist and check every title against the queue — a comp that was found for one track
-   routinely carries two or three more. This is the single highest-yield step in the skill and
-   no per-track agent can do it, because none of them can see the whole queue.
+   model output, not evidence; the verdict `link add` stored, and `tools/link_audit.py`, are.
+5. **Sweep the bundles the wave surfaced.** For each album/compilation any agent found, name
+   the queued songs that might be on it and let the tool decide: record the release on one of
+   them with `--covers-isrcs` naming the others
+   (`tinkertune link add <identity> --url <release> … --covers-isrcs ISRC1,ISRC2`). `link add`
+   checks every covered ISRC against the page and refuses the whole add, naming the song, if
+   any one is not on it; drop that ISRC and run it again. Never decide coverage by matching
+   titles yourself, and never claim it with `link amend --covers-isrcs`, which checks nothing.
+   A page that is not `ok` cannot claim coverage: record it on each song separately, each with
+   its own `--unverified`. A comp found for one track routinely carries two or three more.
+   This is the single highest-yield step in the skill and no per-track agent can do it,
+   because none of them can see the whole queue.
 6. `tinkertune queue --release` when the batch is done (leases also expire on their own after
    an hour).
 7. **Re-render the notes — run the sync yourself, do not just suggest it.**
@@ -96,7 +125,7 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
    any doubt about version identity. Mention the sync that was run: notes updated, and any
    status that advanced to `sourced`. Say which wave size and model you used, so the owner can
    compare runs. If the wave turned up any direct file links, list them here and ask about
-   them (§Direct file links).
+   them (§Direct file links). List every link recorded with --unverified — URL, verdict and the agent's reason — so the owner can confirm each one by eye.
 
 ## Fan-out
 
@@ -111,7 +140,7 @@ owner may want varied between runs:
 |---|---|---|
 | Wave size | 5 | Bigger waves finish sooner but spend tokens on tracks a bundle would have cleared for free — step 5 can make later tracks moot. |
 | Model | Same as the controller | Only if the owner asks to trial a cheaper one; say which in the report. |
-| Sources per track | 3 | Fewer finishes sooner; more rarely finds anything the first three did not. |
+| Sources per track | up to 3 — a ceiling, not a quota | Fewer finishes sooner; more rarely finds anything the first three did not. Zero is an acceptable answer. |
 | Tracks per agent | 1 | 2–3 same-label tracks in one agent shares its page reads and its bundle reasoning, at the cost of durability if it stalls. |
 
 Agents **write** (`link add` is theirs to run) but never `sync`, `fetch`, `crates apply`, or
@@ -125,9 +154,10 @@ skill loaded) and the `TRACK` block, which you fill from the queue JSON. Everyth
 the same for every agent in every wave.
 
 ```
-You are researching ONE track for a DJ library's acquisition queue. Find up to THREE
-legitimate sources the owner can buy or free-download it from, assess each, and record each.
-You never buy anything and you never download audio.
+You are researching ONE track for a DJ library's acquisition queue. Find AT MOST three
+legitimate sources the owner can buy or free-download it from, assess each, and record
+each one `link add` accepts. Zero is an acceptable answer: a track with no source you
+could verify is reported, not padded out. You never buy anything and you never download audio.
 
 Read <SKILL_DIR>/SKILL.md first — its "Hard rules" section is authoritative and binds you.
 The rules that most often get broken, restated so you are safe even if that read fails:
@@ -141,11 +171,18 @@ The rules that most often get broken, restated so you are safe even if that read
   - `tinkertune link add` is the ONLY command you may run that writes (never `link restore`; report a wrongly rejected link to the owner instead). Never run sync,
     fetch, crates apply, or transition. Never set status by hand - link add advances
     missing -> sourced itself.
+  - `link add` checks the page itself (R32). If it refuses with exit 8, read the verdict:
+    wrong-release and dead mean do not record it. Any other verdict means record it only
+    with --unverified "<what you saw on the page>", and only if you saw the page yourself.
+    NEVER pass --override; it is the owner's only.
+  - A WebFetch summary or a search-result snippet is a lead, never evidence. Never record
+    a link on its word.
   - If a tinkertune command exits 5, the library is locked: report it and stop. Never
     unlock --force.
 
 TRACK
   identity:   <songIdentity, e.g. isrc:QZZEB2420593>
+  isrc:       <isrc, or none>
   artist:     <artist>
   title:      <title>
   album:      <albumName from the queue JSON, or unknown>
@@ -154,11 +191,13 @@ TRACK
   released:   <releaseDate>
   existing links (do not re-propose): <rejected URLs and domains, or "none">
 
-HOW TO SEARCH, in this order. Do not stop at the first verified source: keep going down
-the list until you have recorded THREE verified links for this track, or have worked
-through every step. Every link you record counts toward the three, a release page and a
+HOW TO SEARCH, in this order. Up to three is a ceiling, not a quota: stop when the next
+candidate would be weaker than what you have, and record nothing rather than something
+you are unsure of. Every link you record counts toward the three, a release page and a
 track page included. Three different stores are worth more to the owner than three pages
-on one, so once a store has given you a link, look elsewhere before taking a second from it.
+on one, so once a store has given you a link, look elsewhere before taking a second from
+it. Read each page the way <SKILL_DIR>/SKILL.md's "Default preferences" -> "Page access"
+says, best route first.
 
 1. Bandcamp's JSON search API. Do this FIRST - it indexes all of Bandcamp, including
    compilation placements that an artist's own page does not list, and it needs no browser
@@ -175,9 +214,9 @@ on one, so once a store has given you a link, look elsewhere before taking a sec
    artist's name. ZERO hits across several phrasings is strong evidence the track is not on
    Bandcamp at all - much stronger than a failed web search - so say so and move on.
 2. The artist's and the label's own Bandcamp `/music` page, for a release the API ranked low.
-3. Beatport / Juno / Bleep. Beatport returns HTTP 403 to automated fetches; if you can only
-   see its search listing, record it with --price unknown, a conservative --quality 4, and
-   say in --note exactly what you could not verify.
+3. Beatport / Juno / Bleep. These often answer a script with 403 or a bot challenge. A
+   page you could not read is not recorded: list it under LEADS in your report with what
+   you could see of it. A search listing is never the page.
 4. A label store, then a free-download gate (Hypeddit/Toneten), then SoundCloud free DL.
    A SoundCloud page's embedded `purchase_url` often points straight at the real store page.
 
@@ -189,6 +228,7 @@ page embeds a JSON blob in the `data-tralbum` attribute. HTML-unescape it and pa
   - current.minimum_price + current.currency -> the price ("$N or more" when name-your-price)
   - trackinfo[].duration -> SECONDS as a float
   - trackinfo[].title, album_release_date, and the <title> tag -> artist/title/label
+  - trackinfo[].artist -> that track's own performer, set on compilations
 Bandcamp offers AIFF, WAV, FLAC and MP3 320 on every paid digital release, so a Bandcamp
 page is `--formats aiff,wav,mp3,flac` and `--quality 5`.
 
@@ -207,10 +247,13 @@ FLAC counts as lossless because import converts it to AIFF (R29). A store offeri
 `mp3,flac` is a 5, not a 4.
 
 CONFIRM IT IS THE SAME RECORDING. DJ queues are full of remix/original and VIP/edit
-collisions. The decisive check is duration: compare the page's duration in seconds against
-this track's durationMs. An exact match (180.857s vs 180857ms) is definitive - say so in
---note. Release dates may differ by a day across regions; that alone is not a mismatch. If
-you remain unsure, record the link anyway and state the doubt plainly in --note.
+collisions. An ISRC printed on the page (Beatport shows one per track) that equals the
+TRACK block's isrc is decisive. Otherwise the decisive check is duration: compare the
+page's duration in seconds against this track's durationMs. An exact match (180.857s vs
+180857ms) is definitive - say so in --note. Release dates may differ by a day across
+regions; that alone is not a mismatch. If you remain unsure, do not record it - or, if
+`link add` could not check the page either, record it with --unverified saying exactly
+what you saw and what you doubt. Unsure never means a confident --note.
 Beware same-name artists: more than one Bandcamp account can carry an artist's name while
 belonging to an entirely different musician. Check that the account's other releases fit
 before trusting it.
@@ -266,56 +309,60 @@ RECORD IT:
     --price "$1.50 USD or more (name-your-price)" \
     --note "<why this source, the identity evidence, and any doubt>" \
     --found-at "<how you found it>"
+link add then fetches the page and checks it (R32); --dry-run shows its verdict without
+writing. If it exits 8, the message names the verdict:
+  wrong-release, dead        do not record it; say so in your report
+  blocked, unreadable,       record it only if you read the page yourself, adding
+  uncheckable,                 --unverified "<release title, track position, duration
+  suspect-release              and price as the page showed them>"
 Add --covers-isrcs ISRC1,ISRC2 on a release page that clears more than one queued track.
-Use --dry-run first if anything is doubtful.
+link add checks each one against the page and refuses the whole add if any is missing.
+An --unverified page cannot claim coverage.
 
 IF NOTHING LEGITIMATE EXISTS: leave the track `missing`. Do NOT transition it to
 `unavailable` - that is the owner's call. Record the best rejected evidence if there is any
 (a scam page with --trust 1) so the dead end is remembered.
 
 REPORT BACK: for the track - found or not; the URL(s) recorded; price; formats; trust and
-quality with one line of reasoning; the identity evidence (the duration comparison); any
-release tracklist you saw; any DIRECT FILES (URL, format, and what page it was on); and
-every dead end you ruled out, with the reason. Be explicit
-about anything you could not verify. Do not dispatch subagents of your own.
+quality with one line of reasoning; the identity evidence (the verdict link add stored,
+and the ISRC or duration comparison); any release tracklist you saw; every link you
+recorded --unverified, with the reason; any LEADS (pages you could not read, and what you
+saw of them); any DIRECT FILES (URL, format, and what page it was on); and every dead end
+you ruled out, with the reason. Be explicit about anything you could not verify. Do not
+dispatch subagents of your own.
 ```
 
 ## Verification
 
-A subagent's report is model output, not evidence, and it carries no authority. Before the
-sweep in step 5, check every URL a wave recorded — it costs one request each:
+A subagent's report is model output, not evidence. The evidence is what `link add` stored
+when it recorded the link (R32), and what `tools/link_audit.py` finds when it reads the
+pages again. Before the sweep in step 5:
 
-```
-curl -sS -o /tmp/p.html -w 'HTTP %{http_code} final=%{url_effective}\n' -L \
-  -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' '<url>'
-grep -ciF '<the queued track title>' /tmp/p.html      # 0 means this page does not sell it
-grep -o '<title>[^<]*</title>' /tmp/p.html
-grep -o 'minimum_price[^,]*' /tmp/p.html
-```
+1. For each song the wave touched, run `tinkertune link list <identity>` and read each new
+   link's `verification`: `verdict`, `detail`, `checked_at`. An `ok` was read by the parser
+   and matched against the song's title, artists, ISRC and duration. Anything else carries an
+   `unverified_reason`, which is the agent's own account of the page.
+2. Run `.venv/bin/python tools/link_audit.py --library <id>` over the wave. It reads every
+   candidate page again and reports two columns, release and price, so a price it cannot
+   read never hides a release verdict. It prints the `link amend` or `link reject` command
+   for each finding.
+3. List every unverified link for the owner — URL, verdict and the agent's reason — and ask
+   them to confirm each by eye. Do not confirm one yourself by reading the page some other
+   way: what a browser or a summary showed you is still unverified.
 
-Confirm four things: the page returns 200; **the queued track's title appears on it in the
-correct place**; the recorded `--release-title` is the release the page actually offers;
-and the price matches what was recorded.
+`link add` and `link_audit` read Bandcamp (custom domains included) and Beatport only. Every
+other store comes back `unreadable` or `blocked`, which is the tool's limit and not a verdict
+about the store. Those links stay unverified until the owner has looked.
 
-**The first grep is the one that decides**, and the `<title>` is the weakest of the four. On a
-JavaScript store there may not be a usable title at all — every Beatport page returns
-`<title>Play</title>` — while the tracklist still greps cleanly, because the data the page
-renders from is embedded in it. Measured against the owner's 16 Beatport links, the title check
-was useless on all 16 and the tracklist grep separated the 4 correct links from the 12 wrong
-ones with no ambiguity. A track page has no tracklist; there, grep for the artist instead.
-
-`.venv/bin/python tools/link_audit.py --library <id>` does all of this in bulk, and is worth
-running over a wave before the greps rather than after. It fetches each page once and asks it
-both questions — is this the release the link claims, and is the price right — then prints the
-`link amend` or `link reject` command for each finding. It reads Bandcamp and Beatport only;
-other stores come back `unreadable`, which is the tool's own limit and not a verdict about them,
-and those still need the greps.
-
-Read its three loud verdicts differently, because their false-positive rates are nothing alike:
+Read the verdicts differently, because their false-positive rates are nothing alike:
 
 - `wrong-release` — the page is by a different artist, or sells a different version of the same
   track. Fourteen of these in the owner's library and every one was real. Reject.
-- `suspect-release` — the title is not on the page but the artist matches. **Usually innocent:**
+- `dead` — 404 or 410: the page is gone. Reject.
+- `blocked` — 401/403/429/503, a bot challenge, or a network error. Not a finding about the
+  page, so no command is printed. TinkerTune does not try to get round a store's bot blocking.
+- `suspect-release` — the title is not on the page but the artist matches, or the title
+  matches at a different length (radio edit vs extended?). **Usually innocent:**
   all five in the owner's library were good links whose store spelled the title differently
   ("Spirits of The Wild" for "Spirit of the Wild", "No Picture (Single)" for "No Picture",
   "Depths w/ Peace Sine" for "Depths"). The tool prints no command for these on purpose. Open
@@ -344,20 +391,20 @@ recorded were pages for completely unrelated releases that merely shared a remix
 one was a different label's single, one a different artist's record entirely. Both carried a
 confident `--note` asserting a release and a label that were not on the page. All three links
 on that store shared the *same* note sentence, which is what gave them away: **a note that
-would fit several pages is a note written from the search results, not from the page.** Grep
-the recorded notes for duplicates across different URLs before trusting a batch.
+would fit several pages is a note written from the search results, not from the page.** Compare
+the recorded notes across different URLs before trusting a batch.
 
 **A redirect loop is not a dead page.** A label on a custom domain can 301/303 ping-pong with
 its `*.bandcamp.com` origin. Try the request from the other side (the custom domain if the
-agent tried bandcamp.com, or the reverse); it often resolves once. Read the payload when it
-does and record the price and duration from that read, with the loop noted in `--note` and
-the alternate URL for the owner to try.
+agent tried bandcamp.com, or the reverse); it often resolves once. Record the URL that resolved;
+`link add` reads it itself. If neither side resolves for a script, it comes back `blocked`,
+and the link is recorded with `--unverified` or not at all.
 
 ## The per-track method, for when you do it yourself
 
 A leftover track, or one a wave failed, follows exactly the dispatch prompt above: existing
 links first, then the Bandcamp JSON API, then artist/label pages, then the stores; confirm the
-recording by duration; rate trust and quality separately; record both the release and the
+recording by ISRC or duration, and let `link add` check the page; rate trust and quality separately; record both the release and the
 track page when both exist; and if nothing legitimate exists, leave it `missing` and tell the
 owner it may belong in `unavailable` — that transition needs their own `--status-note` and a
 `--recheck-after` date:
@@ -372,9 +419,11 @@ promo zip. Record them with `link add` like any other source; the link is stored
 posted the file: an artist's or label's own download is as good as their store page, an
 unknown file host is not. Put the page you found it on in `--found-at`.
 
-Verifying one is a little different, since there is no page to grep: send a `HEAD`
-request (`curl -sIL`) and check that it answers 200 with an audio or zip content type, and
-grep the page it was found on for the track's title. Do not fetch the body.
+`link add` does not check a file against a tracklist, because a file has none. It sends one
+`HEAD` request, stores the status and content type it got back under `verification`
+(`reachable`, `dead` or `blocked`), and records the link whatever the answer: the owner
+decides whether to download it. Do not fetch the body. Read the page you found it on
+yourself, to confirm the file is the track.
 
 In the end-of-wave report, list each file link with its URL, format, size if known, and
 the page it was found on, and ask the owner whether they would like you to download it and
@@ -392,6 +441,29 @@ If they say yes, for each file they named:
    owner's confirmation, the beets import and the move to `imported`.
 
 If they say no, or do not answer, leave the files alone.
+
+## Default preferences
+
+These are defaults, not hard rules. A library's own `RESEARCH.md` may override them; how it
+is found, read and applied is defined in
+`docs/superpowers/specs/2026-12-04-research-preferences-design.md`, not here. No preference
+changes what counts as verified: only `link add`'s own fetch verifies a page (R32), and the
+hard rules above bind whatever a preference says.
+
+### Page access
+
+How to read a page, best route first (R32 D9):
+
+1. **The store's API**, where one exists — for example the Bandcamp search API in the
+   dispatch prompt.
+2. **A raw page fetch with a structured parse** — `curl` with a browser User-Agent, then the
+   page's embedded data (`data-tralbum` on Bandcamp, `__NEXT_DATA__` on Beatport). This is the
+   only route `link add` counts as verified, because it is the route `link add` takes itself.
+3. **A browser, read-only**, for a page that blocks scripts. Never log in, buy, solve a
+   challenge or download. A link recorded from what the browser showed is recorded with
+   `--unverified`, quoting what was seen.
+4. **WebFetch summaries and search-result snippets: leads only, never evidence.** A link is
+   never recorded on their word. This item is also hard rule 8, and no preference changes it.
 
 ## Things to say, things not to say
 
