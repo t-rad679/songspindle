@@ -225,3 +225,13 @@ def test_a_foreign_bundle_reports_no_cost_per_track_but_keeps_its_currency():
     assert b["price_currency"] == "JPY" and b["price_value"] is None
     assert b["cost_per_track"] is None, "dividing an unconvertible figure by two tracks is still unconvertible"
     assert b["price"] == "¥1650 album / ¥220 track"
+
+
+def test_an_unverified_link_carries_its_reason_to_the_row_and_the_bundle():
+    songs = [_song("isrc:A", "nA", "Apashe", "Majesty", "A", 90, isrc="A")]
+    links = {"isrc:A": [_link(ALBUM_URL, "album", "Majesty", "$13", unverified_reason="read in a browser")]}
+    m = sources_model(songs, [], links)
+    assert m["rows"][0]["top"]["unverified"] == "read in a browser"
+    assert m["bundles"][0]["unverified"] == "read in a browser"
+    plain = sources_model(songs, [], {"isrc:A": [_link(ALBUM_URL, "album", "Majesty", "$13")]})
+    assert plain["rows"][0]["top"]["unverified"] == "", "always a string, so the widget never renders undefined"

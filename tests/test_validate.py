@@ -304,3 +304,15 @@ def test_hand_edit_to_sourced_with_no_candidate_breaks_the_invariant(synced):
 def test_hand_edit_to_sourced_with_no_links_note_breaks_the_invariant(synced):
     found = _hand_edit_to_sourced(synced, None)
     assert [c for c, _ in found if c == "state-invariant"]
+
+
+def test_a_malformed_verification_is_a_link_finding(synced):
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    link = {"url": "https://a.example/p", "link_kind": "page", "status": "candidate", "trust": 4, "quality": 4, "formats": [],
+            "price": "", "release_scope": "track", "source_type": "other", "found_at": "2026-12-04",
+            "verification": {"verdict": "probably", "detail": "", "checked_at": "2026-12-04T10:00:00+00:00"}}
+    b.notes[song.system_children["Links"]].content = json.dumps({"links": [link]})
+    b._save()
+    code, checks, out = _checks(synced)
+    assert code == 4 and "link-malformed" in checks and "probably" in out

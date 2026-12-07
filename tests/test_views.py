@@ -194,6 +194,7 @@ def test_sources_script_is_a_shipped_file_that_touches_only_the_container_api():
     # docs/superpowers/spikes/sources_js_check.py, which needs node.
     assert "BASE_CURRENCY" in text and "foreignOf" in text, "a price in another currency is marked, never summed (§5.1)"
     assert "tt-page-size" in text and "tt-page-next" in text, "the bundles table pages (§5.5)"
+    assert "unverifiedTag" in text and "tt-unverified" in text, "R32 D8: the owner sees which links are unverified"
 
 
 def _fresh():

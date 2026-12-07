@@ -76,7 +76,9 @@ def sources_table(links: list[dict[str, Any]]) -> str:
         out.append("<table><thead><tr><th></th><th>buy from</th><th>scope</th><th>price</th><th>formats</th><th>trust</th><th>quality</th></tr></thead><tbody>")
         for i, l in enumerate(cands, start=1):
             label = l.get("release_title") or l.get("source_type") or l.get("url")
-            out.append(f"<tr><td>{'<b>1</b>' if i == 1 else i}</td><td><a href=\"{_e(l.get('url'))}\">{_e(label)}</a></td>"
+            reason = str(l.get("unverified_reason") or "").strip()
+            flag = f"<br><small>unverified: {_e(reason)}</small>" if reason else ""          # R32 D8
+            out.append(f"<tr><td>{'<b>1</b>' if i == 1 else i}</td><td><a href=\"{_e(l.get('url'))}\">{_e(label)}</a>{flag}</td>"
                        f"<td>{_e(l.get('release_scope'))} · {_e(l.get('source_type'))}</td><td>{_e(l.get('price'))}</td>"
                        f"<td>{_e(' '.join(l.get('formats') or []))}</td><td>{_e(l.get('trust'))}</td><td>{_e(l.get('quality'))}</td></tr>")
         out.append("</tbody></table>")

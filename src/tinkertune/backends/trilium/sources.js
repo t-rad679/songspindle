@@ -67,11 +67,17 @@
     var t = String(u == null ? "" : u).trim();
     return /^https?:\/\//i.test(t) ? t : "";
   }
+  // R32 D8: a link `link add` could not verify carries the agent's own account of the page,
+  // and the owner confirms it by eye. Order is unchanged; this only marks it.
+  function unverifiedTag(link) {
+    return link.unverified ? ' <small class="tt-unverified" title="link add could not verify this page (R32)">unverified: ' +
+      esc(link.unverified) + "</small>" : "";
+  }
   function extLink(link, text) {
     var label = text || link.title || link.source_type || link.url;
     var href = safeUrl(link.url);
-    if (!href) return esc(label) + ' <small>(not a web link: ' + esc(link.url) + ")</small>";
-    return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + "</a>";
+    if (!href) return esc(label) + ' <small>(not a web link: ' + esc(link.url) + ")</small>" + unverifiedTag(link);
+    return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(label) + "</a>" + unverifiedTag(link);
   }
   function copyBtn(text, label) { return '<button type="button" class="tt-copy" data-copy="' + esc(text) + '">' + esc(label || "copy") + "</button>"; }
   function priceCell(link) {

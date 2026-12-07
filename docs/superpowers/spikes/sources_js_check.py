@@ -60,7 +60,8 @@ def models() -> dict[str, dict]:
     full_links = {
         "isrc:A": [link(ALBUM_URL, "album", "Majesty", "$13", covers_isrcs=["A", "B", "Z"], note="exact duration match")],
         "isrc:B": [link(ALBUM_URL + "/?utm_source=x", "album", "Majesty (Deluxe)", "$13")],
-        "isrc:C": [link("https://clozee.bandcamp.com/track/evasion", "track", "Evasion", "$1.50 USD or more (name-your-price)"),
+        "isrc:C": [link("https://clozee.bandcamp.com/track/evasion", "track", "Evasion", "$1.50 USD or more (name-your-price)",
+                        unverified_reason="read in a browser: $1.50 NYP, 3:12"),
                    link("https://scam.example/evasion.mp3", "track", "", "", status="rejected", rejected_reason="direct file link")],
         "isrc:D": [link("https://tsuruda.bandcamp.com/track/bump", "track", "Bump", "$0 or more (name-your-price)")],
         "isrc:H": [link(ALBUM_URL, "album", "Majesty", "$13"), link("https://label.bandcamp.com/track/insane", "track", "Insane", "$2")],
@@ -70,7 +71,7 @@ def models() -> dict[str, dict]:
         "full": sources_model(full_songs, albums, full_links),
         "empty": sources_model([], [], {}),
         "injection": sources_model([song("isrc:E", "nE", evil, evil, "A", 90, isrc="E")], [],
-                                   {"isrc:E": [link("https://x.example/e?q=" + evil, "track", evil, "$1", note=evil)]}),
+                                   {"isrc:E": [link("https://x.example/e?q=" + evil, "track", evil, "$1", note=evil, unverified_reason=evil)]}),
         "hostile_url": sources_model([song("isrc:J", "nJ", "J", "J", "A", 90, isrc="J")], [],
                                      {"isrc:J": [link("javascript:alert(document.cookie)", "track", "J", "$1")]}),
         "malformed": sources_model([song("isrc:X", "nX", "x", "x", "Z", None, isrc="X")], [],

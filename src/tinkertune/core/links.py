@@ -6,6 +6,7 @@ never rediscovered) rather than discarded.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -39,6 +40,22 @@ AMENDABLE = ("release_scope", "release_title", "covers_isrcs", "source_type", "t
 # not a malformed one (exit 2). The distinction is the caller's to make and it must not be
 # made by reading the prose, so it is marked.
 REFUSAL = "refused: "
+
+# R32: the verdicts `link add` stores in `verification`. Literal here rather than imported:
+# core/storepage.py reaches this module through core/sources.py, so importing it back would
+# be a cycle. tests/test_links.py pins the two lists together.
+VERIFICATION_VERDICTS = ("ok", "wrong-release", "suspect-release", "dead", "blocked", "unreadable", "uncheckable", "reachable")
+_VERIFICATION_KEYS = ("verdict", "detail", "checked_at", "override")
+
+
+def _is_timestamp(value: Any) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def normalize_url(url: str) -> str:
@@ -249,6 +266,31 @@ def validate_link(link: dict[str, Any]) -> list[str]:
         errs.append("link formats must be a list")
     if link.get("status") == "rejected" and not link.get("rejected_reason"):
         errs.append("rejected link needs rejected_reason")
+    # R32. Both keys are optional: a link recorded before R32 has neither and is legacy,
+    # not malformed. When present, their shape is checked offline; whether the verdict is
+    # still true of the page is tools/link_audit.py's question, never validate's (§9.5).
+    if "verification" in link:
+        v = link["verification"]
+        if not isinstance(v, dict):
+            errs.append("link verification must be a mapping (R32)")
+        else:
+            if v.get("verdict") not in VERIFICATION_VERDICTS:
+                errs.append(f"link verification verdict {v.get('verdict')!r} not in {VERIFICATION_VERDICTS} (R32)")
+            if not isinstance(v.get("detail"), str):
+                errs.append(f"link verification detail must be a string, got {v.get('detail')!r} (R32)")
+            if not _is_timestamp(v.get("checked_at")):
+                errs.append(f"link verification checked_at must be an ISO timestamp, got {v.get('checked_at')!r} (R32)")
+            if "override" in v and not (isinstance(v["override"], str) and v["override"].strip()):
+                errs.append("link verification override must be a non-empty reason (R32)")
+            extra = sorted(set(v) - set(_VERIFICATION_KEYS))
+            if extra:
+                errs.append(f"link verification has unknown keys {extra} (R32)")
+    if "unverified_reason" in link:
+        r = link["unverified_reason"]
+        if not (isinstance(r, str) and r.strip()):
+            errs.append("link unverified_reason must be a non-empty string (R32)")
+        if not isinstance(link.get("verification"), dict):
+            errs.append("link unverified_reason without a verification record (R32)")
     return errs
 
 

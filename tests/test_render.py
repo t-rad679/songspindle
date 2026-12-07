@@ -131,3 +131,13 @@ def test_extract_dashboard_data_refuses_a_note_without_a_block():
         extract_dashboard_data("<p>hand-edited</p>")
     with pytest.raises(ValueError):
         extract_dashboard_data('<script type="application/json" id="tinkertune-data">{not json</script>')
+
+
+def test_the_sources_table_shows_an_unverified_candidate():
+    from tinkertune.core.render import sources_table
+    flagged = {**LINKS[0], "verification": {"verdict": "blocked", "detail": "HTTP 403", "checked_at": "2026-12-04T10:00:00+00:00"},
+               "unverified_reason": "read in a browser: track 3 of 8, 4:24, $7"}
+    html = sources_table([flagged])
+    assert "unverified: read in a browser: track 3 of 8, 4:24, $7" in html
+    assert "unverified" not in sources_table([LINKS[0]]), "a verified or legacy link carries no flag"
+    assert "unverified: &lt;b&gt;" in sources_table([{**flagged, "unverified_reason": "<b>"}]), "escaped"

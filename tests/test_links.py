@@ -200,3 +200,21 @@ def test_the_r32_keys_are_identity_fields_and_never_amended():
     assert {"verification", "unverified_reason"} <= set(IDENTITY_FIELDS)
     _, _, errs = amend_link(good(), {"verification": {"verdict": "ok"}}, actor="owner", reason="r", today="2026-12-04")
     assert errs and "identifies the link" in errs[0]
+
+
+def test_the_r32_keys_have_a_checked_shape_and_legacy_links_are_fine():
+    from tinkertune.core.links import VERIFICATION_VERDICTS
+    from tinkertune.core import storepage as SP
+    assert set(VERIFICATION_VERDICTS) == {SP.OK, SP.WRONG_RELEASE, SP.SUSPECT, SP.DEAD, SP.BLOCKED, SP.UNREADABLE,
+                                          SP.UNCHECKABLE, SP.REACHABLE}, "one vocabulary, two homes kept in step"
+    assert validate_link(good()) == [], "a link without the keys is legacy, not malformed"
+    ok = {"verdict": "ok", "detail": "'Heya' is in the page's tracklist", "checked_at": "2026-12-04T10:00:00+00:00"}
+    assert validate_link(good(verification=ok)) == []
+    assert validate_link(good(verification={**ok, "verdict": "blocked"}, unverified_reason="saw it in a browser")) == []
+    assert validate_link(good(verification={**ok, "verdict": "wrong-release", "override": "owner checked"})) == []
+    bad = " ".join(validate_link(good(verification={"verdict": "fine", "detail": 3, "checked_at": "yesterday", "extra": 1})))
+    assert "verdict" in bad and "detail" in bad and "checked_at" in bad and "extra" in bad
+    assert "mapping" in " ".join(validate_link(good(verification="ok")))
+    assert "override" in " ".join(validate_link(good(verification={**ok, "override": " "})))
+    assert "unverified_reason" in " ".join(validate_link(good(unverified_reason="")))
+    assert "without a verification" in " ".join(validate_link(good(unverified_reason="saw it")))

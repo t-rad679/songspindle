@@ -176,6 +176,7 @@ def _link_view(l: dict[str, Any]) -> dict[str, Any]:
             "price_currency": currency, "price_value": value, "price_firm": firm,
             "formats": [str(f).lower() for f in (l.get("formats") or [])],
             "trust": l.get("trust"), "quality": l.get("quality"), "note": str(l.get("note") or ""),
+            "unverified": str(l.get("unverified_reason") or "").strip(),
             "covers_isrcs": [str(i) for i in (l.get("covers_isrcs") or [])]}
 
 
@@ -219,7 +220,8 @@ def _bundles(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         b = bundles.get(top["key"])
         if b is None:
-            b = bundles[top["key"]] = {k: top[k] for k in ("url", "key", "title", "seller", "price", "price_currency", "price_value", "price_firm", "formats", "trust", "quality", "note", "source_type")}
+            b = bundles[top["key"]] = {k: top[k] for k in ("url", "key", "title", "seller", "price", "price_currency", "price_value",
+                                                            "price_firm", "formats", "trust", "quality", "note", "source_type", "unverified")}
             b["clears"] = []
         b["clears"].append(r["id"])
         covers.setdefault(top["key"], set()).update(top["covers_isrcs"])
