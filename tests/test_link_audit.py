@@ -75,3 +75,18 @@ def test_each_page_is_fetched_once_and_audited_per_link(store_pages):
     results, _, _ = _run([_row(), {**_row(), "identity": "isrc:QZZEB2531151", "title": "Rocketship - Skysia Remix",
                                    "artists": ["Jaenga", "Skysia"], "duration_ms": 198428}])
     assert [r["release"] for r in results] == ["ok", "ok"] and store_pages.calls == [("GET", URL)]
+
+
+def test_json_stdout_is_only_the_json(store_pages, monkeypatch, capsys):
+    """`--json > audit.json` must parse: progress and the report go to stderr."""
+    import json
+
+    class _C:
+        calls = 0
+    store_pages.serve(URL, bandcamp_page("Skysia", "Overture (Remixes)", OVERTURE))
+    monkeypatch.setattr(LA, "_backend", lambda args: (None, _C()))
+    monkeypatch.setattr(LA, "_rows", lambda b, seller: [_row()])
+    assert LA.main(["--library", "x", "--json", "--delay", "0"]) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)[0]["release"] == "ok"
+    assert "link(s) across" in cap.err and "release:" in cap.err

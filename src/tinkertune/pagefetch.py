@@ -36,12 +36,16 @@ class Fetched:
 
 
 def _request(method: str, url: str, *, timeout: float, session: Any) -> Fetched:
-    s = session if session is not None else requests.Session()
+    own = session is None
+    s = requests.Session() if own else session
     try:
         r = s.request(method, url, headers={"User-Agent": UA}, timeout=timeout, allow_redirects=True)
+        return Fetched(url, r.status_code, r.text if method == "GET" else "", "", r.headers.get("Content-Type", "") or "")
     except requests.RequestException as exc:
         return Fetched(url, None, "", f"{type(exc).__name__}: {exc}")
-    return Fetched(url, r.status_code, r.text if method == "GET" else "", "", r.headers.get("Content-Type", "") or "")
+    finally:
+        if own:
+            s.close()
 
 
 def get(url: str, *, timeout: float = TIMEOUT, session: Any = None) -> Fetched:

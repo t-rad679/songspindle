@@ -34,7 +34,8 @@ itself into the library unattended, and `--reason` is the owner's to write.
     .venv/bin/python tools/link_audit.py --library iwILnAKRLFnd
     .venv/bin/python tools/link_audit.py --library iwILnAKRLFnd --seller bandcamp.com
     .venv/bin/python tools/link_audit.py --library iwILnAKRLFnd --json > audit.json
-    # --json: each result has release, release_message, price, price_message
+    # --json: stdout is only the JSON (progress goes to stderr); each result has
+    # release, release_message, price, price_message
 
 Exit 0 when nothing disagrees, 1 when something does, 2 on a usage or connection problem.
 """
@@ -180,12 +181,16 @@ def audit(args: argparse.Namespace) -> int:
     b, c = _backend(args)
     rows = _rows(b, args.seller)
     pages = {r["url"] for r in rows}
-    print(f"{len(rows)} link(s) across {len(pages)} distinct page(s) ({c.calls} ETAPI calls, all reads)\n")
-    results = audit_rows(rows, delay=args.delay, timeout=args.timeout, prices_only=args.prices_only,
-                         session=requests.Session())
+    # With --json, stdout carries the JSON and nothing else, so `--json > audit.json` parses;
+    # the progress lines and the report go to stderr.
+    out = (lambda *a: print(*a, file=sys.stderr)) if args.json else print
+    out(f"{len(rows)} link(s) across {len(pages)} distinct page(s) ({c.calls} ETAPI calls, all reads)\n")
+    with requests.Session() as session:
+        results = audit_rows(rows, delay=args.delay, timeout=args.timeout, prices_only=args.prices_only,
+                             session=session, out=out)
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
-    return report(results)
+    return report(results, out=out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -196,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--token-file", type=Path, default=DEFAULT_TOKEN)
     p.add_argument("--delay", type=float, default=1.0, help="seconds between page requests (default 1)")
     p.add_argument("--timeout", type=float, default=20.0)
-    p.add_argument("--json", action="store_true", help="also print the full result list as JSON")
+    p.add_argument("--json", action="store_true", help="print the full result list as JSON on stdout; progress and the report go to stderr")
     p.add_argument("--prices-only", action="store_true", help="skip the release check and audit prices alone")
     args = p.parse_args(argv)
     try:

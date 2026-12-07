@@ -472,12 +472,13 @@ import it.
 
 If they say yes, for each file they named:
 
-1. Move the song to `acquired` on the owner's behalf. It is their edge, and their yes is the
-   go-ahead: `tinkertune transition <songIdentity> acquired --actor owner`.
-2. Download the file into a new, empty directory under the scratchpad. Unzip an archive
+1. Download the file into a new, empty directory under the scratchpad. Unzip an archive
    there, too. Do not open or run anything from it.
-3. Check that it is audio of the track you expected: compare the duration with the queued
-   track's, as in identity checking above. If it is not, stop and tell the owner.
+2. Check that it is audio of the track you expected: compare the duration with the queued
+   track's, as in identity checking above. If it is not, stop and tell the owner: no
+   transition.
+3. Only then move the song to `acquired` on the owner's behalf. It is their edge, and their
+   yes is the go-ahead: `tinkertune transition <songIdentity> acquired --actor owner`.
 4. Hand off to `tinkertune:import` with that directory. Import does the matching, the
    owner's confirmation, the beets import and the move to `imported`.
 
