@@ -9,8 +9,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from tinkertune.backends.interface import (REQUIRED_ROLES, SYSTEM_CHILD_TITLES, Library, LibrarySpec, LinksDoc,
-                                           LockInfo, PlanObserver, StorageBackend, holder_is_dead)
+from tinkertune.backends.interface import (MARKDOWN_NOTE_MIME, REQUIRED_ROLES, SYSTEM_CHILD_TITLES, Library, LibraryNote,
+                                           LibrarySpec, LinksDoc, LockInfo, PlanObserver, StorageBackend, holder_is_dead,
+                                           note_format)
 from tinkertune.config.titles import canonical_config_titles, config_title
 from tinkertune.core import values as V
 from tinkertune.core.features import Capability
@@ -311,6 +312,20 @@ class FakeBackend(StorageBackend):
     def read_body(self, note_id: str) -> str | None:
         n = self.notes.get(note_id)
         return None if n is None else n.content
+
+    def library_notes_titled(self, title: str) -> list[LibraryNote]:
+        if not self.library_id:
+            raise NoLibraryError("fake backend has no library; call setup()")
+        hits = (self.notes[cid] for cid in self._children.get(self.library_id, ()))
+        return sorted((LibraryNote(n.note_id, n.title, note_format(n.type, n.mime)) for n in hits if n.title == title),
+                      key=lambda x: x.note_id)
+
+    def create_library_markdown_note(self, title: str, content: str) -> str:
+        if not self.library_id:
+            raise NoLibraryError("fake backend has no library; call setup()")
+        n = self._new(title, self.library_id, type_="code", mime=MARKDOWN_NOTE_MIME, content=content)
+        self._save()
+        return n.note_id
 
     # ── test hooks (every backend provides them for the conformance suite) ──
     def parents_of(self, note_id: str) -> set[str]:

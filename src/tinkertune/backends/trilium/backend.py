@@ -5,8 +5,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from tinkertune.backends.interface import (REQUIRED_ROLES, Library, LibrarySpec, LinksDoc, LockInfo, PlanObserver,
-                                           StorageBackend, holder_is_dead)
+from tinkertune.backends.interface import (MARKDOWN_NOTE_MIME, REQUIRED_ROLES, Library, LibraryNote, LibrarySpec, LinksDoc,
+                                           LockInfo, PlanObserver, StorageBackend, holder_is_dead, note_format)
 from tinkertune.backends.trilium import schema as S
 from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token  # noqa: F401 (read_token re-exported)
 from tinkertune.config.titles import config_title
@@ -500,6 +500,26 @@ class TriliumBackend(StorageBackend):
         if self._get_note_or_none(note_id) is None:
             return None
         return self.c.get_content(note_id)
+
+    def library_notes_titled(self, title: str) -> list[LibraryNote]:
+        # The `_load_roles` precedent: walk the root's own `childNoteIds`, never search.
+        # One `get_note` per library child (~20), every call; RESEARCH.md is read once a run.
+        if not self.library_id:
+            raise NoLibraryError("no library note id; run `tinkertune setup`")
+        out = []
+        for cid in self.c.get_note(self.library_id).get("childNoteIds", []):
+            n = self.c.get_note(cid)
+            if n["title"] == title:
+                out.append(LibraryNote(n["noteId"], n["title"], note_format(n.get("type", ""), n.get("mime"))))
+        return sorted(out, key=lambda x: x.note_id)
+
+    def create_library_markdown_note(self, title: str, content: str) -> str:
+        # A code note under a Markdown mime is literally Markdown (spec R33, "preferred");
+        # a text note would store HTML.
+        if not self.library_id:
+            raise NoLibraryError("no library note id; run `tinkertune setup`")
+        note, _ = self.c.create_note(self.library_id, title, "code", content, mime=MARKDOWN_NOTE_MIME)
+        return note["noteId"]
 
     # ── test hooks (§14; abstract on StorageBackend) ──
     def parents_of(self, note_id: str) -> set[str]:

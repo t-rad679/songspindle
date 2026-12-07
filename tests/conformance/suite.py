@@ -22,6 +22,7 @@ from tinkertune.core.features import Capability
 from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, RestoreLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView, SystemChild)
 from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
+from tinkertune.core.values import CONTENT_TYPES
 from tinkertune.errors import LockedError, RefusedError
 
 SPEC = LibrarySpec(title="Conformance Library", parent_id=None)
@@ -264,6 +265,28 @@ def check_sources_view_resolves_by_role(b: StorageBackend):
     rep = b.apply([SetSystemNote(LIBRARY_REF, "Sources view", "<p>probe</p>")], {}, None)
     assert rep[0].action == "unchanged"
     assert b.open().roles == lib.roles, "no note was created or re-registered"
+
+
+def check_library_notes_are_owner_notes(b: StorageBackend):
+    """R33: RESEARCH.md is the owner's note, a direct child of the library root found by
+    title through a structural walk. It claims no role, is no content record, and the
+    backend reports every match so the caller can refuse a duplicate."""
+    lib = b.open()
+    assert b.library_notes_titled("RESEARCH.md") == []
+    body = "## Wave\n\nwave size 3\n"
+    nid = b.create_library_markdown_note("RESEARCH.md", body)
+    [n] = b.library_notes_titled("RESEARCH.md")
+    assert (n.note_id, n.title, n.format) == (nid, "RESEARCH.md", "markdown")
+    assert b.read_body(nid) == body
+    assert b.parents_of(nid) == {lib.library_id}, "a direct child of the library root, and nowhere else"
+    assert b.library_notes_titled("research.md") == [], "the title match is exact"
+    assert b.open().roles == lib.roles, "an owner note claims no role"
+    for t in CONTENT_TYPES:
+        assert nid not in {r.note_id for r in b.list(t)}, t
+    other = b.place_owner_child(LIBRARY_REF, "RESEARCH.md")          # a text note, as an owner makes by hand
+    found = b.library_notes_titled("RESEARCH.md")
+    assert [x.note_id for x in found] == sorted([nid, other]), "every match, sorted by id; the caller decides"
+    assert {x.note_id: x.format for x in found} == {nid: "markdown", other: "html"}
 
 
 def check_links_append_only_and_refusal(b: StorageBackend):
@@ -957,7 +980,7 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note,
-              check_sources_view_resolves_by_role, check_links_append_only_and_refusal, check_link_amend_corrects_a_fact_without_moving_anything,
+              check_sources_view_resolves_by_role, check_library_notes_are_owner_notes, check_links_append_only_and_refusal, check_link_amend_corrects_a_fact_without_moving_anything,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone,
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,

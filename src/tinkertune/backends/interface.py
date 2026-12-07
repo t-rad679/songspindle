@@ -86,6 +86,33 @@ class LinksDoc:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class LibraryNote:
+    """An owner note that is a direct child of the library root, found by title (R33).
+    `format` is `note_format`'s answer: "markdown", "html" or "text"."""
+    note_id: str
+    title: str
+    format: str
+
+
+# Mimes under which a backend stores a Markdown note as a code note. Every one reads as
+# "markdown"; MARKDOWN_NOTE_MIME is the one a backend writes.
+MARKDOWN_MIMES = frozenset({"text/markdown", "text/x-markdown", "text/x-gfm"})
+MARKDOWN_NOTE_MIME = "text/x-markdown"
+
+
+def note_format(type_: str, mime: str | None) -> str:
+    """How an owner note's body is written, so a reader knows its heading syntax:
+    "markdown" (a code note under a Markdown mime), "html" (a rich-text note), or
+    "text" (anything else, returned as stored)."""
+    base = (mime or "").split(";", 1)[0].strip().lower()
+    if type_ == "code" and base in MARKDOWN_MIMES:
+        return "markdown"
+    if type_ == "text":
+        return "html"
+    return "text"
+
+
 class PlanObserver(Protocol):
     """Fires synchronously, mid-`apply` — once per operation, in plan order, never
     batched until the end. §4.2 requires the index entry be written immediately
@@ -160,6 +187,22 @@ class StorageBackend(ABC):
     def read_body(self, note_id: str) -> str | None:
         """The note's own content, or None if no such note exists. Used by `prune apply`'s
         pre-delete dump (Cycle 2 §7.1) and by the conformance suite."""
+        ...
+
+    @abstractmethod
+    def library_notes_titled(self, title: str) -> list[LibraryNote]:
+        """Every DIRECT child of the library root whose title is exactly `title`, sorted by
+        note id. Found by a structural walk of the root's own children, never a search
+        (the search index lags the tree; see `_load_roles`). Returns every match and
+        decides nothing: refusing a duplicate is the caller's rule (`core/prefs`, R33)."""
+        ...
+
+    @abstractmethod
+    def create_library_markdown_note(self, title: str, content: str) -> str:
+        """Create an owner-zone Markdown note titled `title` as a direct child of the
+        library root, holding `content` verbatim, and return its id. It carries no tool
+        label, role or template, so nothing the tool owns ever treats it as its own. Used
+        once per note, by `prefs research --init` (R33); the tool never rewrites it."""
         ...
 
     @abstractmethod
