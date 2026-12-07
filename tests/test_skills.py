@@ -49,3 +49,59 @@ def test_research_skill_carries_r32():
     prefs = text.split("## Default preferences", 1)[1]
     assert prefs.index("store's API") < prefs.index("raw page fetch") < prefs.index("A browser, read-only") < prefs.index("WebFetch"), \
         "D9's default order"
+
+
+def _flat(s):
+    return re.sub(r"\s+", " ", s)
+
+
+def _section(text, heading, level=2):
+    """The body of the `##` (or `###`) section titled `heading`, up to the next heading of
+    the same or a higher level."""
+    hashes = "#" * level
+    m = re.search(rf"^{hashes} {re.escape(heading)}\n(.*?)(?=^#{{1,{level}}} |\Z)", text, re.S | re.M)
+    assert m, f"no {hashes} {heading}"
+    return m.group(1)
+
+
+def _dispatch_prompt(text):
+    m = re.search(r"^### The dispatch prompt\n.*?^```\n(.*?)^```", text, re.S | re.M)
+    assert m, "no dispatch prompt"
+    return m.group(1)
+
+
+def test_research_skill_has_every_default_preference_and_its_audience():
+    from tinkertune.core.prefs import RESEARCH_SECTIONS
+    text = _skill("research")
+    defaults = _section(text, "Default preferences")
+    assert re.findall(r"^### (.+)$", defaults, re.M) == [s.heading for s in RESEARCH_SECTIONS], "every heading, in the spec's order"
+    for s in RESEARCH_SECTIONS:
+        body = _section(defaults, s.heading, level=3).strip()
+        first = body.splitlines()[0]
+        assert first == ("*Goes to subagents.*" if s.subagents else "*Controller only.*"), s.heading
+    flat = _flat(defaults)
+    for needle in ("RESEARCH.md", "not preferences", "trust", "quality", "What the owner says in this conversation", "hard rules"):
+        assert needle in flat, needle
+
+
+def test_research_dispatch_prompt_carries_a_preferences_block_with_exactly_the_subagent_sections():
+    from tinkertune.core.prefs import RESEARCH_SECTIONS
+    text = _skill("research")
+    prompt = _dispatch_prompt(text)
+    assert "\nTRACK\n" in prompt and "\nPREFERENCES (" in prompt
+    block = prompt.split("\nPREFERENCES (", 1)[1].split("\n\n", 1)[0]
+    named = re.findall(r"^  ([A-Z][a-z]+(?: [a-z]+)*):", block, re.M)
+    assert named == [s.heading for s in RESEARCH_SECTIONS if s.subagents]
+    assert "the TRACK block and the PREFERENCES block" in _flat(text), "the verbatim rule names both substitutions"
+    assert "Bandcamp free/NYP -> artist free-download gate" not in _flat(prompt), "the ranking moved out of the verbatim prompt"
+
+
+def test_research_procedure_starts_with_prefs_research():
+    text = _skill("research")
+    proc = _section(text, "Procedure")
+    assert re.search(r"^0\. .*`tinkertune prefs research --json`", proc, re.M)
+    assert proc.index("prefs research") < proc.index("status --bundles")
+    flat = _flat(proc)
+    for needle in ("found: false", "exit 8", "Never pick one", "keeps the default", "ignored and reported",
+                   "never the note's text", "preferences in force"):
+        assert needle in flat, needle
