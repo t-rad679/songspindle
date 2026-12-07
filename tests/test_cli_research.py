@@ -529,3 +529,33 @@ def test_an_empty_unverified_or_override_reason_is_a_usage_error(synced):
     for flag in ("--unverified", "--override"):
         code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE, flag, "  "], synced)
         assert code == 2, (flag, err)
+
+
+def test_covers_isrcs_is_checked_song_by_song_against_the_same_page(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE,
+                          "--covers-isrcs", "QZZ8A2432980,QZZEB2531151"], synced)
+    assert code == 0, err
+    assert _links(synced, APERTURE)[0]["covers_isrcs"] == ["QZZ8A2432980", "QZZEB2531151"], "the song's own ISRC is skipped, not refused"
+
+
+def test_a_covered_song_not_on_the_page_refuses_the_whole_add(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE,
+                          "--covers-isrcs", "QZZEB2531151,USA2P2130496"], synced)
+    assert code == 8 and HOLD_ON in err and "Nothing was recorded" in err, err
+    assert _links(synced, APERTURE) == [] and _b(synced).find("song", APERTURE).attributes["status"] == "missing"
+
+
+def test_a_covered_isrc_matching_no_song_is_refused(synced, store_pages):
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE, "--covers-isrcs", "ZZZZ00000000"], synced)
+    assert code == 8 and "ZZZZ00000000" in err and "no song" in err
+    assert _links(synced, APERTURE) == []
+
+
+def test_an_unverified_page_cannot_claim_coverage(synced, store_pages):
+    code, out, err = run(["link", "add", APERTURE, "--url", "https://unserved.example/overture", *_PAGE,
+                          "--unverified", "saw it in a browser", "--covers-isrcs", "QZZEB2531151"], synced)
+    assert code == 8 and "cannot claim coverage" in err and "--unverified" in err
+    assert _links(synced, APERTURE) == []

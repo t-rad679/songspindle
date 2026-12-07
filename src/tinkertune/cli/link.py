@@ -36,8 +36,8 @@ from tinkertune.cli._notes import resolve_song
 from tinkertune.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, restore_link, validate_link
 from tinkertune.core.plan import AmendLink, AppendLink, RejectLink, RestoreLink, SetStatus, describe_line
 from tinkertune.core.state_machine import ACTORS, IllegalTransition, transition as sm_transition
-from tinkertune.core.storepage import DEAD, OK, WRONG_RELEASE, evidence_of, head_verdict, verify_fetched
-from tinkertune.errors import RefusedError, UsageError
+from tinkertune.core.storepage import DEAD, OK, WRONG_RELEASE, audit_release, evidence_of, head_verdict, verify_fetched
+from tinkertune.errors import NoLibraryError, RefusedError, UsageError
 
 link_app = typer.Typer(add_completion=False, no_args_is_help=True, help="where a song can be bought (§9.6)")
 
@@ -105,6 +105,27 @@ def _gate(verification: dict, *, link_kind: str, unverified: str | None, overrid
     raise RefusedError(f"{verdict}: {detail}. link add could not verify this page (R32). Record it only with "
                        "--unverified \"<what you saw on the page>\", or not at all.")
 
+
+def _check_covers(s, record, page: dict | None, isrcs: list[str]) -> None:
+    """R32 D4: every covered ISRC is a song in this library, and the page that just verified
+    for this song passes the same audit for that song too. Any failure refuses the whole
+    add, naming the song, so a release never claims a track it does not carry.
+
+    Each ISRC is resolved with `resolve_song`'s `isrc:` form, the same lookup the NOTE
+    argument uses; its not-found (exit 3) becomes a refusal (exit 8), because D4 refuses it."""
+    own = str(record.attributes.get("isrc") or "")
+    for isrc in isrcs:
+        if isrc == own:
+            continue
+        try:
+            other = resolve_song(s, f"isrc:{isrc}")
+        except NoLibraryError:
+            raise RefusedError(f"--covers-isrcs {isrc} matches no song in this library; "
+                               "coverage is claimed only for songs the library has. Nothing was recorded.") from None
+        verdict, detail = audit_release(page, **evidence_of(other.attributes))
+        if verdict != OK:
+            raise RefusedError(f"--covers-isrcs: {other.identity} ({other.title}) does not verify on this page: "
+                               f"{verdict} — {detail}. Nothing was recorded.")
 
 @link_app.command("add")
 def add(
@@ -180,6 +201,14 @@ def add(
             if dry_run:
                 typer.echo(f"[dry-run] verification: {verification['verdict']} — {verification['detail']}")
             reason = _gate(verification, link_kind=link["link_kind"], unverified=unverified, override=override)
+            covers = link.get("covers_isrcs") or []
+            if covers:
+                if link["link_kind"] != "page" or verification["verdict"] != OK:
+                    raise RefusedError(
+                        f"--covers-isrcs needs a page that verifies ok (R32 D4); this one is {verification['verdict']}. "
+                        "An unverified page cannot claim coverage: record it on each song separately, "
+                        "each with its own --unverified.")
+                _check_covers(s, record, page, covers)
             link = classify({**link, "verification": verification, "unverified_reason": reason})
 
         plan = [AppendLink(ref, link)]
