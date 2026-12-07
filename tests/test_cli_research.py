@@ -559,3 +559,29 @@ def test_an_unverified_page_cannot_claim_coverage(synced, store_pages):
                           "--unverified", "saw it in a browser", "--covers-isrcs", "QZZEB2531151"], synced)
     assert code == 8 and "cannot claim coverage" in err and "--unverified" in err
     assert _links(synced, APERTURE) == []
+
+
+def test_link_add_fetches_the_page_before_it_takes_the_lock(synced, store_pages, monkeypatch):
+    """The lock does not queue: a second writer exits 5 at once. A page request held under
+    it (up to 20 s) made a wave's parallel `link add` calls knock each other out."""
+    from tinkertune.state import lock as L
+    events = []
+    real_enter = L.ProcessLock.__enter__
+
+    def enter(self):
+        events.append("lock")
+        return real_enter(self)
+
+    monkeypatch.setattr(L.ProcessLock, "__enter__", enter)
+    store_pages.serve(OVERTURE_URL, OVERTURE)
+    real_get = __import__("tinkertune.pagefetch", fromlist=["get"]).get
+
+    def get(url, **kw):
+        events.append("GET")
+        return real_get(url, **kw)
+
+    monkeypatch.setattr("tinkertune.pagefetch.get", get)
+    code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)
+    assert code == 0, err
+    assert events == ["GET", "lock"], events
+    assert _links(synced, APERTURE)[0]["verification"]["verdict"] == "ok"

@@ -127,6 +127,26 @@ def _check_covers(s, record, page: dict | None, isrcs: list[str]) -> None:
             raise RefusedError(f"--covers-isrcs: {other.identity} ({other.title}) does not verify on this page: "
                                f"{verdict} — {detail}. Nothing was recorded.")
 
+def _check_page(s, url: str, link: dict, record, *, unverified: str | None, override: str | None,
+                dry_run: bool) -> tuple[dict, str | None]:
+    """R32 for one new candidate: fetch, judge, gate, and check `--covers-isrcs` (D4).
+    Returns `(verification, unverified_reason)`; raises `RefusedError` for every refusal.
+    Reads only, so `add` runs it before taking the lock."""
+    verification, page = _verify(url, link, record)
+    if dry_run:
+        typer.echo(f"[dry-run] verification: {verification['verdict']} — {verification['detail']}")
+    reason = _gate(verification, link_kind=link["link_kind"], unverified=unverified, override=override)
+    covers = link.get("covers_isrcs") or []
+    if covers:
+        if link["link_kind"] != "page" or verification["verdict"] != OK:
+            raise RefusedError(
+                f"--covers-isrcs needs a page that verifies ok (R32 D4); this one is {verification['verdict']}. "
+                "An unverified page cannot claim coverage: record it on each song separately, "
+                "each with its own --unverified.")
+        _check_covers(s, record, page, covers)
+    return verification, reason
+
+
 @link_app.command("add")
 def add(
     ctx: typer.Context,
@@ -153,25 +173,37 @@ def add(
         if value is not None and not value.strip():
             raise UsageError(f"{flag} needs a reason")
     s = open_session(ctx, writing=True)
-    # Fix round 1, Finding 6: resolve/read/decide now run under the lock, not
-    # before it, so nothing else can change the song's status or Links note
-    # between deciding the plan and applying it.
+    link = classify({
+        "url": url, "trust": trust, "quality": quality, "release_scope": release_scope, "source_type": source_type,
+        "formats": _csv(formats), "price": price, "release_title": release_title, "covers_isrcs": _csv(covers_isrcs),
+        "note": note_text, "found_at": found_at or date.today().isoformat(),
+    })
+    errs = validate_link(link)
+    if errs:
+        # Fix round 1, Finding 5: a malformed flag VALUE (trust out of 1-5,
+        # an unknown release-scope, ...) is a usage mistake (§10 exit 2),
+        # not a domain refusal (exit 8) — exit 8 stays reserved for a
+        # well-formed request the tool declines (a disallowed transition).
+        raise UsageError("; ".join(errs))
+    key = normalize_url(url)
+
+    # R32: the page request happens BEFORE the lock. It can take up to pagefetch.TIMEOUT,
+    # and the lock does not queue (a second writer exits 5 at once), so fetching under it
+    # made a wave's parallel `link add` calls knock each other out. Everything here is a
+    # read; the lock below re-reads the song and its Links note and decides afresh.
+    checked = None              # (note id, evidence, verification, unverified_reason)
+    if link["status"] == "candidate":
+        pre = resolve_song(s, note)
+        pre_doc = s.backend.read_links(pre)
+        if pre_doc.ok and not any(normalize_url(str(l.get("url", ""))) == key for l in pre_doc.links):
+            checked = (pre.ref, evidence_of(pre.attributes),
+                       *_check_page(s, url, link, pre, unverified=unverified, override=override, dry_run=dry_run))
+
+    # Fix round 1, Finding 6: resolve/read/decide run under the lock, so nothing else can
+    # change the song's status or Links note between deciding the plan and applying it.
     with s.locked():
         record = resolve_song(s, note)
         ref = record.ref
-
-        link = classify({
-            "url": url, "trust": trust, "quality": quality, "release_scope": release_scope, "source_type": source_type,
-            "formats": _csv(formats), "price": price, "release_title": release_title, "covers_isrcs": _csv(covers_isrcs),
-            "note": note_text, "found_at": found_at or date.today().isoformat(),
-        })
-        errs = validate_link(link)
-        if errs:
-            # Fix round 1, Finding 5: a malformed flag VALUE (trust out of 1-5,
-            # an unknown release-scope, ...) is a usage mistake (§10 exit 2),
-            # not a domain refusal (exit 8) — exit 8 stays reserved for a
-            # well-formed request the tool declines (a disallowed transition).
-            raise UsageError("; ".join(errs))
 
         # Trust boundary (Ruling 49): an unparseable Links note is refused, never
         # overwritten — checked up front so a parse failure can never leave a
@@ -184,7 +216,6 @@ def add(
         # (R29 retired the format rule, so a re-added format-rejected URL reads as a candidate).
         # AppendLink would report "already recorded" but a planned SetStatus would still apply,
         # leaving a `sourced` song whose only link is rejected. Decide here, dry-run included.
-        key = normalize_url(url)
         hits = [l for l in doc.links if normalize_url(str(l.get("url", ""))) == key]
         if any(l.get("status") == "rejected" for l in hits):
             raise RefusedError(
@@ -195,20 +226,15 @@ def add(
         # R32: a candidate this note has never seen is checked against its page before it is
         # written. A URL already recorded is not (it will write nothing), nor is a link the
         # hard rules rejected on sight (it is kept so it is never re-proposed, not trusted).
+        # The check made before the lock stands only if it judged this same song on the same
+        # evidence; otherwise (a sync landed in between, rare) it is made again, here.
         verification = None
         if not hits and link["status"] == "candidate":
-            verification, page = _verify(url, link, record)
-            if dry_run:
-                typer.echo(f"[dry-run] verification: {verification['verdict']} — {verification['detail']}")
-            reason = _gate(verification, link_kind=link["link_kind"], unverified=unverified, override=override)
-            covers = link.get("covers_isrcs") or []
-            if covers:
-                if link["link_kind"] != "page" or verification["verdict"] != OK:
-                    raise RefusedError(
-                        f"--covers-isrcs needs a page that verifies ok (R32 D4); this one is {verification['verdict']}. "
-                        "An unverified page cannot claim coverage: record it on each song separately, "
-                        "each with its own --unverified.")
-                _check_covers(s, record, page, covers)
+            if checked is not None and checked[0] == ref and checked[1] == evidence_of(record.attributes):
+                verification, reason = checked[2], checked[3]
+            else:
+                verification, reason = _check_page(s, url, link, record, unverified=unverified, override=override,
+                                                   dry_run=dry_run)
             link = classify({**link, "verification": verification, "unverified_reason": reason})
 
         plan = [AppendLink(ref, link)]
