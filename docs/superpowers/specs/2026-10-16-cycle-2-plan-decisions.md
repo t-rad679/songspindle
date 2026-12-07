@@ -635,6 +635,44 @@ becomes eligible. The plan review, owner immunity and the pre-delete dump are th
 **Spec deviation — mirror into the Trilium note** *Specs → Cycle 2* (§7.2 eligibility by
 sync's plan, new reason codes, kept notes; §7.1/§7.4 deletion order and album/artist scope).
 
+### R33 — research preferences live in an owner-written RESEARCH.md — **spec deviation, mirror** — 2026-12-04 (owner decision)
+
+The research skill mixed rules with the owner's taste, and changing the taste meant editing
+a skill that ships with the plugin. The taste now sits in the skill's `## Default
+preferences` (fifteen sections, each marked controller-only or goes-to-subagents), and a
+library overrides it from a note titled `RESEARCH.md`, a direct child of the library root.
+
+- **Discovery** is by exact title over a structural walk of the root's children
+  (`StorageBackend.library_notes_titled`), never a search. The note carries no tool label,
+  so `sync`, `validate` and `prune` never see it (pinned by
+  `tests/test_cli_prefs.py::test_validate_sync_and_prune_leave_research_md_alone`). Two
+  matches refuse with exit 8, naming both.
+- **Writing.** The owner writes it. `prefs research --init` creates it once, under the
+  lock, holding only the headings with each default as a comment. Copied values would
+  freeze today's defaults into the library. `--init` on an existing note refuses. The tool
+  never writes it again.
+- **Reading.** `prefs research [--json]` prints `{found, note_id, title, format, body}`.
+  It is read-only and takes no lock. A rich-text body comes back as HTML, unconverted
+  (`format: "html"`): the note is read by judgement and never parsed. A heading with
+  nothing under it but its comment keeps the default.
+- **Precedence.** The conversation comes first, then RESEARCH.md, then the defaults, and
+  the hard rules sit above all three. Subagents get the controller's restatement in a
+  `PREFERENCES` block of the dispatch prompt, never the note's text.
+- **Standing yes.** RESEARCH.md may say "grab free songs without asking". It covers only a
+  recorded direct file (`link_kind` "file") that is free, of trust 4 or higher, whose
+  `HEAD` answered 200 with an audio or zip type, within the note's own scope. The
+  controller downloads it into a fresh directory, checks the duration against
+  `durationMs`, and then transitions `acquired --actor owner` with a status note naming
+  the standing yes. Import still asks. The report opens with what was downloaded.
+
+Costs if wrong: an owner's note can steer research badly (wrong stores, too few sources),
+but it cannot change what is recorded as true or move a song past `acquired` without the
+owner. A standing yes can fetch a free file that turns out not to be the track. The
+duration check stops it at download, before the transition.
+
+**Spec deviation — mirror into the Trilium note** *Specs → Cycle 2 → Iteration 2* (§9.6
+research preferences; §1 standing yes).
+
 ## Note on this task's own README edit
 
 While writing this file, Task 24 also broadened `README.md`'s exit-code table rows 8 and 9 to
