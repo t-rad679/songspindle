@@ -250,3 +250,25 @@ def test_full_run_then_nothing_to_do(tmp_path, capsys):
     capsys.readouterr()
     assert M.main(["--dry-run"], cwd=tmp_path, env=env, client_factory=factory) == 0
     assert "nothing to do" in capsys.readouterr().out
+
+
+def test_invalid_tag_value_is_retagged():
+    c = FakeEtapi()
+    ids = _library(c)
+    bad, _ = c.create_note(ids["lib"], "Bad Song", "text")
+    B = bad["noteId"]
+    c.create_attribute(B, "label", "tag", "tinkertune/invalid")
+    fav, _ = c.create_note(ids["lib"], "Fav Song", "text")
+    F = fav["noteId"]
+    c.create_attribute(F, "label", "tinkertuneRole", "song")
+    c.create_attribute(F, "label", "tag", "tinkertune-favourite")
+    before = M.plan_trilium(c)
+    assert len(before.retags) == 1 and before.retags[0][0] == B
+    assert not any("tinkertune/invalid" in m for m in before.mentions)
+    assert any("tinkertune-favourite" in m for m in before.mentions)
+    M.apply_trilium(c, ids["lib"], "testhost:1")
+    assert [a["value"] for a in _owned(c, B) if a["name"] == "tag"] == ["songspindle/invalid"]
+    assert [a["value"] for a in _owned(c, F) if a["name"] == "tag"] == ["tinkertune-favourite"]
+    after = M.plan_trilium(c)
+    assert after.empty()
+    assert any("tinkertune-favourite" in m for m in after.mentions)

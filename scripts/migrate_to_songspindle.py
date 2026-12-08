@@ -36,6 +36,7 @@ OLD_LOCK = OLD + "Lock"
 TITLES = {"TinkerTune": "SongSpindle", "TINKERTUNE": "SONGSPINDLE"}
 _TITLE_MARKS = {OLD + "Library", OLD + "Role", NEW + "Library", NEW + "Role"}
 _RENAMABLE = re.compile(rf"^((?:label|relation):)?{OLD}([A-Z][A-Za-z0-9]*)$")
+OLD_INVALID_TAG, NEW_INVALID_TAG = "tinkertune/invalid", "songspindle/invalid"   # a tool-owned `tag` value sync writes
 LOCK_TTL = timedelta(hours=1)
 
 
@@ -71,11 +72,12 @@ class TriliumPlan:
     renames: list[Rename] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     titles: list[tuple[str, str, str]] = field(default_factory=list)    # (note id, old, new)
+    retags: list[tuple[str, str]] = field(default_factory=list)         # (note id, attributeId) of tag=OLD_INVALID_TAG
     mentions: list[str] = field(default_factory=list)                   # values naming the old project; never written
     lock: str | None = None                                              # the old lock's value, if held
 
     def empty(self) -> bool:
-        return not (self.renames or self.titles)
+        return not (self.renames or self.titles or self.retags)
 
 
 def _touched_notes(c) -> list[dict]:
@@ -85,6 +87,8 @@ def _touched_notes(c) -> list[dict]:
     for name in OLD_LABELS + NEW_LABELS:
         for n in c.search(f"#{name}"):
             seen.setdefault(n["noteId"], n)
+    for n in c.search(f'#tag="{OLD_INVALID_TAG}"'):
+        seen.setdefault(n["noteId"], n)
     return [seen[k] for k in sorted(seen)]
 
 
@@ -96,6 +100,9 @@ def plan_trilium(c) -> TriliumPlan:
         for a in owned:
             if a["name"] == OLD_LOCK:
                 plan.lock = a["value"]
+                continue
+            if a["type"] == "label" and a["name"] == "tag" and a["value"] == OLD_INVALID_TAG:
+                plan.retags.append((note["noteId"], a["attributeId"]))
                 continue
             target = new_name(a["name"])
             if target is None:
@@ -146,6 +153,8 @@ def apply_trilium(c, library_id: str, holder: str, now: datetime | None = None) 
             c.create_attribute(r.note_id, r.old["type"], r.new_name, r.old["value"],
                                bool(r.old.get("isInheritable", False)), r.old.get("position"))
         c.delete_attribute(r.old["attributeId"])
+    for _nid, attribute_id in plan.retags:
+        c.patch_attribute(attribute_id, value=NEW_INVALID_TAG)
     for nid, _old, title in plan.titles:
         c.patch_note(nid, title=title)
     _release_lock(c, library_id)
@@ -264,6 +273,8 @@ def _print_plan(loc: Located, library: str | None, tplan: TriliumPlan, fops: lis
         counts[key] = counts.get(key, 0) + 1
     for (old, new), n in sorted(counts.items()):
         print(f"rename {old} → {new}: {n}")
+    if tplan.retags:
+        print(f"retag tag={OLD_INVALID_TAG} → {NEW_INVALID_TAG}: {len(tplan.retags)}")
     for nid, old, new in tplan.titles:
         print(f"title {nid}: {old!r} → {new!r}")
     for line in tplan.conflicts:
