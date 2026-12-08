@@ -37,18 +37,50 @@ def test_plugin_manifest_names_the_new_skills():
     assert "crates" in desc and "prune" in desc
 
 
+AGENTS = SKILLS.parent / "agents"
+
+
+def _agent(name):
+    text = (AGENTS / f"{name}.md").read_text()
+    m = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
+    assert m, f"{name}: no frontmatter"
+    fields = dict(line.split(": ", 1) for line in m.group(1).splitlines())
+    assert fields.get("name") == name, f"{name}: frontmatter name must match the file name"
+    return fields, m.group(2)
+
+
 def test_research_skill_carries_r32():
     text = _skill("research")
+    _, agent = _agent("track-researcher")
     for needle in ("--unverified", "--override", "owner's only", "R32", "tools/link_audit.py", "--covers-isrcs",
-                   "Zero is an acceptable answer", "isrc:       <isrc, or none>", "a ceiling, not a quota", "LEADS",
-                   "## Default preferences", "### Page access", "RESEARCH.md", "leads only, never evidence"):
+                   "isrc:       <isrc, or none>", "## Default preferences", "### Page access", "RESEARCH.md",
+                   "leads only, never evidence", "songspindle:track-researcher"):
         assert needle in text, needle
-    assert re.search(r"\bgrep\b", text, re.I) is None, "D1: verification is a structured read or nothing"
-    assert "--price unknown" not in text, "D7: a page seen only in a search listing is never recorded"
-    assert "record the link anyway" not in text, "D7: unsure means don't record, or --unverified"
+    for needle in ("--unverified", "NEVER pass --override", "owner's only", "R32", "--covers-isrcs",
+                   "Zero is an acceptable answer", "a ceiling, not a quota", "LEADS", "DIRECT FILES",
+                   "THE WORDS IN A URL ARE NOT EVIDENCE", "Find THIS TRACK'S TITLE", "exits 5"):
+        assert needle in agent, needle
+    for doc in (text, agent):
+        assert re.search(r"\bgrep\b", doc, re.I) is None, "D1: verification is a structured read or nothing"
+        assert "--price unknown" not in doc, "D7: a page seen only in a search listing is never recorded"
+        assert "record the link anyway" not in doc, "D7: unsure means don't record, or --unverified"
     prefs = text.split("## Default preferences", 1)[1]
     assert prefs.index("store's API") < prefs.index("raw page fetch") < prefs.index("A browser, read-only") < prefs.index("WebFetch"), \
         "D9's default order"
+
+
+def test_track_researcher_starts_lean():
+    """The research subagent carries only the tools research uses and no CLAUDE.md, and is
+    never sent back to read the controller's SKILL.md: that read and the full tool list were
+    most of each researcher's context."""
+    fields, body = _agent("track-researcher")
+    tools = [s.strip() for s in fields["tools"].split(",")]
+    assert tools == ["Bash", "Read", "WebSearch", "WebFetch", "ToolSearch", "mcp__plugin_playwright_playwright__*"]
+    assert fields.get("omitClaudeMd") == "true"
+    assert "model" not in fields, "the controller names the model per call (Wave preference)"
+    assert "SKILL.md" not in body
+    prompt = _dispatch_prompt(_skill("research"))
+    assert "SKILL" not in prompt and "HOW TO SEARCH" not in prompt, "the dispatch prompt carries only TRACK and PREFERENCES"
 
 
 def _flat(s):
