@@ -1,8 +1,8 @@
 import pytest
 
-from tinkertune.core import validate as VAL
-from tinkertune.core.diff import ContainerSnap
-from tinkertune.core.records import Memberships, Record, Ref
+from songspindle.core import validate as VAL
+from songspindle.core.diff import ContainerSnap
+from songspindle.core.records import Memberships, Record, Ref
 from tests.test_prune import LIBRARY, SOURCE, _container, _lib, _snap, _song
 
 # Needed for test_context_from_session_loads_snapshots_and_reports_missing's
@@ -183,7 +183,7 @@ def _c(identity, noun, cid, *, snap=False, provider="mixxx", type_="library_cont
 
 
 def _container_identity_findings(records):
-    from tinkertune.core.validate import _container_identity_findings as fn
+    from songspindle.core.validate import _container_identity_findings as fn
     by_type = {"library_container": [], "source_container": []}
     for r in records:
         by_type[r.type].append(r)
@@ -241,7 +241,7 @@ def test_the_library_pseudo_container_and_foreign_providers_are_included():
 
 
 def _shapes(**overrides):
-    from tinkertune.core.render import sources_dashboard_html
+    from songspindle.core.render import sources_dashboard_html
     shapes = {"widget:sources": {"type": "render", "mime": "", "labels": {}, "relations": {"renderNote": ["n-view"]}},
               "widget:sources:view": {"type": "code", "mime": "text/html", "labels": {}, "relations": {}},
               "widget:sources:script": {"type": "code", "mime": "application/javascript;env=frontend", "labels": {}, "relations": {}}}
@@ -284,7 +284,7 @@ def test_sources_widget_shape_relation_nesting_and_data_each_warn_and_name_the_r
     assert sorted(f.ref for f in by_check["sources-widget-shape"]) == ["widget Sources", "widget Sources script"]
     assert "n-view" in by_check["sources-widget-relation"][0].message and by_check["sources-widget-relation"][0].ref == "widget Sources"
     assert by_check["sources-widget-nesting"][0].ref == "widget Sources script"
-    assert "tinkertune sync" in by_check["sources-widget-data"][0].message and by_check["sources-widget-data"][0].ref == "widget Sources view"
+    assert "songspindle sync" in by_check["sources-widget-data"][0].message and by_check["sources-widget-data"][0].ref == "widget Sources view"
     assert not VAL.blocking([f for fs in by_check.values() for f in fs]), "warnings never exit 4"
 
 

@@ -5,7 +5,7 @@ import re
 import uuid
 from typing import Any
 
-from tinkertune.backends.trilium.etapi import EtapiError
+from songspindle.backends.trilium.etapi import EtapiError
 
 _TERM = re.compile(r'#(!?)([A-Za-z][A-Za-z0-9:]*)(?:=("((?:[^"\\]|\\.)*)"|([^\s]+)))?')
 

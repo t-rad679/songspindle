@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from tinkertune.config.records import ProviderConfig
-from tinkertune.providers.interface import MutationFailed, MutationOutcome
-from tinkertune.providers.mixxx import MixxxAdapter
+from songspindle.config.records import ProviderConfig
+from songspindle.providers.interface import MutationFailed, MutationOutcome
+from songspindle.providers.mixxx import MixxxAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "bin" / "mixxxlib"

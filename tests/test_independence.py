@@ -7,12 +7,12 @@ baked straight into `backends/interface.py` (`LibrarySpec.adapters = ("spotify",
 boundary `core/` is built on top of. A leak there is just as real as a leak in `core/`
 itself: nothing downstream can tell a provider-neutral `core/` from a provider-neutral
 `core/` sitting on a Storage Backend Interface that silently assumes Spotify and Mixxx.
-So this gate now scans the whole `src/tinkertune` package, carving out only the
+So this gate now scans the whole `src/songspindle` package, carving out only the
 directories/files where a backend or provider name is legitimate by design, and two
 single, explicitly-named identifiers that are sanctioned exceptions.
 
 **What stays `core/`-only, deliberately, and why.**
-- The "no `tinkertune.backends` import" check and the "capabilities only in
+- The "no `songspindle.backends` import" check and the "capabilities only in
   `features.py`/`validate.py`" check are themselves specifically about `core/`'s own
   purity (§2.5 names `core/features.py` and `core/validate.py`, not the package as a
   whole) — a backend necessarily imports and branches on `Capability` to build
@@ -57,8 +57,8 @@ single, explicitly-named identifiers that are sanctioned exceptions.
   change — flagged in the task report as a brief gap filled in by necessity.
 - `backends/registry.py` — judgment call, also not in the brief's list. Its own
   docstring says it is "the only module that names every backend", and it does so in
-  real code (`if sel.backend == "trilium":`, `from tinkertune.backends.trilium...`,
-  `from tinkertune.backends.trilium.etapi import EtapiClient`), not in comments the
+  real code (`if sel.backend == "trilium":`, `from songspindle.backends.trilium...`,
+  `from songspindle.backends.trilium.etapi import EtapiClient`), not in comments the
   existing strip pass would remove. This is the same kind of backend-selection-by-design
   exemption the brief already grants `config/` for backend *selection*; `registry.py` is
   that same layer's backend *construction* half. Also flagged in the task report.
@@ -72,7 +72,7 @@ so a future stricter regex cannot silently break code that is correct and frozen
   matching) rather than relying on that regex accident, exactly so a future widening
   (e.g. a plain substring search) cannot silently break it.
 - `core/links.py`'s `SOURCE_TYPES` tuple (`bandcamp`, `beatport`, `juno`, …) — download
-  *store* names, not TinkerTune providers or backends, inside a file that is a
+  *store* names, not SongSpindle providers or backends, inside a file that is a
   byte-identical mandated port (per its own module docstring) and so cannot be edited to
   appease a gate even if one of these words ever collided with a future PROVIDER/BACKEND
   word — it does not today.
@@ -82,7 +82,7 @@ import tokenize
 from io import StringIO
 from pathlib import Path
 
-PKG = Path(__file__).resolve().parents[1] / "src" / "tinkertune"
+PKG = Path(__file__).resolve().parents[1] / "src" / "songspindle"
 CORE = PKG / "core"
 
 # Fix round 2, Finding 1: the brief's original regex (`\b` on BOTH sides) has the same
@@ -144,7 +144,7 @@ BACKEND_NAME_OK_FILES = (PKG / "errors.py", PKG / "backends" / "registry.py")
 
 # Fix round 2, Finding 4, evidence for why the exemption could not simply stay removed
 # outright: dropping `config/`/`cli/` from `PROVIDER_NAME_OK_DIRS` above immediately
-# failed on `src/tinkertune/config/records.py` — NOT a new leak, but `DEFAULT_MIXXXLIB_PATH
+# failed on `src/songspindle/config/records.py` — NOT a new leak, but `DEFAULT_MIXXXLIB_PATH
 # = "mixxxlib"` (line 10), `mixxxlib_path: str = DEFAULT_MIXXXLIB_PATH` (line 23, the
 # `ProviderConfig.mixxxlib_path` field `shared-interfaces.md` names explicitly), and
 # `mixxxlib_path=a.get("mixxxlibPath") or DEFAULT_MIXXXLIB_PATH` (line 117) — the exact
@@ -291,7 +291,7 @@ def test_no_provider_name_outside_legitimate_dirs():
         text = _strip(p)
         assert not PROVIDER_WORDS.search(text), f"{p.relative_to(PKG)} names a provider"
         raw = p.read_text(encoding="utf-8")
-        assert "tinkertune.providers.spotify" not in raw and "tinkertune.providers.mixxx" not in raw, \
+        assert "songspindle.providers.spotify" not in raw and "songspindle.providers.mixxx" not in raw, \
             f"{p.relative_to(PKG)} imports a specific provider module"
 
 
@@ -319,7 +319,7 @@ def test_no_provider_name_in_core():
     above, which already covers every file `CORE.glob("*.py")` would."""
     for p in CORE.glob("*.py"):
         assert not PROVIDER_WORDS.search(_strip(p)), f"{p.name} names a provider"
-        assert "tinkertune.providers.spotify" not in p.read_text() and "tinkertune.providers.mixxx" not in p.read_text()
+        assert "songspindle.providers.spotify" not in p.read_text() and "songspindle.providers.mixxx" not in p.read_text()
 
 
 def test_no_backend_name_in_core():
@@ -327,7 +327,7 @@ def test_no_backend_name_in_core():
         text = _strip(p)
         assert not BACKEND_PRODUCT_WORDS.search(text), f"{p.name} names a backend product"
         assert not BACKEND_REPR_WORDS.search(text), f"{p.name} names a backend representation detail"
-        assert "tinkertune.backends" not in p.read_text(), f"{p.name} imports a backend"
+        assert "songspindle.backends" not in p.read_text(), f"{p.name} imports a backend"
 
 
 def test_capabilities_only_in_features_and_validate():

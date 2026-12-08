@@ -2,13 +2,13 @@ import json
 
 import pytest
 
-from tinkertune.core.match import LogicalTrack, collapse_source, group_library
-from tinkertune.core.score import (
+from songspindle.core.match import LogicalTrack, collapse_source, group_library
+from songspindle.core.score import (
     SignalIndex, _split_display, affinity_points, artist_affinity_table, artist_display_names, available_signals,
     order_key, recency_percentiles,
     score_track, tier, top_tracks_points, weight_scale,
 )
-from tinkertune.providers.interface import AdapterCapabilities
+from songspindle.providers.interface import AdapterCapabilities
 
 
 def spotify_caps(signals=("top_tracks", "saved", "recently_played", "container_recency")):

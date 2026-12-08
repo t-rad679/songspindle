@@ -1,5 +1,5 @@
-from tinkertune.core.containers import ContainerResolver, Named, slugify
-from tinkertune.core.records import Memberships, Record, Ref
+from songspindle.core.containers import ContainerResolver, Named, slugify
+from songspindle.core.records import Memberships, Record, Ref
 
 
 def _rec(identity, noun, name, segments=None, generated_by=None, snapshot=False):

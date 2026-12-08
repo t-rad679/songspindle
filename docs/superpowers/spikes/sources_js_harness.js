@@ -1,4 +1,4 @@
-/* Runs src/tinkertune/backends/trilium/sources.js under a minimal jQuery/DOM shim in
+/* Runs src/songspindle/backends/trilium/sources.js under a minimal jQuery/DOM shim in
  * node, so the widget's JavaScript can be EXECUTED rather than only `node --check`ed.
  *
  * Why this exists: the Trilium render sandbox cannot be reached from automation (ETAPI
@@ -29,7 +29,7 @@ class Q {
   constructor(sel, opts) { this.sel = sel; this.opts = opts || {}; }
   get length() { return this.opts.empty ? 0 : 1; }
   find(sel) {
-    if (sel === "#tinkertune-data") return new Q(sel, {json: true});
+    if (sel === "#songspindle-data") return new Q(sel, {json: true});
     return new Q(this.sel + " " + sel);
   }
   text(v) {

@@ -2,9 +2,9 @@
 
 The Spotify adapter uses the Spotify Web API directly with a refresh token the owner
 already holds — the file named by `credentialFile` on the Spotify `provider` config note
-(or `$TINKERTUNE_SPOTIFY_CREDENTIAL`, checked first). One common source of that file is an
+(or `$SONGSPINDLE_SPOTIFY_CREDENTIAL`, checked first). One common source of that file is an
 MCP server checkout; any app's refresh token with the same scopes works. If that credential
-is revoked, `tinkertune fetch --role source` fails with a `ProviderError` (exit 9) naming
+is revoked, `songspindle fetch --role source` fails with a `ProviderError` (exit 9) naming
 the token-refresh failure and pointing here.
 
 ## First: is it really dead?
@@ -12,7 +12,7 @@ the token-refresh failure and pointing here.
 ```
 python3 - <<'PY'
 import json, os, requests
-path = os.environ.get("TINKERTUNE_SPOTIFY_CREDENTIAL") or "<credentialFile from the provider note>"
+path = os.environ.get("SONGSPINDLE_SPOTIFY_CREDENTIAL") or "<credentialFile from the provider note>"
 c = json.load(open(os.path.expanduser(path)))
 r = requests.post('https://accounts.spotify.com/api/token',
                   data={'grant_type': 'refresh_token', 'refresh_token': c['refreshToken']},
@@ -28,7 +28,7 @@ rerun. A 400 `invalid_grant` means the refresh token is revoked.
 
 Re-run the authorization flow of whichever app issued the token (for an MCP server
 checkout, its README describes it) so it rewrites `refreshToken` in the same file, and
-`tinkertune` picks it up unchanged — nothing in `credentialFile`'s path or the provider
+`songspindle` picks it up unchanged — nothing in `credentialFile`'s path or the provider
 note needs to change. This is the path to take; the one below is the emergency.
 
 ## Emergency path: fetch through the MCP tools

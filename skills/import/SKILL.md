@@ -3,7 +3,7 @@ name: import
 description: After the owner has downloaded tracks, match each audio file to its sourced/acquired song note (flagging anything ambiguous instead of guessing), then on the owner's go-ahead run the beets import, verify the file landed on disk, and advance the note to imported. Use when the owner says they bought or downloaded tracks and wants them into the library. Narrow judgement; never writes to the Mixxx database.
 ---
 
-# tinkertune:import
+# songspindle:import
 
 Closes the loop for tracks the owner has acquired. Match → confirm → import → verify →
 transition. Library-container insertion is **not built**; this skill stops at `imported`
@@ -11,13 +11,13 @@ and prints what to add to the library container by hand.
 
 ## Where things are
 
-- **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
-  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
-  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+- **Tool:** this plugin, installed from this repository's venv. The command is `songspindle`.
+- **Marker and state:** `~/.config/songspindle/SONGSPINDLE.md` points at the active library;
+  `~/.local/state/songspindle/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/songspindle/reports/` (one Markdown report per sync). Commands run from any
   directory.
 - **The library itself lives in Trilium.** Read song notes with the Trilium MCP tools
-  (`get_note`, `get_attributes`); every write goes through `tinkertune transition` — never an
+  (`get_note`, `get_attributes`); every write goes through `songspindle transition` — never an
   MCP write tool, never by hand.
 - **`libraryRoot` and `beetsConfig` live on the Mixxx provider note**, not in a local config
   file — read them with the Trilium MCP `get_note`/`get_attributes` tools before running
@@ -47,8 +47,8 @@ silently truncate 24-bit sources.
 
 ## Backend first
 
-- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
-  `tinkertune:setup`.
+- **exit 3** — no `SONGSPINDLE.md` here or in `~/.config/songspindle`. Ask the owner which library to use, or offer
+  `songspindle:setup`.
 - **exit 5** — locked (`transition` is a writing command). Say who holds it and when it
   expires; never `unlock --force` without the owner.
 - **exit 6** — Trilium unreachable or too old. Say so and stop.
@@ -66,7 +66,7 @@ The owner points; this skill never downloads.
 ## Procedure
 
 1. **Build the candidate set — narrow on purpose.** Only song notes with `status` in
-   `sourced` or `acquired` are matching targets: `tinkertune queue --status sourced,acquired --json`
+   `sourced` or `acquired` are matching targets: `songspindle queue --status sourced,acquired --json`
    (or read the equivalent notes directly through the Trilium MCP tools if the owner wants a
    specific one). Read each candidate's title, artist names, album name, duration, ISRC, and
    its Links note's `releaseTitle` for the release it was bought from.
@@ -86,21 +86,21 @@ The owner points; this skill never downloads.
 6. **Verify on disk** — find the imported path (`beet ls -p <query>`) and check it exists.
    Only then:
    ```
-   tinkertune transition <songIdentity> acquired --actor owner      # only if still `sourced`, and only if the owner confirms they bought it
-   tinkertune transition <songIdentity> imported --actor agent --file-verified "<libraryRoot>/…"
+   songspindle transition <songIdentity> acquired --actor owner      # only if still `sourced`, and only if the owner confirms they bought it
+   songspindle transition <songIdentity> imported --actor agent --file-verified "<libraryRoot>/…"
    ```
    `acquired` is the **owner's** edge: run it only when they have said they obtained the file.
    `imported` is refused without a verified path.
 7. **Library-container insertion is gated and not built.** Print the imported paths and tell
    the owner to add them to the library container (crate/playlist) in Mixxx by hand. After
-   they rescan and re-add, the next `tinkertune:sync` sees the row in the library snapshot,
+   they rescan and re-add, the next `songspindle:sync` sees the row in the library snapshot,
    advances `status` to `playable`, and reports it. Do not write to the Mixxx database, ever.
 
 ## Constraints
 
 - No fuzzy matching thresholds. Equal-or-not, with the human deciding the rest.
 - Never rename, move, or retag files outside beets' own import.
-- Never edit a song note by hand; `tinkertune transition` is the only writer.
+- Never edit a song note by hand; `songspindle transition` is the only writer.
 - A FLAC file is converted to AIFF by beets' `convert` plugin during import; the FLAC does
   not enter the library (R29). Refuse the import, naming the missing key, if the owner's
   `beetsConfig` does not configure `convert` — importing a FLAC into the library would

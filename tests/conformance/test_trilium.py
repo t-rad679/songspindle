@@ -1,8 +1,8 @@
 import pytest
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.trilium import schema as S
-from tinkertune.backends.trilium.views import _existing_library_root
-from tinkertune.errors import NoLibraryError
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.trilium import schema as S
+from songspindle.backends.trilium.views import _existing_library_root
+from songspindle.errors import NoLibraryError
 from tests.conformance import suite
 from tests.fake_etapi import FakeEtapi
 
@@ -28,7 +28,7 @@ def _library_labelled_children(etapi: FakeEtapi, parent_id: str) -> list[str]:
 
 def test_setup_parent_rerun_adopts_instead_of_duplicating_root():
     """Defect 2 (Task 26), fast regression over FakeEtapi: re-running `setup --parent`
-    against the same parent used to create a SECOND `#tinkertuneLibrary` root every
+    against the same parent used to create a SECOND `#songspindleLibrary` root every
     time (`setup_library` decided purely from `b.library_id is None`, true for every
     fresh `TriliumBackend` — confirmed live against real Trilium 0.106.0, see
     task-26-report.md). A fresh parent still creates; a re-run against the SAME parent
@@ -50,7 +50,7 @@ def test_setup_parent_rerun_adopts_instead_of_duplicating_root():
 
 def test_existing_library_root_refuses_on_multiple_candidates():
     """Fix round 2 (review-confirmed, MEDIUM): `_existing_library_root` used to adopt
-    whichever `#tinkertuneLibrary` child it found first under the parent, with no
+    whichever `#songspindleLibrary` child it found first under the parent, with no
     ambiguity detection. This matters more than a hypothetical: it is exactly the state
     the duplicate-root defect (above) left behind for anyone who ran `setup --parent`
     twice before that fix landed — two real roots already sitting under one parent.

@@ -1,9 +1,9 @@
 import pytest
-from tinkertune import errors
+from songspindle import errors
 
 
 @pytest.mark.parametrize("cls,code", [
-    (errors.TinkerTuneError, 1), (errors.UsageError, 2), (errors.NoLibraryError, 3),
+    (errors.SongSpindleError, 1), (errors.UsageError, 2), (errors.NoLibraryError, 3),
     (errors.ValidationFindings, 4), (errors.LockedError, 5), (errors.BackendUnreachable, 6),
     (errors.CapabilityUnsupported, 7), (errors.RefusedError, 8), (errors.ProviderError, 9),
 ])
@@ -24,6 +24,6 @@ def test_choices_render_on_separate_lines():
 
 
 def test_unsettled_apply_error_is_exit_10():
-    from tinkertune.errors import TinkerTuneError, UnsettledApplyError
+    from songspindle.errors import SongSpindleError, UnsettledApplyError
     e = UnsettledApplyError("mixxx mutated, backend not settled", choices=("run fetch then sync",))
-    assert isinstance(e, TinkerTuneError) and e.exit_code == 10 and "run fetch then sync" in str(e)
+    assert isinstance(e, SongSpindleError) and e.exit_code == 10 and "run fetch then sync" in str(e)

@@ -1,5 +1,5 @@
-from tinkertune.core.records import Memberships, Record, Ref
-from tinkertune.core.render import album_title, bundles_html, burn_down_html, next_up_html, song_body_html, song_title, sync_details_html
+from songspindle.core.records import Memberships, Record, Ref
+from songspindle.core.render import album_title, bundles_html, burn_down_html, next_up_html, song_body_html, song_title, sync_details_html
 
 ENTRY = {"identity": "isrc:X", "isrc": "X", "title": "Majesty - CloZee Remix", "artists": [{"name": "Apashe", "provider_artist_id": "1"}],
          "album": {"name": "Majesty (CloZee Remix)"}, "direction": "source_only", "added_at": "2026-08-26T19:20:02Z", "wanted_in": ["spotify:pl"],
@@ -74,8 +74,8 @@ def test_widget_html_empty_states():
 
 
 def test_crates_html_groups_by_rule_and_is_deterministic():
-    from tinkertune.core.records import Memberships, Record, Ref
-    from tinkertune.core.render import crates_html
+    from songspindle.core.records import Memberships, Record, Ref
+    from songspindle.core.render import crates_html
     rule = Record("crate_rule", "Mana", "r1", "Mana", {"crateName": "Mana", "family": "combinations", "tagPrefix": "color/", "maxSize": 2, "members": 5, "missing": 1})
     simple = Record("crate_rule", "Fast", "r2", "Fast", {"crateName": "Fast", "criteria": "bpm >= 140", "members": 2, "missing": 0})
     c1 = Record("library_container", "mixxx:40", "n40", "Mana - Two - Blue/White", {"containerName": "Mana - Two - Blue/White", "segments": ["Mana", "Two", "Blue/White"], "members": 3, "missing": 1}, Memberships(generated_by=Ref("crate_rule", "Mana")))
@@ -85,12 +85,12 @@ def test_crates_html_groups_by_rule_and_is_deterministic():
     assert html == crates_html([simple, rule], [c1, hand, c2]), "sorted, not input order"
     assert html.index("Fast") < html.index("Mana") and "bpm >= 140" in html and "combinations over color/ (sizes 1..2)" in html
     assert "World Bass" not in html and "<td>3</td><td>1</td>" in html and 'href="#root/n40"' in html
-    assert crates_html([], []) == "<p>No generated crates. Add a Crate Rule under TINKERTUNE/Crate Rules and run <code>tinkertune crates apply</code>.</p>"
+    assert crates_html([], []) == "<p>No generated crates. Add a Crate Rule under SONGSPINDLE/Crate Rules and run <code>songspindle crates apply</code>.</p>"
 
 
 def test_crates_html_escapes_lt_in_criteria_but_not_gte():
-    from tinkertune.core.records import Memberships, Record, Ref
-    from tinkertune.core.render import crates_html
+    from songspindle.core.records import Memberships, Record, Ref
+    from songspindle.core.render import crates_html
     rule = Record("crate_rule", "Slow", "r3", "Slow", {"crateName": "Slow", "criteria": "bpm < 120 AND tag:a"})
     c = Record("library_container", "mixxx:42", "n42", "Slow", {"containerName": "Slow", "segments": ["Slow"], "members": 1, "missing": 0},
                Memberships(generated_by=Ref("crate_rule", "Slow")))
@@ -101,17 +101,17 @@ def test_crates_html_escapes_lt_in_criteria_but_not_gte():
 
 
 def test_sources_dashboard_html_is_boot_line_data_block_and_root():
-    from tinkertune.core.render import extract_dashboard_data, sources_dashboard_html
+    from songspindle.core.render import extract_dashboard_data, sources_dashboard_html
     html = sources_dashboard_html([], [], {})
     assert html.startswith('<p id="tt-boot">') and "Sync details" in html, "a reader with no script still learns where the links are"
     assert html.endswith('<div id="tt-root"></div>')
-    assert html.count('<script type="application/json" id="tinkertune-data">') == 1
+    assert html.count('<script type="application/json" id="songspindle-data">') == 1
     data = extract_dashboard_data(html)
     assert data["rows"] == [] and data["totals"]["shown"] == 0
 
 
 def test_sources_dashboard_html_escapes_script_breakers_and_is_deterministic():
-    from tinkertune.core.render import extract_dashboard_data, sources_dashboard_html
+    from songspindle.core.render import extract_dashboard_data, sources_dashboard_html
     s = _song("isrc:A", "nA", "A - One", "A", 90, status="sourced", isrc="A")
     links = {"isrc:A": [{"url": "https://x.example/a?q=</script><b>", "release_title": "</script><b>boom & bust", "release_scope": "track",
                          "source_type": "other", "price": "$1", "formats": ["wav"], "trust": 4, "quality": 4, "status": "candidate"}]}
@@ -126,15 +126,15 @@ def test_sources_dashboard_html_escapes_script_breakers_and_is_deterministic():
 
 def test_extract_dashboard_data_refuses_a_note_without_a_block():
     import pytest
-    from tinkertune.core.render import extract_dashboard_data
+    from songspindle.core.render import extract_dashboard_data
     with pytest.raises(ValueError):
         extract_dashboard_data("<p>hand-edited</p>")
     with pytest.raises(ValueError):
-        extract_dashboard_data('<script type="application/json" id="tinkertune-data">{not json</script>')
+        extract_dashboard_data('<script type="application/json" id="songspindle-data">{not json</script>')
 
 
 def test_the_sources_table_shows_an_unverified_candidate():
-    from tinkertune.core.render import sources_table
+    from songspindle.core.render import sources_table
     flagged = {**LINKS[0], "verification": {"verdict": "blocked", "detail": "HTTP 403", "checked_at": "2026-12-04T10:00:00+00:00"},
                "unverified_reason": "read in a browser: track 3 of 8, 4:24, $7"}
     html = sources_table([flagged])

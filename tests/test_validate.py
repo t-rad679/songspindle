@@ -1,12 +1,12 @@
 import json
 import pytest
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core import validate as VAL
-from tinkertune.core import values as V
-from tinkertune.core.features import Capability
-from tinkertune.core.plan import ReIdentify
-from tinkertune.core.records import Ref
-from tinkertune.errors import UsageError
+from songspindle.backends.fake import FakeBackend
+from songspindle.core import validate as VAL
+from songspindle.core import values as V
+from songspindle.core.features import Capability
+from songspindle.core.plan import ReIdentify
+from songspindle.core.records import Ref
+from songspindle.errors import UsageError
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -129,7 +129,7 @@ def test_config_findings(synced):
 
 
 def test_version_drift(synced):
-    (synced / "TINKERTUNE.md").write_text((synced / "TINKERTUNE.md").read_text().replace("---\n", "---\ntrilium_version: fake-0\n", 1))
+    (synced / "SONGSPINDLE.md").write_text((synced / "SONGSPINDLE.md").read_text().replace("---\n", "---\ntrilium_version: fake-0\n", 1))
     code, checks, _ = _checks(synced)
     assert "version-drift" in checks
 
@@ -149,7 +149,7 @@ def test_flagged_songs_get_the_invalid_tag_on_the_next_sync(synced):
     b._save()
     assert run(["validate"], synced)[0] == 4
     run(["sync"], synced)
-    assert "tinkertune/invalid" in _b(synced).find("song", song.identity).attributes["tag"]
+    assert "songspindle/invalid" in _b(synced).find("song", song.identity).attributes["tag"]
 
 
 def test_stale_tag_from_disabled_tag_mapping_is_reported(synced):

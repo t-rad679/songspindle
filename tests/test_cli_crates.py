@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core import values as V
-from tinkertune.core.plan import SetSystemAttributes
-from tinkertune.core.records import Ref
+from songspindle.backends.fake import FakeBackend
+from songspindle.core import values as V
+from songspindle.core.plan import SetSystemAttributes
+from songspindle.core.records import Ref
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -66,13 +66,13 @@ def test_plan_writes_report_prints_table_and_writes_no_notes(project):
 
 def test_plan_requires_marker(project, tmp_path):
     code, out, err = run(["crates", "plan"], tmp_path)
-    assert code == 3 and "TINKERTUNE.md" in err
+    assert code == 3 and "SONGSPINDLE.md" in err
 
 
 def test_plan_refuses_stale_snapshot_unless_allowed(project, monkeypatch):
-    code, out, err = run(["crates", "plan"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    code, out, err = run(["crates", "plan"], project, env={"SONGSPINDLE_TEST_STALE": "1"})
     assert code == 9 and "treated as stale" in err and "--allow-stale-snapshot" in err
-    code, out, err = run(["crates", "plan", "--allow-stale-snapshot"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    code, out, err = run(["crates", "plan", "--allow-stale-snapshot"], project, env={"SONGSPINDLE_TEST_STALE": "1"})
     assert code == 0 and "stale" in sorted((project / "reports").glob("*-crates-plan.md"))[-1].read_text()
 
 
@@ -91,7 +91,7 @@ def test_criteria_errors_exit_2_and_refusals_exit_8(project):
     code, out, err = run(["crates", "plan"], project)
     assert code == 2 and "Camelot" in err and "column 7" in err
     b = _backend(project)
-    from tinkertune.core.plan import Delete
+    from songspindle.core.plan import Delete
     b.apply([Delete(Ref("crate_rule", "Broken"), "explicit")], {}, None)                 # remove the broken rule with our own op
     _rule(b, "white bass", criteria="tag:color/blue")                                     # collides with "White Bass"
     code, out, err = run(["crates", "plan"], project)
@@ -101,8 +101,8 @@ def test_criteria_errors_exit_2_and_refusals_exit_8(project):
 def test_generated_in_reference_is_a_usage_error_naming_the_tag_mapping_remedy(project):
     b = _backend(project)
     gen = Ref("library_container", "mixxx:77")
-    from tinkertune.core.plan import Create
-    from tinkertune.core.records import Memberships
+    from songspindle.core.plan import Create
+    from songspindle.core.records import Memberships
     b.apply([Create(gen, "White Bass", "<p/>", {"identity": gen.identity, "provider": "mixxx", "providerRole": "library", "containerNoun": "crate",
                                                  "containerId": "77", "containerName": "White Bass", "segments": ["White Bass"], "depth": 1},
                     Memberships(generated_by=Ref("crate_rule", "White Bass")))], {}, None)
@@ -129,11 +129,11 @@ def test_family_plan_and_ceiling_refusal(project):
 
 def test_crates_plan_refuses_an_unsynced_backend(project):
     from tests.fixtures.providers import FakeLibrary
-    from tinkertune.config.records import ProviderConfig
+    from songspindle.config.records import ProviderConfig
     FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library").set_members("crate", "1", ["551"])
     assert run(["fetch"], project)[0] == 0
     code, out, err = run(["crates", "plan"], project)
-    assert code == 2 and "tinkertune sync" in err
+    assert code == 2 and "songspindle sync" in err
 
 
 def _mixxx_state(project, tmp_path=None):
@@ -178,7 +178,7 @@ def test_apply_writes_settles_and_converges(project, monkeypatch):
 
 def test_adoption_gate_then_adopt(project):
     from tests.fixtures.providers import FakeLibrary
-    from tinkertune.config.records import ProviderConfig
+    from songspindle.config.records import ProviderConfig
     lib = FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library")
     info, _ = lib.create_container("crate", "White Bass")
     lib.set_members("crate", info.container_id, ["551"])
@@ -233,10 +233,10 @@ def test_mid_loop_failure_reports_three_restore_paths_and_exit_10(project):
 
 
 def test_settle_failure_is_exit_10_and_names_fetch_then_sync(project, monkeypatch):
-    import tinkertune.core.crates as K
+    import songspindle.core.crates as K
     monkeypatch.setattr(K, "run_sync", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("etapi 502")))
     rc, out, err = run(["crates", "apply", "--yes"], project)
-    assert rc == 10 and "crates written, backend not settled" in err and "etapi 502" in err and "`tinkertune fetch`" in err and "`tinkertune sync`" in err
+    assert rc == 10 and "crates written, backend not settled" in err and "etapi 502" in err and "`songspindle fetch`" in err and "`songspindle sync`" in err
     assert not (project / "state" / ".lock").exists(), "the lock is released even on exit 10"
 
 
@@ -339,8 +339,8 @@ def per_provider_stores(monkeypatch):
     assert-rewrite warning on every run of this file."""
     import os
 
-    import tinkertune.core.sync as cs
-    import tinkertune.providers.fetch as pf
+    import songspindle.core.sync as cs
+    import songspindle.providers.fetch as pf
     from tests.fixtures.providers import FakeLibraryMounted, FakeSource
 
     class OwnStore(FakeLibraryMounted):

@@ -1,9 +1,9 @@
 import pytest
 
-from tinkertune.core import crates as K
-from tinkertune.core.records import Ref
-from tinkertune.errors import LockedError, ProviderError, RefusedError, UnsettledApplyError
-from tinkertune.providers.interface import ContainerInfo, MutationFailed, MutationOutcome
+from songspindle.core import crates as K
+from songspindle.core.records import Ref
+from songspindle.errors import LockedError, ProviderError, RefusedError, UnsettledApplyError
+from songspindle.providers.interface import ContainerInfo, MutationFailed, MutationOutcome
 from tests.test_crates_plan import HAND, LIB, OLD, RULE, ROWS, SONGS, WHOLE, _container, _inputs, _rule, _snap, _song
 
 

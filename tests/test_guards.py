@@ -2,9 +2,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tinkertune.core import guards
-from tinkertune.core.diff import ContainerSnap
-from tinkertune.errors import ProviderError
+from songspindle.core import guards
+from songspindle.core.diff import ContainerSnap
+from songspindle.errors import ProviderError
 
 
 def _snap(fetched_at="2026-10-16T10:00:00Z", warnings=()):
@@ -25,7 +25,7 @@ def test_newer_database_is_refused_with_both_timestamps_and_the_remedy():
         guards.refuse_if_snapshot_stale(_snap(), datetime(2026, 10, 16, 10, 0, 1, tzinfo=timezone.utc))
     msg = str(e.value)
     assert "mixxx:*" in msg and "2026-10-16T10:00:00Z" in msg and "2026-10-16T10:00:01Z" in msg
-    assert "tinkertune fetch" in msg and "--allow-stale-snapshot" in msg
+    assert "songspindle fetch" in msg and "--allow-stale-snapshot" in msg
 
 
 def test_undeterminable_mtime_fails_safe_as_stale():
@@ -40,7 +40,7 @@ def test_allow_stale_returns_a_notice_instead_of_raising():
 
 
 def test_library_root_guard_moved_but_still_reachable_from_sync():
-    from tinkertune.core import sync
+    from songspindle.core import sync
     assert sync._refuse_if_library_root_unavailable is guards.refuse_if_library_root_unavailable
     with pytest.raises(ProviderError):
         guards.refuse_if_library_root_unavailable(_snap(warnings=[{"code": "library_root_unavailable", "message": "all 16 paths missing"}]))
@@ -59,8 +59,8 @@ def test_naive_source_mtime_is_interpreted_as_utc_for_stale_check():
 
 
 def test_backend_unsynced_guard_compares_snapshot_hashes():
-    from tinkertune.core.records import Record
-    from tinkertune.errors import UsageError
+    from songspindle.core.records import Record
+    from songspindle.errors import UsageError
     snap = _snap()
     snap.content_hash = "sha256:new"
     attrs = {"provider": "mixxx", "containerNoun": "library", "containerId": "*"}
@@ -70,11 +70,11 @@ def test_backend_unsynced_guard_compares_snapshot_hashes():
     guards.refuse_if_backend_unsynced([snap], [])                 # a container with no note yet is not a mismatch
     with pytest.raises(UsageError) as e:
         guards.refuse_if_backend_unsynced([snap], [stale])
-    assert "mixxx:*" in str(e.value) and "tinkertune sync" in str(e.value)
+    assert "mixxx:*" in str(e.value) and "songspindle sync" in str(e.value)
 
 
 def _crate_snap(content_hash="sha256:live"):
-    from tinkertune.core.records import container_identity
+    from songspindle.core.records import container_identity
     return ContainerSnap(container_identity("mixxx", "crate", "1"), "library", "mixxx", "crate", "1",
                          "Mixxx crate 1", {}, [], content_hash, "2026-10-16T10:00:00Z")
 
@@ -84,7 +84,7 @@ def test_backend_synced_guard_follows_the_triple_to_the_snapshot_bearing_survivo
     ('mixxx:crate:1') with no snapshotHash, and the live note holds the old-looking identity
     ('mixxx:1') with the matching hash. Matching on the identity string (rather than the
     (provider, noun, containerId) triple) would land on the husk and wrongly refuse."""
-    from tinkertune.core.records import Record
+    from songspindle.core.records import Record
     snap = _crate_snap("sha256:live")
     husk = Record("library_container", "mixxx:crate:1", "n1", "H",
                  {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"})
@@ -94,18 +94,18 @@ def test_backend_synced_guard_follows_the_triple_to_the_snapshot_bearing_survivo
 
 
 def test_backend_unsynced_guard_still_catches_a_real_hash_mismatch():
-    from tinkertune.core.records import Record
-    from tinkertune.errors import UsageError
+    from songspindle.core.records import Record
+    from songspindle.errors import UsageError
     snap = _crate_snap("sha256:live")
     live = Record("library_container", "mixxx:1", "n2", "L",
                  {"provider": "mixxx", "containerNoun": "crate", "containerId": "1", "snapshotHash": "sha256:old"})
     with pytest.raises(UsageError) as e:
         guards.refuse_if_backend_unsynced([snap], [live])
-    assert snap.identity in str(e.value) and "tinkertune sync" in str(e.value)
+    assert snap.identity in str(e.value) and "songspindle sync" in str(e.value)
 
 
 def test_backend_unsynced_guard_skips_a_triple_with_no_note_at_all():
-    from tinkertune.core.records import Record
+    from songspindle.core.records import Record
     snap = _crate_snap("sha256:live")
     other = Record("library_container", "mixxx:2", "n3", "Other",
                    {"provider": "mixxx", "containerNoun": "crate", "containerId": "2", "snapshotHash": "sha256:x"})
@@ -115,14 +115,14 @@ def test_backend_unsynced_guard_skips_a_triple_with_no_note_at_all():
 def test_backend_unsynced_guard_fails_closed_when_the_group_has_no_snapshot_bearing_note():
     """Notes exist for the snapshot's triple, but none of them carry a snapshotHash — nothing
     proves the backend reflects the snapshot, so the guard must fail closed and refuse."""
-    from tinkertune.core.records import Record
-    from tinkertune.errors import UsageError
+    from songspindle.core.records import Record
+    from songspindle.errors import UsageError
     snap = _crate_snap("sha256:live")
     husk = Record("library_container", "mixxx:crate:1", "n1", "H",
                  {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"})
     with pytest.raises(UsageError) as e:
         guards.refuse_if_backend_unsynced([snap], [husk])
-    assert snap.identity in str(e.value) and "tinkertune sync" in str(e.value)
+    assert snap.identity in str(e.value) and "songspindle sync" in str(e.value)
 
 
 def test_backend_unsynced_guard_ambiguous_survivor_does_not_suggest_sync():
@@ -134,8 +134,8 @@ def test_backend_unsynced_guard_ambiguous_survivor_does_not_suggest_sync():
     snapshotHash, so `_collapse` fails closed and both survive as separate entries —
     `refuse_if_backend_unsynced` must still refuse, but its remedy must send the owner to
     `validate`/`prune`/an explicit-id delete, never to `sync`."""
-    from tinkertune.core.records import Record
-    from tinkertune.errors import UsageError
+    from songspindle.core.records import Record
+    from songspindle.errors import UsageError
     snap = _crate_snap("sha256:live")
     attrs = {"provider": "mixxx", "containerNoun": "crate", "containerId": "1"}
     a = Record("library_container", "mixxx:1", "n1", "A", dict(attrs))
@@ -144,5 +144,5 @@ def test_backend_unsynced_guard_ambiguous_survivor_does_not_suggest_sync():
         guards.refuse_if_backend_unsynced([snap], [a, b])
     msg = str(e.value)
     assert snap.identity in msg
-    assert "tinkertune sync" not in msg, "the remedy for an ambiguous survivor must never suggest running sync"
-    assert "tinkertune validate" in msg and "container-identity-conflict" in msg
+    assert "songspindle sync" not in msg, "the remedy for an ambiguous survivor must never suggest running sync"
+    assert "songspindle validate" in msg and "container-identity-conflict" in msg

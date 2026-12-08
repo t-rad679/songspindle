@@ -1,7 +1,7 @@
 import pytest
-from tinkertune.backends.trilium import views
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.interface import LibrarySpec
+from songspindle.backends.trilium import views
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.interface import LibrarySpec
 from tests.fake_etapi import FakeEtapi
 
 
@@ -24,7 +24,7 @@ def test_setup_is_idempotent_and_refresh_restores_labels():
     # sorted the way the queue is (§9.3); the board stays available as a view switch.
     assert pipeline["type"] == "search" and labels["viewType"] == "table" and labels["board:groupBy"] == "status"
     assert "hidePromotedAttributes" not in labels, "a table with promoted attributes hidden has no columns at all"
-    assert labels["searchString"] == (f"#tinkertuneType=song #identity note.ancestors.noteId = '{lib.library_id}' "
+    assert labels["searchString"] == (f"#songspindleType=song #identity note.ancestors.noteId = '{lib.library_id}' "
                                       "orderBy #tier, #score desc, #isrc")
     # Trilium help, Collections → Table → "Use in search": a saved search's table columns
     # are promoted-attribute definitions on the search note itself.
@@ -74,8 +74,8 @@ def test_refresh_converts_a_legacy_render_widget_in_place():
     wid = lib.roles["widget:burnDown"]
     etapi.patch_note(wid, type="render", mime="")
     jsx, _ = etapi.create_note(wid, "Burn-down.jsx", "code", "export default function() {}", mime="text/jsx")
-    etapi.create_attribute(jsx["noteId"], "label", "tinkertuneRole", "widget:burnDown:jsx")
-    etapi.create_attribute(jsx["noteId"], "label", "tinkertuneSystem", "")
+    etapi.create_attribute(jsx["noteId"], "label", "songspindleRole", "widget:burnDown:jsx")
+    etapi.create_attribute(jsx["noteId"], "label", "songspindleSystem", "")
     etapi.create_attribute(wid, "relation", "renderNote", jsx["noteId"])
     etapi.put_content(wid, "")
     assert b.refresh_views() == ["widget:burnDown"]
@@ -101,7 +101,7 @@ def test_quick_links_note_is_written_at_setup_and_kept_current_on_refresh():
     lib = b.setup(LibrarySpec("L", parent["noteId"]))
     html = etapi.get_content(lib.roles["widget:quickLinks"])
     assert f'href="#root/{lib.roles["songs"]}"' in html and "Songs" in html
-    assert "Run <code>tinkertune sync</code>" not in html, "quick links content must replace the generic text-widget placeholder"
+    assert "Run <code>songspindle sync</code>" not in html, "quick links content must replace the generic text-widget placeholder"
     etapi.put_content(lib.roles["widget:quickLinks"], "<p>stale</p>")
     assert b.refresh_views() == ["widget:quickLinks"]
     assert etapi.get_content(lib.roles["widget:quickLinks"]) == html
@@ -134,8 +134,8 @@ def test_refresh_promotes_provider_id_labels_once_a_provider_exists():
 
 
 def test_refresh_creates_the_crates_widget_on_a_pre_cycle_2_library():
-    from tinkertune.backends.interface import REQUIRED_ROLES
-    from tinkertune.core.render import crates_html
+    from songspindle.backends.interface import REQUIRED_ROLES
+    from songspindle.core.render import crates_html
     etapi = FakeEtapi()
     parent, _ = etapi.create_note("root", "P", "text")
     b = TriliumBackend("http://fake/etapi", "t", None, client=etapi)
@@ -172,7 +172,7 @@ def test_refresh_recreates_role_notes_that_do_not_exist_at_all():
     rules = etapi.get_note(roles["crateRules"])
     assert rules["type"] == "book"
     assert [a["value"] for a in rules["attributes"] if a["name"] == "viewType"] == ["table"]
-    assert roles["crateRules"] in etapi.get_note(roles["config"])["childNoteIds"], "a child of TINKERTUNE, not of the library root"
+    assert roles["crateRules"] in etapi.get_note(roles["config"])["childNoteIds"], "a child of SONGSPINDLE, not of the library root"
     # Stronger than the main branch's version of this fix: cycle-2's `refresh` goes on to
     # write every widget's rendered body, so a recreated widget never LEAVES as the
     # placeholder it was seeded with — it comes back already rendered.
@@ -182,10 +182,10 @@ def test_refresh_recreates_role_notes_that_do_not_exist_at_all():
 
 
 def test_sources_script_is_a_shipped_file_that_touches_only_the_container_api():
-    from tinkertune.backends.trilium import schema as S
+    from songspindle.backends.trilium import schema as S
     text = S.sources_script()
     assert S.SOURCES_SCRIPT_PATH.name == "sources.js" and text == S.SOURCES_SCRIPT_PATH.read_text(encoding="utf-8")
-    assert "api.$container" in text and "#tinkertune-data" in text and "#tt-root" in text
+    assert "api.$container" in text and "#songspindle-data" in text and "#tt-root" in text
     for forbidden in ("api.searchForNotes", "api.runOnBackend", "require(", "import "):
         assert forbidden not in text, f"the dashboard touches no API but api.$container (§4): {forbidden}"
     assert "navigator.clipboard" in text and "execCommand" in text, "§5.3: clipboard with the execCommand fallback"
@@ -205,10 +205,10 @@ def _fresh():
 
 
 def test_setup_creates_the_sources_render_note_its_view_and_its_script():
-    from tinkertune.backends.interface import REQUIRED_ROLES
-    from tinkertune.backends.trilium import schema as S
-    from tinkertune.core import sources as SRC
-    from tinkertune.core.render import sources_dashboard_html
+    from songspindle.backends.interface import REQUIRED_ROLES
+    from songspindle.backends.trilium import schema as S
+    from songspindle.core import sources as SRC
+    from songspindle.core.render import sources_dashboard_html
     etapi, b, lib = _fresh()
     for role in SRC.SOURCES_ROLES:
         assert role in REQUIRED_ROLES and lib.roles[role]
@@ -219,7 +219,7 @@ def test_setup_creates_the_sources_render_note_its_view_and_its_script():
     assert script["parentNoteIds"] == [view["noteId"]], "the help's hard requirement: a direct child of the HTML note"
     owned = lambda n: {(a["type"], a["name"], a["value"]) for a in n["attributes"] if a["noteId"] == n["noteId"]}
     assert ("relation", "renderNote", view["noteId"]) in owned(src)
-    assert {("label", "tinkertuneSystem", ""), ("label", "archived", "")} <= owned(view) and {("label", "tinkertuneSystem", ""), ("label", "archived", "")} <= owned(script)
+    assert {("label", "songspindleSystem", ""), ("label", "archived", "")} <= owned(view) and {("label", "songspindleSystem", ""), ("label", "archived", "")} <= owned(script)
     assert ("label", "archived", "") not in owned(src), "only Sources is visible in the tree"
     assert etapi.get_content(view["noteId"]) == sources_dashboard_html([], [], {})
     assert etapi.get_content(script["noteId"]) == S.sources_script(), "the note is the shipped file, byte for byte"
@@ -229,7 +229,7 @@ def test_setup_creates_the_sources_render_note_its_view_and_its_script():
 
 
 def test_refresh_creates_the_sources_notes_on_a_library_that_predates_them():
-    from tinkertune.core import sources as SRC
+    from songspindle.core import sources as SRC
     etapi, b, lib = _fresh()
     etapi.delete_note(lib.roles[SRC.SOURCES_ROLE])                     # cascades to the view and the script
     b.roles = b._load_roles(etapi.get_note(b.library_id))
@@ -242,8 +242,8 @@ def test_refresh_creates_the_sources_notes_on_a_library_that_predates_them():
 
 
 def test_refresh_repairs_a_deleted_script_a_retyped_note_a_lost_relation_and_a_drifted_script():
-    from tinkertune.backends.trilium import schema as S
-    from tinkertune.core import sources as SRC
+    from songspindle.backends.trilium import schema as S
+    from songspindle.core import sources as SRC
     etapi, b, lib = _fresh()
     src_id, view_id, script_id = (lib.roles[r] for r in SRC.SOURCES_ROLES)
     etapi.delete_note(script_id)
@@ -262,10 +262,10 @@ def test_refresh_repairs_a_deleted_script_a_retyped_note_a_lost_relation_and_a_d
 
 
 def test_sources_view_is_written_from_the_sourced_songs_links_at_setup_and_refresh():
-    from tinkertune.core.plan import AppendLink, SetStatus
-    from tinkertune.core.records import LIBRARY_REF
-    from tinkertune.core.render import extract_dashboard_data
-    from tinkertune.core import sources as SRC
+    from songspindle.core.plan import AppendLink, SetStatus
+    from songspindle.core.records import LIBRARY_REF
+    from songspindle.core.render import extract_dashboard_data
+    from songspindle.core import sources as SRC
     from tests.conformance import suite
     etapi, b, lib = _fresh()
     b.apply(suite._seed_plan(), {}, None)

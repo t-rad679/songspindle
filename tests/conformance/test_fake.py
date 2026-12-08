@@ -1,9 +1,9 @@
 import pytest
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.features import Capability
-from tinkertune.core.plan import Create, SetMemberships
-from tinkertune.core.records import Memberships, Ref
-from tinkertune.errors import NoLibraryError
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.features import Capability
+from songspindle.core.plan import Create, SetMemberships
+from songspindle.core.records import Memberships, Ref
+from songspindle.errors import NoLibraryError
 from tests.conformance import suite
 
 

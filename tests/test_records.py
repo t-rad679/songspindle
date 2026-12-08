@@ -1,6 +1,6 @@
 import pytest
 
-from tinkertune.core.records import (Memberships, Record, Ref, album_identity, artist_identity,
+from songspindle.core.records import (Memberships, Record, Ref, album_identity, artist_identity,
                                      container_identity, song_identity)
 
 
@@ -56,7 +56,7 @@ def test_targets_deduplicates_overlapping_refs():
 
 
 def test_memberships_as_dict_is_sparse_for_generation_fields():
-    from tinkertune.core.records import Memberships, Ref
+    from songspindle.core.records import Memberships, Ref
     plain = Memberships(album=Ref("album", "a"), artists=(Ref("artist", "b"),))
     assert set(plain.as_dict()) == {"album", "artists", "wanted_in", "playable_in", "paired"}
     gen = Memberships(generated_by=Ref("crate_rule", "World Bass"), generated_crates=(Ref("library_container", "mixxx:7"),))
@@ -71,7 +71,7 @@ def test_memberships_as_dict_is_sparse_for_generation_fields():
 def test_container_identity_includes_the_noun():
     # R29: the identity renders the whole triple. Dropping the noun lets a Mixxx crate
     # and a Mixxx playlist with the same integer id claim one identity.
-    from tinkertune.core.records import container_identity
+    from songspindle.core.records import container_identity
     assert container_identity("mixxx", "crate", "1") == "mixxx:crate:1"
     assert container_identity("mixxx", "playlist", "1") == "mixxx:playlist:1"
     assert container_identity("mixxx", "library", "*") == "mixxx:library:*"

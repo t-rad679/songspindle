@@ -1,5 +1,5 @@
 import pytest
-from tinkertune.providers.ratelimit import TokenBucket
+from songspindle.providers.ratelimit import TokenBucket
 
 
 def test_never_more_than_per_min_in_any_sliding_minute():

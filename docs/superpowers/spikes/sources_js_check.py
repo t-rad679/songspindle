@@ -21,12 +21,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tinkertune.core.records import Memberships, Record, Ref
-from tinkertune.core.sources import sources_model
+from songspindle.core.records import Memberships, Record, Ref
+from songspindle.core.sources import sources_model
 
 HERE = Path(__file__).resolve().parent
 HARNESS = HERE / "sources_js_harness.js"
-SCRIPT = HERE.parents[2] / "src" / "tinkertune" / "backends" / "trilium" / "sources.js"
+SCRIPT = HERE.parents[2] / "src" / "songspindle" / "backends" / "trilium" / "sources.js"
 PL = Ref("source_container", "spotify:playlist:pl1")
 ALBUM_URL = "https://label.bandcamp.com/album/majesty"
 

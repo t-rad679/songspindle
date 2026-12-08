@@ -3,8 +3,8 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tinkertune"
-version = "0.2.0"
+name = "songspindle"
+version = "0.3.0"
 description = "DJ library management on a knowledge-management backend: diff what you love against what you can play, rank the gap, research sources, keep Trilium in sync."
 requires-python = ">=3.12"
 dependencies = ["typer>=0.12", "requests>=2.31", "pyyaml>=6.0"]
@@ -13,15 +13,15 @@ dependencies = ["typer>=0.12", "requests>=2.31", "pyyaml>=6.0"]
 dev = ["pytest>=8"]
 
 [project.scripts]
-tinkertune = "tinkertune.cli:main"
+songspindle = "songspindle.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"tinkertune.backends.trilium" = ["templates/*.json", "*.js"]
+"songspindle.backends.trilium" = ["templates/*.json", "*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = ["timing: measures operation counts and wall time", "live: needs TINKERTUNE_TEST_ETAPI_URL"]
+markers = ["timing: measures operation counts and wall time", "live: needs SONGSPINDLE_TEST_ETAPI_URL"]

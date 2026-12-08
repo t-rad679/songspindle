@@ -3,7 +3,7 @@
 Builds a throwaway subtree DIRECTLY UNDER `root` over raw ETAPI — a dashboard book note
 holding a `render` note whose HTML child embeds a JSON data block and whose frontend
 script child answers the spike's questions on screen — then, with `--teardown`, deletes
-it and sweeps for residue. Never touches the TinkerTune library note; the discipline is
+it and sweeps for residue. Never touches the SongSpindle library note; the discipline is
 docs/TRILIUM.md's "live checklist".
 
     .venv/bin/python docs/superpowers/spikes/sources_render_spike.py build
@@ -15,17 +15,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from tinkertune.backends.trilium.etapi import EtapiClient, read_token
+from songspindle.backends.trilium.etapi import EtapiClient, read_token
 
-MARK = "tinkertuneSpike"                        # every note the spike creates carries this label
+MARK = "songspindleSpike"                        # every note the spike creates carries this label
 DEFAULT_URL = "http://localhost:37840/etapi"
-DEFAULT_TOKEN = Path.home() / ".config" / "tinkertune" / "etapi-token"
+DEFAULT_TOKEN = Path.home() / ".config" / "songspindle" / "etapi-token"
 DEFAULT_SCRIPT_MIME = "application/javascript;env=frontend"
 
 HTML = (
     '<p id="tt-boot">Q2 NO: the frontend script has not run (this line should have been replaced).</p>'
     '<div id="tt-root"></div>'
-    '<script type="application/json" id="tinkertune-data">{"q6": "the data block survived", "n": 3}</script>'
+    '<script type="application/json" id="songspindle-data">{"q6": "the data block survived", "n": 3}</script>'
 )
 
 JS = r"""(function () {
@@ -34,13 +34,13 @@ JS = r"""(function () {
   var $boot = $root.find("#tt-boot");
   var $out = $root.find("#tt-root");
   var dataMsg;
-  try { var d = JSON.parse($root.find("#tinkertune-data").text()); dataMsg = "Q6 yes: " + d.q6 + " (n=" + d.n + ")"; }
+  try { var d = JSON.parse($root.find("#songspindle-data").text()); dataMsg = "Q6 yes: " + d.q6 + " (n=" + d.n + ")"; }
   catch (e) { dataMsg = "Q6 NO: data block missing or unparseable: " + e; }
   $boot.text("Q2 yes: api.$container + jQuery work (" + (typeof jQuery !== "undefined" ? "global jQuery" : "constructor fallback") + ")");
   jq("<p>").text(dataMsg).appendTo($out);
   jq("<p>").append(jq("<a>").attr({href: "https://example.com/", target: "_blank", rel: "noopener"})
     .text("Q5: click me - does a new tab open, the system browser, or nothing?")).appendTo($out);
-  var $btn = jq('<button type="button">').text("Q4: copy 'tinkertune spike' to the clipboard").appendTo($out);
+  var $btn = jq('<button type="button">').text("Q4: copy 'songspindle spike' to the clipboard").appendTo($out);
   var $res = jq("<span>").text(" (not tried yet)").appendTo($out);
   function fallback(text) {
     var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
@@ -49,11 +49,11 @@ JS = r"""(function () {
   }
   $btn.on("click", function () {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText("tinkertune spike").then(
+      navigator.clipboard.writeText("songspindle spike").then(
         function () { $res.text(" navigator.clipboard OK - paste somewhere to confirm"); },
-        function (e) { $res.text(" navigator.clipboard FAILED (" + e + "); execCommand fallback: " + (fallback("tinkertune spike") ? "OK" : "failed")); });
+        function (e) { $res.text(" navigator.clipboard FAILED (" + e + "); execCommand fallback: " + (fallback("songspindle spike") ? "OK" : "failed")); });
     } else {
-      $res.text(" no navigator.clipboard here; execCommand fallback: " + (fallback("tinkertune spike") ? "OK" : "failed"));
+      $res.text(" no navigator.clipboard here; execCommand fallback: " + (fallback("songspindle spike") ? "OK" : "failed"));
     }
   });
   jq("<p>").append(jq('<input type="search" placeholder="Q2b: an input element survived">')).appendTo($out);
@@ -66,7 +66,7 @@ def _client(args: argparse.Namespace) -> EtapiClient:
 
 def build(args: argparse.Namespace) -> int:
     c = _client(args)
-    dash, _ = c.create_note("root", "TinkerTune sources spike (throwaway)", "book", "")
+    dash, _ = c.create_note("root", "SongSpindle sources spike (throwaway)", "book", "")
     did = dash["noteId"]
     c.create_attribute(did, "label", MARK, "")
     c.create_attribute(did, "label", "viewType", "dashboard")

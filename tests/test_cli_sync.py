@@ -1,7 +1,7 @@
 import json
 import pytest
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.features import Capability
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.features import Capability
 from tests.helpers import dead_local_holder, fake_project, foreign_holder, run
 
 pytest_plugins = ["tests.fixtures.providers"]      # provides the autouse adapter stubs (moved here from Task 15)
@@ -49,14 +49,14 @@ def test_sync_twice_second_applies_nothing(project):
     assert code == 0 and "created: 0" in out and "updated: 0" in out, out
     report = sorted((project / "reports").glob("*-sync.md"))[-1].read_text()
     assert "## Operations" not in report.split("---")[-1]
-    from tinkertune.core.records import LIBRARY_REF
-    from tinkertune.core.render import bundles_html, burn_down_html, next_up_html
+    from songspindle.core.records import LIBRARY_REF
+    from songspindle.core.render import bundles_html, burn_down_html, next_up_html
     b = _backend(project)
     songs, albums = b.list("song"), b.list("album")
     assert b.read_system_note(LIBRARY_REF, "Burn-down") == burn_down_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Next up") == next_up_html(songs)
     assert b.read_system_note(LIBRARY_REF, "Bundles") == bundles_html(albums, songs)
-    from tinkertune.core.render import crates_html, extract_dashboard_data, sources_dashboard_html
+    from songspindle.core.render import crates_html, extract_dashboard_data, sources_dashboard_html
     assert b.read_system_note(LIBRARY_REF, "Crates") == crates_html(b.list("crate_rule"), b.list("library_container"))
     links = {s.identity: b.read_links(s).links for s in songs if s.system_children.get("Links")}
     view = b.read_system_note(LIBRARY_REF, "Sources view")
@@ -70,7 +70,7 @@ def test_sync_twice_second_applies_nothing(project):
 
 
 def test_interrupted_sync_resumes_without_duplicates(project, monkeypatch):
-    from tinkertune.backends import fake as fakemod
+    from songspindle.backends import fake as fakemod
     orig = fakemod.FakeBackend._run
     calls = {"n": 0}
     def boom(self, plan, known, observer, dry):
@@ -136,7 +136,7 @@ def test_hand_edit_is_reported_then_overwritten(project):
 
 
 def test_values_round_trip_canonically(project):
-    from tinkertune.core import values as V
+    from songspindle.core import values as V
     run(["sync"], project)
     for t in V.CONTENT_TYPES:
         for r in _backend(project).list(t):
@@ -148,8 +148,8 @@ def test_values_round_trip_canonically(project):
 
 def test_mapping_container_songs_are_wanted_tagged_and_queued(project):
     b = _backend(project)
-    from tinkertune.core.plan import Create
-    from tinkertune.core.records import Memberships, Ref
+    from songspindle.core.plan import Create
+    from songspindle.core.records import Memberships, Ref
     white = Ref("source_container", "spotify:playlist:white")
     b.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source", "containerNoun": "playlist",
                                              "containerId": "white", "containerName": "White"}, Memberships())], {}, None)
@@ -223,7 +223,7 @@ def test_freeze_scores_and_playable_exception(project):
 def test_sync_needs_snapshots(tmp_path):
     root = fake_project(tmp_path)
     code, out, err = run(["sync"], root)
-    assert code == 2 and "tinkertune fetch" in err
+    assert code == 2 and "songspindle fetch" in err
 
 
 def test_lock_refuses_a_second_writer(project):
@@ -343,10 +343,10 @@ def test_stale_snapshot_guard_applies_to_sync(project):
     the one command that rewrites every song note from a snapshot was the one command
     that would happily rewrite it from yesterday's. Ported from the main-branch
     implementation, which guards `core/sync.py` where cycle-2 guarded only the planners."""
-    code, out, err = run(["sync"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    code, out, err = run(["sync"], project, env={"SONGSPINDLE_TEST_STALE": "1"})
     assert code == 9, err
     assert "fetch" in err, "name the way out"
-    code, out, err = run(["sync", "--allow-stale-snapshot"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    code, out, err = run(["sync", "--allow-stale-snapshot"], project, env={"SONGSPINDLE_TEST_STALE": "1"})
     assert code == 0, err
     assert "stale" in out, "proceeding over a stale snapshot is announced, not silent"
 
@@ -355,7 +355,7 @@ def test_a_stale_snapshot_blocks_sync_before_anything_is_written(project):
     """The guard runs in `compute_diffs`, i.e. before `build_plan` — so a refusal leaves
     the backend exactly as it was rather than half-applied."""
     before = _backend(project).path.read_text()
-    assert run(["sync"], project, env={"TINKERTUNE_TEST_STALE": "1"})[0] == 9
+    assert run(["sync"], project, env={"SONGSPINDLE_TEST_STALE": "1"})[0] == 9
     assert _backend(project).path.read_text() == before, "a refused sync writes nothing"
 
 
@@ -370,7 +370,7 @@ def _second_enabled_pair(root):
 
 
 def test_pair_is_accepted_on_the_sync_subcommand_itself(project):
-    """`--pair` was a root-command flag only, so `tinkertune sync --pair x` — the spelling
+    """`--pair` was a root-command flag only, so `songspindle sync --pair x` — the spelling
     everyone reaches for, and the one `fetch` already accepts — failed as an unknown
     option. Ported from the main branch's 3f685d6. (`sync` itself already defaults to
     every enabled pair, so this is about where the flag may be written, not about scope.)"""
@@ -384,8 +384,8 @@ def test_pair_is_accepted_on_the_sync_subcommand_itself(project):
 
 
 def test_sync_puts_a_sourced_song_on_the_sources_dashboard(project):
-    from tinkertune.core.records import LIBRARY_REF
-    from tinkertune.core.render import extract_dashboard_data
+    from songspindle.core.records import LIBRARY_REF
+    from songspindle.core.render import extract_dashboard_data
     assert run(["sync"], project)[0] == 0
     b = _backend(project)
     song = next(s for s in b.list("song") if s.attributes.get("status") == "missing")

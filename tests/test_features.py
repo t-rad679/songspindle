@@ -1,6 +1,6 @@
 import pytest
-from tinkertune.core.features import FEATURES, Capability, check, enabled
-from tinkertune.errors import CapabilityUnsupported
+from songspindle.core.features import FEATURES, Capability, check, enabled
+from songspindle.errors import CapabilityUnsupported
 
 ALL = frozenset(Capability)
 

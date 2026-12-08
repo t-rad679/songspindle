@@ -33,9 +33,9 @@ import json
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.plan import Create, ReIdentify
-from tinkertune.core.records import Memberships, Ref, container_identity
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.plan import Create, ReIdentify
+from songspindle.core.records import Memberships, Ref, container_identity
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]

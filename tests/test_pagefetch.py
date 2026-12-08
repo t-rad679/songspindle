@@ -1,10 +1,10 @@
-"""`tinkertune.pagefetch`: the one module that requests a store page (R32).
+"""`songspindle.pagefetch`: the one module that requests a store page (R32).
 
 The real request code is `_request`; it is driven here with a fake session. `get` and
 `head` are replaced for every test by `tests/conftest.py`, which is what keeps the suite
 off the network (design spec §14), and the last two tests pin that stub."""
-from tinkertune import pagefetch
-from tinkertune.core.storepage import BLOCKED, response_verdict
+from songspindle import pagefetch
+from songspindle.core.storepage import BLOCKED, response_verdict
 
 
 class _Resp:

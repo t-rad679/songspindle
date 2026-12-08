@@ -1,7 +1,7 @@
 from pathlib import Path
 import os
 import pytest
-from tinkertune.providers.snapshot import read_snapshot
+from songspindle.providers.snapshot import read_snapshot
 from tests.fixtures.providers import FakeLibrary, FakeSource, _NoSignals
 from tests.helpers import fake_project, run
 
@@ -10,7 +10,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 @pytest.fixture(autouse=True)
 def _stub_adapters(monkeypatch):
-    import tinkertune.providers.fetch as f
+    import songspindle.providers.fetch as f
     monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeSource(p, role) if p.adapter == "spotify" else FakeLibrary(p, role))
 
 
@@ -34,9 +34,9 @@ def test_fetch_writes_both_snapshots_and_reports_hashes(tmp_path):
 
 def test_fetch_includes_tag_mapping_containers(tmp_path):
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
-    from tinkertune.core.plan import Create
-    from tinkertune.core.records import Memberships, Ref
+    from songspindle.backends.fake import FakeBackend
+    from songspindle.core.plan import Create
+    from songspindle.core.records import Memberships, Ref
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
     white = Ref("source_container", "spotify:white")
     b.apply([Create(white, "White", "<p/>", {"identity": white.identity, "provider": "spotify", "providerRole": "source", "containerNoun": "playlist",
@@ -80,7 +80,7 @@ def test_force_signals_without_signals_or_all_is_a_no_op_but_says_so(tmp_path):
 
 def test_signals_refused_for_a_signal_less_adapter(tmp_path, monkeypatch):
     root = fake_project(tmp_path)
-    import tinkertune.providers.fetch as f
+    import songspindle.providers.fetch as f
     monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeLibrary(p, role) if p.adapter == "mixxx" else _NoSignals(p, role))
     code, out, err = run(["fetch", "--signals"], root)
     assert code == 2 and "declares no signals" in err
@@ -91,7 +91,7 @@ def test_fetch_refuses_an_unresolvable_container_id(tmp_path):
     # mechanism exercised is an unresolvable container *id* (`describe_container`
     # finds nothing with it), not a name mismatch.
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
     for p in b.list("pair"):
         b.notes[p.note_id].labels = [l for l in b.notes[p.note_id].labels if l[0] != "sourceContainerId"] + [("sourceContainerId", "nope", False)]
@@ -101,10 +101,10 @@ def test_fetch_refuses_an_unresolvable_container_id(tmp_path):
 
 
 def test_fetch_needs_a_marker(tmp_path, monkeypatch):
-    import tinkertune.backends.registry as reg
+    import songspindle.backends.registry as reg
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [("lib9", "L")])
-    code, out, err = run(["fetch"], tmp_path, env={"TINKERTUNE_ETAPI_TOKEN": "t"})
-    assert code == 3 and "no TINKERTUNE.md here or in ~/.config/tinkertune; run `tinkertune setup --write-marker <noteId>`" in err
+    code, out, err = run(["fetch"], tmp_path, env={"SONGSPINDLE_ETAPI_TOKEN": "t"})
+    assert code == 3 and "no SONGSPINDLE.md here or in ~/.config/songspindle; run `songspindle setup --write-marker <noteId>`" in err
 
 
 # ── E1 (HIGH): `fetch` is a writing command (§3, `WRITING_COMMANDS`) with no ──
@@ -125,7 +125,7 @@ def _tree_hash(root: Path) -> str:
 def test_dry_run_writes_nothing_byte_for_byte(tmp_path):
     # Byte-level evidence (not just "no new files"): hash every file under the
     # project root before and after, including state/index.json,
-    # TINKERTUNE.md and anything else — a dry run that merely skipped
+    # SONGSPINDLE.md and anything else — a dry run that merely skipped
     # `write_snapshot` but touched something else (e.g. the index, a report)
     # would still show up here.
     root = fake_project(tmp_path)
@@ -184,7 +184,7 @@ def test_dry_run_still_refuses_a_signalless_adapter(tmp_path, monkeypatch):
     # The dry run must perform the same up-front validation a real fetch does
     # (§2.8: "the exact write plan"), not silently skip past a usage error.
     root = fake_project(tmp_path)
-    import tinkertune.providers.fetch as f
+    import songspindle.providers.fetch as f
     monkeypatch.setattr(f, "load_adapter", lambda p, role: FakeLibrary(p, role) if p.adapter == "mixxx" else _NoSignals(p, role))
     code, out, err = run(["fetch", "--signals", "--dry-run"], root)
     assert code == 2 and "declares no signals" in err
@@ -192,12 +192,12 @@ def test_dry_run_still_refuses_a_signalless_adapter(tmp_path, monkeypatch):
 
 def _relocate_to_user_level_marker(tmp_path: Path) -> Path:
     """Move a per-directory fake project to the user-level marker home, so `root`
-    (`$XDG_CONFIG_HOME/tinkertune`) and `state_root` (`$XDG_STATE_HOME/tinkertune`)
+    (`$XDG_CONFIG_HOME/songspindle`) and `state_root` (`$XDG_STATE_HOME/songspindle`)
     are separate hierarchies — the owner's real layout. `fake_state` resolves
     against the marker's own directory, so the whole project survives the move.
     Returns a cwd that holds no marker of its own, forcing selection step 2."""
     proj = fake_project(tmp_path)
-    user_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "tinkertune"
+    user_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "songspindle"
     user_cfg.parent.mkdir(parents=True, exist_ok=True)
     proj.rename(user_cfg)
     elsewhere = tmp_path / "elsewhere"
@@ -235,7 +235,7 @@ def _add_second_pair(root: Path) -> None:
     container and uses a different library container (the whole Mixxx library
     rather than crate 1). Sharing the source is the point: it is what a per-pair
     fetch pulled twice."""
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     b = FakeBackend(path=root / "state" / "fake.json")
     b.open()
     prov = {r.attributes.get("providerName"): r.note_id for r in b.list("provider")}
@@ -257,7 +257,7 @@ def _fetched(out: str, needle: str) -> list[str]:
 def test_fetch_defaults_to_every_enabled_pair(tmp_path):
     """Two enabled pairs and no --pair used to be a refusal ("several enabled
     pairs"), which forced one invocation per pair and made the Cycle 2 migration
-    runbook's bare `tinkertune fetch` unrunnable. One run must cover both."""
+    runbook's bare `songspindle fetch` unrunnable. One run must cover both."""
     root = fake_project(tmp_path)
     _add_second_pair(root)
     code, out, err = run(["fetch"], root)

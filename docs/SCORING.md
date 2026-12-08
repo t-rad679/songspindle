@@ -1,6 +1,6 @@
 # Scoring — the ranking numbers
 
-Lives in `src/tinkertune/core/score.py`; tested by `tests/test_score.py`. Every score is a proxy for a play count the
+Lives in `src/songspindle/core/score.py`; tested by `tests/test_score.py`. Every score is a proxy for a play count the
 providers never expose. A score is a pure function of the signal snapshots: same inputs, same score.
 
 ## Signals and weights (100 points)

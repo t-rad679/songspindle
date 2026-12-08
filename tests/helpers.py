@@ -7,10 +7,10 @@ import socket
 import subprocess
 from pathlib import Path
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.cli import main
-from tinkertune.core.features import Capability
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.cli import main
+from songspindle.core.features import Capability
 
 
 def fake_project(tmp_path: Path, caps: frozenset[Capability] | None = None, providers: bool = True) -> Path:
@@ -30,7 +30,7 @@ def fake_project(tmp_path: Path, caps: frozenset[Capability] | None = None, prov
                                                "sourceContainerId": "3QxQjPKOLDbjtJRUEe7VLi", "libraryNoun": "crate", "libraryContainerId": "1"},
                         {"sourceProvider": sp, "libraryProvider": mx})
     caps_yaml = "".join(f"  - {c.value}\n" for c in sorted(caps, key=lambda c: c.value))
-    (root / "TINKERTUNE.md").write_text(f"---\nbackend: fake\nfake_state: state/fake.json\nfake_capabilities:\n{caps_yaml}---\n")
+    (root / "SONGSPINDLE.md").write_text(f"---\nbackend: fake\nfake_state: state/fake.json\nfake_capabilities:\n{caps_yaml}---\n")
     return root
 
 

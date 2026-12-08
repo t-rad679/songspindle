@@ -5,7 +5,7 @@ below): **a broken dependency raises, broken content is reported — and where a
 default exists, degrade rather than report.** Concretely that means three different,
 all equally valid, outcomes for "malformed input at a trust boundary":
 
-1. raise a `TinkerTuneError` subclass with a non-generic exit code (a dependency is
+1. raise a `SongSpindleError` subclass with a non-generic exit code (a dependency is
    broken: the caller cannot proceed and needs to be told why, by exit code);
 2. report the problem as data alongside everything that *did* work, without raising at
    all (the content is broken, but the dependency is fine — one bad note/record must
@@ -17,7 +17,7 @@ All five boundaries below are already fixed. This test's job is to stop a sixth
 regression, not to find a new one — every assertion should pass immediately.
 
 **A note on the task's own instruction.** The task that asked for this test describes
-the expected assertion uniformly, as "a `TinkerTuneError` subclass with a non-generic
+the expected assertion uniformly, as "a `SongSpindleError` subclass with a non-generic
 exit code", for all five boundaries. Having now read all five fixes, that is too
 narrow: three of the five (#1 backend note reads, #4 the `Retry-After` header, #5
 config notes) are *intentionally* implemented as outcome 2 or 3 above, not outcome 1 —
@@ -34,14 +34,14 @@ import json
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.config.records import Record, load_config
-from tinkertune.core.records import Ref
-from tinkertune.errors import ProviderError, TinkerTuneError
-from tinkertune.providers.mixxx import MixxxAdapter
-from tinkertune.providers.snapshot import read_snapshot
-from tinkertune.providers.spotify import _retry_after_seconds
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.config.records import Record, load_config
+from songspindle.core.records import Ref
+from songspindle.errors import ProviderError, SongSpindleError
+from songspindle.providers.mixxx import MixxxAdapter
+from songspindle.providers.snapshot import read_snapshot
+from songspindle.providers.spotify import _retry_after_seconds
 
 
 # ── 1. Backend note reads: a malformed note attribute must not take down the rest
@@ -77,7 +77,7 @@ def test_truncated_snapshot_raises_provider_error_not_json_decode_error(tmp_path
 
     with pytest.raises(ProviderError) as exc_info:
         read_snapshot(p)
-    assert isinstance(exc_info.value, TinkerTuneError)
+    assert isinstance(exc_info.value, SongSpindleError)
     assert exc_info.value.exit_code == 9
     assert exc_info.value.exit_code != 1
 

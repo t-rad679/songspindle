@@ -1,6 +1,6 @@
-from tinkertune.core.plan import Create, OpResult, PlanStats
-from tinkertune.core.records import Memberships, Ref
-from tinkertune.core.report import SyncReport
+from songspindle.core.plan import Create, OpResult, PlanStats
+from songspindle.core.records import Memberships, Ref
+from songspindle.core.report import SyncReport
 
 
 def test_write_is_atomic_and_appends_on_a_second_call(tmp_path):
@@ -69,9 +69,9 @@ def test_existing_only_plan_never_renders_all_zero_counters():
 
 
 def test_write_markdown_and_deleted_operations(tmp_path):
-    from tinkertune.core.plan import Delete, OpResult
-    from tinkertune.core.records import Ref
-    from tinkertune.core.report import SyncReport, write_markdown
+    from songspindle.core.plan import Delete, OpResult
+    from songspindle.core.records import Ref
+    from songspindle.core.report import SyncReport, write_markdown
 
     class _Stats:
         hand_edits = tag_changes = status_advances = title_drift = score_deltas = ()

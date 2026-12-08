@@ -3,9 +3,9 @@ name: prune
 description: Plan and apply note deletion — ask sync's own plan which song, album and artist notes it would still produce, audit owner-zone immunity across all content types, present the stale songs, albums, artists and containers, protected notes and kept notes to the owner, then delete only with explicit, plan-bound authorization, dumping every deleted note's attributes and body first. Use when the owner asks to clean up, remove stale notes, or finish an identity migration.
 ---
 
-# tinkertune:prune
+# songspindle:prune
 
-Runs `tinkertune prune plan` and `tinkertune prune apply`. Planning writes no notes: it runs
+Runs `songspindle prune plan` and `songspindle prune apply`. Planning writes no notes: it runs
 sync's own plan over the on-disk snapshots (exactly what `sync` would do, R31) and treats every
 song, album and artist note that plan would not produce as stale, so nothing prune deletes comes
 back on the next sync. It also flags stranded library containers. Applying deletes notes through
@@ -15,20 +15,20 @@ songs, albums, artists and library containers.
 
 ## Where things are
 
-- **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
-  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
-  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+- **Tool:** this plugin, installed from this repository's venv. The command is `songspindle`.
+- **Marker and state:** `~/.config/songspindle/SONGSPINDLE.md` points at the active library;
+  `~/.local/state/songspindle/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/songspindle/reports/` (one Markdown report per sync). Commands run from any
   directory.
-- **The library itself lives in Trilium**, read with the Trilium MCP tools; `tinkertune` is
+- **The library itself lives in Trilium**, read with the Trilium MCP tools; `songspindle` is
   the only writer (§2.1) — this skill never calls an MCP write tool.
 
 ## Backend first
 
-`tinkertune backend` says what is active. Handle these before writing anything:
+`songspindle backend` says what is active. Handle these before writing anything:
 
-- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
-  `tinkertune:setup`.
+- **exit 3** — no `SONGSPINDLE.md` here or in `~/.config/songspindle`. Ask the owner which library to use, or offer
+  `songspindle:setup`.
 - **exit 5** — locked. Say who holds it and when it expires; never `unlock --force` without
   the owner.
 - **exit 6** — Trilium unreachable or too old. Say so and stop.
@@ -37,7 +37,7 @@ songs, albums, artists and library containers.
 
 ## Procedure
 
-1. **Freshness:** `tinkertune prune plan`. Exit 9 naming a stale snapshot means run `tinkertune:fetch`
+1. **Freshness:** `songspindle prune plan`. Exit 9 naming a stale snapshot means run `songspindle:fetch`
    first and plan again. Never pass `--allow-stale-snapshot` on your own — only when the owner
    authorizes it by name.
 2. **Read the plan** (`reports/<date>-prune-plan.md` and the paired `reports/<date>-prune-plan.json`
@@ -66,7 +66,7 @@ songs, albums, artists and library containers.
    deleting a container never deletes its member songs. **Ask for authorization** before running
    anything that deletes. The owner names which notes or reasons they want pruned (never protected
    notes, which have no override), and you confirm.
-4. **Apply:** `tinkertune prune apply --all --plan <the .json path the plan printed> --yes`. Batch
+4. **Apply:** `songspindle prune apply --all --plan <the .json path the plan printed> --yes`. Batch
    deletion is strictly plan-bound; `prune apply --all` without `--plan` is a usage error (exit 2) by
    design — there is no flag that makes `--all` work without a plan file, and this skill never tries
    one.
@@ -83,9 +83,9 @@ filed a note of their own under is refused by the backend, the same as a song (D
 
 ## Selective modes (digest-free)
 
-`tinkertune prune apply NOTE_ID... --yes` (explicit note IDs on the command line: a song,
+`songspindle prune apply NOTE_ID... --yes` (explicit note IDs on the command line: a song,
 album, artist or library container) and
-`tinkertune prune apply --file PATH --yes` (a hand-curated list of note IDs) both delete without a
+`songspindle prune apply --file PATH --yes` (a hand-curated list of note IDs) both delete without a
 plan file or its digest — the owner-supplied IDs are themselves the explicitness. Immunity is still
 re-verified at execution for every candidate note, so a note that gained owner-zone edits since being
 listed is still protected even here. Use these only when the owner names specific notes or hands over
@@ -97,7 +97,7 @@ a curated file; they do not replace presenting the plan for anything broader.
 plan file's recorded digest before deleting anything. If the digest differs — notes were added or
 removed from the eligible set since the plan was written — `prune apply` refuses with **exit 8**,
 reporting the exact drift as individual notes added and notes removed, not an aggregate count. There
-is no override: re-run `tinkertune prune plan` to get a fresh plan and digest, and present that new
+is no override: re-run `songspindle prune plan` to get a fresh plan and digest, and present that new
 plan to the owner again from step 3. Never force a stale plan through.
 
 ## Hard rules

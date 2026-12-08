@@ -1,12 +1,12 @@
-"""`tinkertune prefs research` (R33): read-only, no lock, the same on every backend."""
+"""`songspindle prefs research` (R33): read-only, no lock, the same on every backend."""
 import json
 from dataclasses import asdict
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.prefs import RESEARCH_TITLE, research_template
-from tinkertune.core.records import LIBRARY_REF
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.prefs import RESEARCH_TITLE, research_template
+from songspindle.core.records import LIBRARY_REF
 from tests.helpers import fake_project, foreign_holder, run
 
 pytest_plugins = ["tests.fixtures.providers"]           # the stub adapters `fetch` needs (leave-alone test, Task 4)
@@ -111,7 +111,7 @@ def synced(tmp_path, monkeypatch):
 
 
 def test_validate_sync_and_prune_leave_research_md_alone(synced):
-    """The note carries no tinkertuneRole label, so it is outside everything the tool treats
+    """The note carries no songspindleRole label, so it is outside everything the tool treats
     as its own: validate does not schema-check it, sync never renders it, prune never
     considers it."""
     code, clean, err = run(["validate", "--json"], synced)

@@ -1,29 +1,29 @@
 ---
 name: fetch
-description: Pull fresh snapshots from TinkerTune's providers — the source container (network, rate-limited) and the library container (local, read-only, over the mixxxlib subprocess). Use when the owner asks to refresh, re-fetch, or update the source data before a sync. Deterministic; no judgement involved.
+description: Pull fresh snapshots from SongSpindle's providers — the source container (network, rate-limited) and the library container (local, read-only, over the mixxxlib subprocess). Use when the owner asks to refresh, re-fetch, or update the source data before a sync. Deterministic; no judgement involved.
 ---
 
-# tinkertune:fetch
+# songspindle:fetch
 
-Runs `tinkertune fetch [flags]`. This is the only step that touches the network or the
+Runs `songspindle fetch [flags]`. This is the only step that touches the network or the
 Mixxx database. It writes canonical-record snapshot JSON under `state/` and nothing else.
 
 ## Where things are
 
-- **Tool:** this plugin, installed from this repository's venv. The command is `tinkertune`.
-- **Marker and state:** `~/.config/tinkertune/TINKERTUNE.md` points at the active library;
-  `~/.local/state/tinkertune/state/` (snapshots, index, locks, leases — never hand-edited) and
-  `~/.local/state/tinkertune/reports/` (one Markdown report per sync). Commands run from any
+- **Tool:** this plugin, installed from this repository's venv. The command is `songspindle`.
+- **Marker and state:** `~/.config/songspindle/SONGSPINDLE.md` points at the active library;
+  `~/.local/state/songspindle/state/` (snapshots, index, locks, leases — never hand-edited) and
+  `~/.local/state/songspindle/reports/` (one Markdown report per sync). Commands run from any
   directory.
 - **The library itself lives in Trilium**, read with the Trilium MCP tools, never written by
-  this skill directly — `tinkertune` is the only writer (§2.1).
+  this skill directly — `songspindle` is the only writer (§2.1).
 
 ## Backend first
 
-`tinkertune backend` says what is active. Before running anything that writes:
+`songspindle backend` says what is active. Before running anything that writes:
 
-- **exit 3** — no `TINKERTUNE.md` here or in `~/.config/tinkertune`. Ask the owner which library to use, or offer
-  `tinkertune:setup`.
+- **exit 3** — no `SONGSPINDLE.md` here or in `~/.config/songspindle`. Ask the owner which library to use, or offer
+  `songspindle:setup`.
 - **exit 5** — locked. Say who holds it and when it expires; never `unlock --force` without
   the owner.
 - **exit 6** — Trilium unreachable or too old. Say so and stop.
@@ -43,14 +43,14 @@ Mixxx database. It writes canonical-record snapshot JSON under `state/` and noth
 
 ## Procedure
 
-1. `tinkertune fetch [flags]`.
+1. `songspindle fetch [flags]`.
 2. Read the output. Each container line ends `new`, `unchanged`, or `CHANGED` — the content
    hash excludes the fetch timestamp, so `unchanged` means byte-identical records.
 3. Read every `! warning:` line out loud to the owner, especially
    `library_root_unavailable` — that means every track path in a container came back missing,
    which is as likely to mean "the library drive is unmounted" as "the library is empty," and
    `sync` (correctly) refuses to act on it until the owner mounts the drive and re-fetches.
-4. Suggest `tinkertune:sync` next if anything changed.
+4. Suggest `songspindle:sync` next if anything changed.
 
 ## Constraints
 

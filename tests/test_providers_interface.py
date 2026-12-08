@@ -1,7 +1,7 @@
 import pytest
-from tinkertune.config.records import ProviderConfig
-from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot, load_adapter
-from tinkertune.errors import ProviderError, UsageError
+from songspindle.config.records import ProviderConfig
+from songspindle.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot, load_adapter
+from songspindle.errors import ProviderError, UsageError
 
 PCFG = ProviderConfig(note_id="n", name="stub", adapter="stub", roles=("library",), nouns=("shelf",))
 

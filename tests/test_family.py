@@ -1,7 +1,7 @@
 import pytest
 
-from tinkertune.core import family as F
-from tinkertune.core.records import Memberships, Record
+from songspindle.core import family as F
+from songspindle.core.records import Memberships, Record
 
 COLORS = ("color/black", "color/blue", "color/green", "color/red", "color/white")
 
@@ -69,7 +69,7 @@ def test_render_segments_substitutes_each_token_once():
     assert segs == ("{sizeWord}-thing",)
 
 
-from tinkertune.core import criteria as C
+from songspindle.core import criteria as C
 
 SONGS = [_song([t]) for t in COLORS]
 

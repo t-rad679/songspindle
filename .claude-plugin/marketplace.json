@@ -1,12 +1,12 @@
 {
-  "name": "tinkertune-local",
+  "name": "songspindle-local",
   "owner": {
     "name": "Trevor Radcliffe"
   },
-  "description": "Local marketplace for the tinkertune plugin. Add with: claude plugin marketplace add ~/src/tinkertune",
+  "description": "Local marketplace for the songspindle plugin. Add with: claude plugin marketplace add ~/src/songspindle",
   "plugins": [
     {
-      "name": "tinkertune",
+      "name": "songspindle",
       "source": "./",
       "description": "DJ library management: source-vs-library diff, ranking, and acquisition research, managed as a Trilium knowledge base."
     }

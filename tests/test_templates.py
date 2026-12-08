@@ -4,11 +4,11 @@ agent has to know how to build one. `core/values.SCHEMA` stays the authority; th
 tests pin the files to it so the two can never drift."""
 import json
 
-from tinkertune.backends.trilium import schema as S
-from tinkertune.backends.trilium import templates as T
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.core import values as V
+from songspindle.backends.trilium import schema as S
+from songspindle.backends.trilium import templates as T
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.core import values as V
 from tests.fake_etapi import FakeEtapi
 
 
@@ -16,7 +16,7 @@ def test_every_type_has_a_template_file_matching_schema():
     assert set(T.TITLES) == set(V.CONTENT_TYPES) | set(V.CONFIG_TYPES)
     for type_ in T.TITLES:
         on_disk = T.load(type_)
-        assert on_disk == T.generate(type_), f"{type_}.json has drifted from SCHEMA; run `python -m tinkertune.backends.trilium.templates --write`"
+        assert on_disk == T.generate(type_), f"{type_}.json has drifted from SCHEMA; run `python -m songspindle.backends.trilium.templates --write`"
         assert on_disk.title == S.TEMPLATE_TITLES[type_]
         assert on_disk.attributes[:2] == (("label", "template", ""), ("label", V.TYPE_LABEL, type_))
 

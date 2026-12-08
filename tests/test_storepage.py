@@ -1,9 +1,9 @@
 """Auditing a recorded link against the page it was read from (`core/storepage.py`).
 
-Pure: page text in, verdict out. The request itself lives in `tinkertune.pagefetch`, which
+Pure: page text in, verdict out. The request itself lives in `songspindle.pagefetch`, which
 `link add` and `tools/link_audit.py` share and the test suite replaces (tests/conftest.py).
 """
-from tinkertune.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, REACHABLE, SOFT, UNCHECKABLE, SUSPECT,
+from songspindle.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, REACHABLE, SOFT, UNCHECKABLE, SUSPECT,
                                        UNREADABLE, WRONG_RELEASE, audit_price, audit_release, base_title, evidence_of,
                                        head_verdict, page_prices, page_release, response_verdict, verify_fetched)
 

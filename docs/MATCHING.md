@@ -1,4 +1,4 @@
-> Verbatim from TuneTracker. Module paths are now src/tinkertune/core/normalize.py and core/match.py; the Filenames section does not apply on Trilium.
+> Verbatim from TuneTracker. Module paths are now src/songspindle/core/normalize.py and core/match.py; the Filenames section does not apply on Trilium.
 
 # Matching — the normalization algorithm, verbatim
 

@@ -1,5 +1,5 @@
-from tinkertune.config.records import BindingConfig
-from tinkertune.core.bindings import BindingRule, BindingSet
+from songspindle.config.records import BindingConfig
+from songspindle.core.bindings import BindingRule, BindingSet
 
 
 def test_match_and_not_match_rules():

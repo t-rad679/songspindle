@@ -1,9 +1,9 @@
 import pytest
-from tinkertune.core import values as v
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.config.records import load_config
-from tinkertune.core.records import Ref
+from songspindle.core import values as v
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.config.records import load_config
+from songspindle.core.records import Ref
 
 
 def test_schema_covers_every_type_in_spec_section_6():
@@ -74,7 +74,7 @@ def test_system_and_owner_split():
 
 
 def test_system_hash_is_stable_and_sensitive():
-    from tinkertune.core.records import Memberships, Ref
+    from songspindle.core.records import Memberships, Ref
     m = Memberships(album=Ref("album", "spotify:1"), artists=(Ref("artist", "spotify:a"),))
     h1 = v.system_hash("song", {"score": 86, "status": "missing"}, m)
     h2 = v.system_hash("song", {"score": 86.0, "status": "sourced"}, m)   # owner attr ignored, 86.0 == "86"
@@ -148,7 +148,7 @@ def test_unreadable_enabled_is_now_read_as_still_enabled_by_config_records(tmp_p
     `r.unreadable` `enabled` as "still enabled" rather than defaulting it to False:
     a flag gating destructive action (sync removing this mapping's tag values) has
     no sane default, and silently choosing False is exactly the misread this task
-    closes. The owner is still told via `tinkertune validate` — `_report_unreadable`
+    closes. The owner is still told via `songspindle validate` — `_report_unreadable`
     already puts this note+attribute in `cfg.problems` regardless of which way the
     flag reads — so this is "reported AND no longer disabling", not a silent
     swallow either way."""
@@ -168,7 +168,7 @@ def test_unreadable_enabled_is_now_read_as_still_enabled_by_config_records(tmp_p
     # the title the old test gave it — the mapping's "container" is a placeholder id
     # that doesn't resolve to a real note, so the title falls back to "? → color/white".
     assert any("enabled" in p and "color/white" in p for p in cfg.problems), (
-        "the owner must still be told via `tinkertune validate`, even though the "
+        "the owner must still be told via `songspindle validate`, even though the "
         "mapping is no longer silently treated as disabled"
     )
 

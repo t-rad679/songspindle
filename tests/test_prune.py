@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from tinkertune.core import criteria as C
-from tinkertune.core import prune as P
-from tinkertune.core.diff import ContainerSnap
-from tinkertune.core.family import GeneratedCrate
-from tinkertune.core.records import Memberships, Record, Ref
+from songspindle.core import criteria as C
+from songspindle.core import prune as P
+from songspindle.core.diff import ContainerSnap
+from songspindle.core.family import GeneratedCrate
+from songspindle.core.records import Memberships, Record, Ref
 
 
 def _src(i, isrc=None, artist="Apashe", title="Majesty"):
@@ -58,7 +58,7 @@ def test_recompute_derives_source_and_library_identities_under_current_rules():
 
 
 def test_immunity_matrix_per_content_type():
-    from tinkertune.core import values as V
+    from songspindle.core import values as V
     for type_ in V.CONTENT_TYPES:
         for name in V.immunity_attributes(type_):
             d = V.attr_def(type_, name)
@@ -126,7 +126,7 @@ def test_plan_json_round_trip_digest_and_drift():
 
 
 def test_predelete_dump_has_attributes_body_memberships_and_children():
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     from tests.conformance import suite
     b = FakeBackend(); b.setup(suite.SPEC); b.open(); b.apply(suite._seed_plan(), {}, None)
     song = b.find("song", suite.SONG.identity)
@@ -234,7 +234,7 @@ def test_a_generated_crate_claim_keeps_a_present_song_sync_no_longer_produces():
 
 
 def test_sync_view_reads_unmanaged_rows_bindings_and_produced_types():
-    from tinkertune.core.bindings import BindingRule, BindingSet
+    from songspindle.core.bindings import BindingRule, BindingSet
 
     def entry(identity, direction, wanted, ids):
         return {"identity": identity, "direction": direction, "wanted_in": wanted, "library_item_ids": ids}

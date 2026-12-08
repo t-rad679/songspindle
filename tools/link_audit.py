@@ -27,7 +27,7 @@ the store will not show to a script (401/403/429/503, a challenge, a network err
 `blocked`, not `dead`; it prints no command, since the page may be perfectly good.
 `dead` is 404/410 only.
 
-Every finding is printed as a ready-to-run `tinkertune link amend` or `link reject`
+Every finding is printed as a ready-to-run `songspindle link amend` or `link reject`
 command. The script stops there deliberately: a page it misread would otherwise write
 itself into the library unattended, and `--reason` is the owner's to write.
 
@@ -50,16 +50,16 @@ from typing import Any
 
 import requests
 
-from tinkertune import pagefetch
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.trilium.etapi import EtapiClient, read_token
-from tinkertune.core import sources as SRC
-from tinkertune.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, SOFT, SUSPECT, UNCHECKABLE, UNREADABLE,
+from songspindle import pagefetch
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.trilium.etapi import EtapiClient, read_token
+from songspindle.core import sources as SRC
+from songspindle.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, SOFT, SUSPECT, UNCHECKABLE, UNREADABLE,
                                        WRONG_RELEASE, audit_price, audit_release, evidence_of, page_prices, page_release,
                                        response_verdict)
 
 DEFAULT_URL = "http://localhost:37840/etapi"
-DEFAULT_TOKEN = Path.home() / ".config" / "tinkertune" / "etapi-token"
+DEFAULT_TOKEN = Path.home() / ".config" / "songspindle" / "etapi-token"
 SKIPPED = "-"
 # Verdicts worth the owner's attention, worst first. Each has a different remedy, which is
 # why they are not one bucket: a page that is gone or sells something else is rejected and
@@ -156,7 +156,7 @@ def report(results: list[dict[str, Any]], out=print) -> int:
         for x in loud:
             if x["release"] in (WRONG_RELEASE, DEAD):
                 out(f"  # {x['label']} — {x['release']}: {x['release_message']}")
-                out(f"  tinkertune link reject {x['identity']} --url '{x['url']}' \\\n"
+                out(f"  songspindle link reject {x['identity']} --url '{x['url']}' \\\n"
                     f"      --reason '<why>'   # {WHY[x['release']]}; the track goes back in the queue\n")
                 continue
             if x["release"] == SUSPECT:
@@ -167,7 +167,7 @@ def report(results: list[dict[str, Any]], out=print) -> int:
                     f"  # then `link amend` if only the title differs, `link reject` if the page is wrong\n")
             if x["price"] in PRICE_LOUD:
                 out(f"  # {x['label']} — price {x['price']}: {x['price_message']}")
-                out(f"  tinkertune link amend {x['identity']} --url '{x['url']}' \\\n"
+                out(f"  songspindle link amend {x['identity']} --url '{x['url']}' \\\n"
                     f"      --price '<the price on the page>' --reason '<why>'\n")
     blocked = [x for x in results if x["release"] == BLOCKED]
     if blocked:

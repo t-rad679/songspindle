@@ -20,15 +20,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from tinkertune.backends.trilium import schema as S
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.trilium.etapi import EtapiClient, read_token
-from tinkertune.core import sources as SRC
-from tinkertune.core.render import sources_dashboard_html
+from songspindle.backends.trilium import schema as S
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.trilium.etapi import EtapiClient, read_token
+from songspindle.core import sources as SRC
+from songspindle.core.render import sources_dashboard_html
 
-MARK = "tinkertunePreview"
+MARK = "songspindlePreview"
 DEFAULT_URL = "http://localhost:37840/etapi"
-DEFAULT_TOKEN = Path.home() / ".config" / "tinkertune" / "etapi-token"
+DEFAULT_TOKEN = Path.home() / ".config" / "songspindle" / "etapi-token"
 
 
 def _client(args: argparse.Namespace) -> EtapiClient:
@@ -52,7 +52,7 @@ def build(args: argparse.Namespace) -> int:
     reads = c.calls
     print(f"read {len(songs)} songs, {len(albums)} albums, {len(links)} Links notes in {reads} ETAPI calls (all reads)")
 
-    dash, _ = c.create_note("root", "TinkerTune Sources preview (throwaway)", "book", "")
+    dash, _ = c.create_note("root", "SongSpindle Sources preview (throwaway)", "book", "")
     did = dash["noteId"]
     c.create_attribute(did, "label", MARK, "")
     c.create_attribute(did, "label", "viewType", "dashboard")

@@ -1,8 +1,8 @@
 import json
 import pytest
 import requests
-from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token
-from tinkertune.errors import BackendUnreachable, UsageError
+from songspindle.backends.trilium.etapi import EtapiClient, EtapiError, parse_version, read_token
+from songspindle.errors import BackendUnreachable, UsageError
 
 
 class Resp:
@@ -35,8 +35,8 @@ def test_search_params_and_create_note():
     s = Session([Resp(200, {"results": [{"noteId": "a", "title": "A"}]}),
                  Resp(201, {"note": {"noteId": "n"}, "branch": {"branchId": "b"}})])
     c = EtapiClient("http://x/etapi", "tok", session=s)
-    assert c.search('#tinkertuneType=song #identity="isrc:X"', ancestor="lib", fast=True) == [{"noteId": "a", "title": "A"}]
-    assert s.calls[0][2]["params"] == {"search": '#tinkertuneType=song #identity="isrc:X"', "ancestorNoteId": "lib",
+    assert c.search('#songspindleType=song #identity="isrc:X"', ancestor="lib", fast=True) == [{"noteId": "a", "title": "A"}]
+    assert s.calls[0][2]["params"] == {"search": '#songspindleType=song #identity="isrc:X"', "ancestorNoteId": "lib",
                                       "includeArchivedNotes": "true", "fastSearch": "true"}
     note, branch = c.create_note("p", "T", "text", "<p>x</p>")
     assert note["noteId"] == "n" and branch["branchId"] == "b"
@@ -97,7 +97,7 @@ def test_get_note_returns_attributes_unfiltered():
         "type": "text",
         "mime": "text/html",
         "attributes": [
-            {"attributeId": "a1", "noteId": "n", "type": "label", "name": "tinkertuneType", "value": "song"},
+            {"attributeId": "a1", "noteId": "n", "type": "label", "name": "songspindleType", "value": "song"},
             {"attributeId": "a2", "noteId": "template-note", "type": "label", "name": "inheritedLabel", "value": "x"},
             {"attributeId": "a3", "noteId": "ancestor-note", "type": "relation", "name": "template", "value": "template-note"},
         ],
@@ -145,10 +145,10 @@ def test_delete_note():
 def test_create_attribute():
     s = Session([Resp(201, {"attributeId": "attr1"})])
     c = EtapiClient("http://x/etapi", "tok", session=s)
-    assert c.create_attribute("n", "label", "tinkertuneType", value="song") == {"attributeId": "attr1"}
+    assert c.create_attribute("n", "label", "songspindleType", value="song") == {"attributeId": "attr1"}
     m, url, kw = s.calls[0]
     assert (m, url) == ("POST", "http://x/etapi/attributes")
-    assert kw["json"] == {"noteId": "n", "type": "label", "name": "tinkertuneType", "value": "song", "isInheritable": False}
+    assert kw["json"] == {"noteId": "n", "type": "label", "name": "songspindleType", "value": "song", "isInheritable": False}
 
 
 def test_patch_attribute_value_only():

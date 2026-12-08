@@ -1,9 +1,9 @@
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core import crates as K
-from tinkertune.core.records import LIBRARY_REF, Ref
-from tinkertune.errors import UnsettledApplyError
+from songspindle.backends.fake import FakeBackend
+from songspindle.core import crates as K
+from songspindle.core.records import LIBRARY_REF, Ref
+from songspindle.errors import UnsettledApplyError
 from tests.helpers import fake_project, run
 from tests.test_cli_crates import _backend, _rule, _tag
 
@@ -25,7 +25,7 @@ def ready(tmp_path, monkeypatch):
 class _Ctx:
     """`prepare()` reads only `ctx.obj`; a stand-in avoids constructing a real typer Context."""
     def __init__(self, cwd):
-        from tinkertune.cli import Globals
+        from songspindle.cli import Globals
         self.obj = Globals(cwd=cwd)
 
 
@@ -33,7 +33,7 @@ def _session_and_plan(root, monkeypatch, crate=()):
     """The one pass a single-library-provider project prepares, plus its session. `crates`
     now prepares one pass per distinct library provider; these tests exercise settle over
     a one-provider library, so they assert that shape rather than assuming it."""
-    from tinkertune.cli.crates import prepare
+    from songspindle.cli.crates import prepare
     monkeypatch.chdir(root)
     p = prepare(_Ctx(root), [], list(crate), False, False)
     assert len(p.passes) == 1
@@ -74,7 +74,7 @@ def test_settle_failure_is_exit_10_with_the_fetch_then_sync_remedy(ready, monkey
             K.settle(p.session, p.passes, lambda s: None)
     text = str(e.value)
     assert "crates written, backend not settled" in text and "backend went away" in text
-    assert "tinkertune fetch" in text and "tinkertune sync" in text and "White Bass" in text and e.value.exit_code == 10
+    assert "songspindle fetch" in text and "songspindle sync" in text and "White Bass" in text and e.value.exit_code == 10
 
 
 def test_crate_scoped_apply_skips_rule_rollups_with_a_notice(ready, monkeypatch):

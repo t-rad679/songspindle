@@ -1,6 +1,6 @@
 """Planning the container re-notation (R29/R30)."""
-from tinkertune.core import reidentify as RI
-from tinkertune.core.records import Record
+from songspindle.core import reidentify as RI
+from songspindle.core.records import Record
 
 
 def _container(identity: str, noun: str, cid: str, name: str, type_: str = "library_container",

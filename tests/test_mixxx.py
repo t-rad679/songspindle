@@ -3,10 +3,10 @@ import os
 import shutil
 from pathlib import Path
 import pytest
-from tinkertune.config.records import ProviderConfig
-from tinkertune.core.criteria import canonical_camelot
-from tinkertune.providers.mixxx import MixxxAdapter, _camelot_key, create
-from tinkertune.errors import LockedError, ProviderError, UsageError
+from songspindle.config.records import ProviderConfig
+from songspindle.core.criteria import canonical_camelot
+from songspindle.providers.mixxx import MixxxAdapter, _camelot_key, create
+from songspindle.errors import LockedError, ProviderError, UsageError
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "bin" / "mixxxlib"
@@ -309,12 +309,12 @@ def test_sync_completes_through_build_plan_and_apply_with_a_malformed_year(tmp_p
     """End-to-end repro5 shape, but through the real adapter (not a hand-edited
     diff): a malformed `year` tag must not abort `apply` mid-sync."""
     import tempfile
-    from tinkertune.backends.fake import FakeBackend
-    from tinkertune.core import diff as D
-    from tinkertune.core import plan as P
-    from tinkertune.core.bindings import BindingSet
-    from tinkertune.core.values import CONTENT_TYPES
-    from tinkertune.state.index import Index
+    from songspindle.backends.fake import FakeBackend
+    from songspindle.core import diff as D
+    from songspindle.core import plan as P
+    from songspindle.core.bindings import BindingSet
+    from songspindle.core.values import CONTENT_TYPES
+    from songspindle.state.index import Index
     from tests.helpers import fake_project
     from tests.test_diff import FIX as DIFF_FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
 
@@ -336,7 +336,7 @@ def test_sync_completes_through_build_plan_and_apply_with_a_malformed_year(tmp_p
 
     cfg_cur = {t: b.list(t) for t in CONTENT_TYPES}
     idx = Index.load(tmp / "index.json")
-    from tinkertune.config.records import load_config
+    from songspindle.config.records import load_config
     cfg = load_config(b)
     inp = P.PlanInputs(diffs=[doc], current=cfg_cur, index=idx, config=cfg, today="2026-10-09", now="2026-10-09T12:00:00Z")
     ops, desired, _ = P.build_plan(inp)

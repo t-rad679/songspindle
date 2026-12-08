@@ -2,12 +2,12 @@ import json
 import os
 from pathlib import Path
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.cli.setup import _existing_library_under
-from tinkertune.core.features import Capability
-from tinkertune.errors import NoLibraryError
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.cli.setup import _existing_library_under
+from songspindle.core.features import Capability
+from songspindle.errors import NoLibraryError
 from tests.fake_etapi import FakeEtapi
 from tests.helpers import fake_project, run
 
@@ -105,7 +105,7 @@ def test_add_flag_with_no_trailing_tokens_exits_cleanly(tmp_path):
 
 def test_existing_library_under_refuses_on_multiple_candidates():
     # Fix round 2 (review-confirmed, MEDIUM): `_existing_library_under` used to return
-    # whichever `#tinkertuneLibrary` child it found FIRST, with no ambiguity detection
+    # whichever `#songspindleLibrary` child it found FIRST, with no ambiguity detection
     # at all. That matters more than a hypothetical edge case: it is exactly the state
     # Task 26's `setup_library` bug left behind for anyone who ran `setup --parent`
     # twice before that fix landed — two real library roots already sitting under one
@@ -122,12 +122,12 @@ def test_existing_library_under_refuses_on_multiple_candidates():
     # fix) would itself adopt `lib1`'s root instead of reproducing the ambiguous state
     # this test needs as its starting point.
     second_root, _ = etapi.create_note(pid, "Lib B", "book")
-    etapi.create_attribute(second_root["noteId"], "label", "tinkertuneLibrary", "")
+    etapi.create_attribute(second_root["noteId"], "label", "songspindleLibrary", "")
 
     backend = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
     try:
         _existing_library_under(backend, pid)
-        raise AssertionError("must refuse when more than one #tinkertuneLibrary note exists under the parent")
+        raise AssertionError("must refuse when more than one #songspindleLibrary note exists under the parent")
     except NoLibraryError as e:
         assert lib1.library_id in str(e) and second_root["noteId"] in str(e)
 
@@ -135,7 +135,7 @@ def test_existing_library_under_refuses_on_multiple_candidates():
 def test_setup_parent_refuses_on_multiple_existing_library_roots(tmp_path, monkeypatch):
     # The same ambiguity, exercised through the actual `setup --parent` command (not
     # just the helper function directly), over a Trilium backend wired to `FakeEtapi`.
-    import tinkertune.backends.registry as reg
+    import songspindle.backends.registry as reg
 
     etapi = FakeEtapi()
     parent, _ = etapi.create_note("root", "Parent", "text")
@@ -143,7 +143,7 @@ def test_setup_parent_refuses_on_multiple_existing_library_roots(tmp_path, monke
     seed = TriliumBackend("http://fake/etapi", "tok", None, client=etapi)
     lib1 = seed.setup(LibrarySpec("Lib A", pid))
     second_root, _ = etapi.create_note(pid, "Lib B", "book")
-    etapi.create_attribute(second_root["noteId"], "label", "tinkertuneLibrary", "")
+    etapi.create_attribute(second_root["noteId"], "label", "songspindleLibrary", "")
 
     monkeypatch.setattr(reg, "make_backend", lambda sel: TriliumBackend(sel.etapi_url, "tok", None, client=etapi))
     code, out, err = run(["setup", "--parent", pid], tmp_path)
@@ -152,27 +152,27 @@ def test_setup_parent_refuses_on_multiple_existing_library_roots(tmp_path, monke
 
 
 def test_write_marker_and_nothing_found(tmp_path, monkeypatch):
-    import tinkertune.backends.registry as reg
+    import songspindle.backends.registry as reg
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [])
-    code, out, err = run(["setup"], tmp_path, env={"TINKERTUNE_ETAPI_TOKEN": "t"})
+    code, out, err = run(["setup"], tmp_path, env={"SONGSPINDLE_ETAPI_TOKEN": "t"})
     assert code == 3 and "set up Trilium" in err and "Obsidian" in err
     root = fake_project(tmp_path, providers=False)
-    (root / "TINKERTUNE.md").unlink()
+    (root / "SONGSPINDLE.md").unlink()
     lib_id = FakeBackend(path=root / "state" / "fake.json").library_id
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [(lib_id, "Test Library")])
     monkeypatch.setattr(reg, "make_backend", lambda sel: FakeBackend(path=root / "state" / "fake.json"))
-    code, out, err = run(["setup", "--write-marker", lib_id, "--etapi-url", "http://127.0.0.1:37840/etapi", "--etapi-token-file", "~/.config/tinkertune/etapi-token"], root,
-                         env={"TINKERTUNE_ETAPI_TOKEN": "t"})
+    code, out, err = run(["setup", "--write-marker", lib_id, "--etapi-url", "http://127.0.0.1:37840/etapi", "--etapi-token-file", "~/.config/songspindle/etapi-token"], root,
+                         env={"SONGSPINDLE_ETAPI_TOKEN": "t"})
     assert code == 0, err
-    marker = Path(os.environ["XDG_CONFIG_HOME"]) / "tinkertune" / "TINKERTUNE.md"
-    assert not (root / "TINKERTUNE.md").exists(), "setup no longer writes the marker into the cwd"
+    marker = Path(os.environ["XDG_CONFIG_HOME"]) / "songspindle" / "SONGSPINDLE.md"
+    assert not (root / "SONGSPINDLE.md").exists(), "setup no longer writes the marker into the cwd"
     text = marker.read_text()
     assert f"library: {lib_id}" in text and "etapi_url: http://127.0.0.1:37840/etapi" in text and "trilium_version: fake-1" in text and "backend: trilium" in text
     assert str(marker) in out
 
 
 def test_index_rebuild_then_sync_reports_no_hand_edits(tmp_path):
-    from tinkertune.core import values as V
+    from songspindle.core import values as V
 
     root = fake_project(tmp_path)
     run(["fetch"], root); run(["sync"], root)
@@ -303,7 +303,7 @@ def test_refresh_views_repairs_a_library_missing_a_role_note(tmp_path, monkeypat
     same `open()` the guard rejects, so the remedy could never run. Ordinary commands
     must still refuse: discovering a missing role mid-write is strictly worse.
     Ported from the main branch's 65a0d1a."""
-    from tinkertune.backends import registry
+    from songspindle.backends import registry
 
     etapi = FakeEtapi()
     parent, _ = etapi.create_note("root", "Parent", "text")
@@ -313,7 +313,7 @@ def test_refresh_views_repairs_a_library_missing_a_role_note(tmp_path, monkeypat
 
     root = tmp_path / "proj"
     (root / "state").mkdir(parents=True)
-    (root / "TINKERTUNE.md").write_text(
+    (root / "SONGSPINDLE.md").write_text(
         f"---\nbackend: trilium\nlibrary: {lib.library_id}\netapi_url: http://fake/etapi\n---\n")
     monkeypatch.setattr(registry, "make_backend",
                         lambda sel: TriliumBackend("http://fake/etapi", "tok", lib.library_id, client=etapi))

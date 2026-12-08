@@ -1,6 +1,6 @@
-from tinkertune.core.plan import (AppendLink, Create, OpResult, RejectLink, SetMemberships, SetStatus,
+from songspindle.core.plan import (AppendLink, Create, OpResult, RejectLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView, describe_line, zone)
-from tinkertune.core.records import Memberships, Ref
+from songspindle.core.records import Memberships, Ref
 
 R = Ref("song", "isrc:X")
 

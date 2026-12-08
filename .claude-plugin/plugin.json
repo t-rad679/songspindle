@@ -1,6 +1,6 @@
 {
-  "name": "tinkertune",
-  "version": "0.2.0",
+  "name": "songspindle",
+  "version": "0.3.0",
   "description": "DJ library management on a knowledge-management backend: diff what you love (a Spotify playlist) against what you can play (a Mixxx container), rank the gap by listening signals, research legitimate download pages, and keep it all in Trilium a re-sync can never clobber. Skills: setup, fetch, sync, validate, status, crates, prune (deterministic) and research, import (judgement).",
   "author": { "name": "Trevor Radcliffe" },
   "keywords": ["music", "dj", "spotify", "mixxx", "trilium"]

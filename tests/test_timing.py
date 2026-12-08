@@ -9,7 +9,7 @@ snippet calls `run(["fetch", "--signals"], root)`. Given `cli/fetch.py`'s actual
 already-landed semantics (`only_signals = signals and not all_ and not role`), plain
 `--signals` with no `--role`/`--all` fetches *only* the listening signals and skips
 both containers entirely — so the very first `sync` below would fail with "no source
-snapshot … run `tinkertune fetch` first" (a `UsageError`, exit 2), not exit 0. `--all`
+snapshot … run `songspindle fetch` first" (a `UsageError`, exit 2), not exit 0. `--all`
 is what TuneTracker's own `fetch` skill (and this plan's Step 3) describes as "both
 containers plus signals" — that is what this test actually needs and uses.
 
@@ -25,14 +25,14 @@ monkeypatches `registry.make_backend` to capture the live backend instance `sync
 itself constructed, and reads `.op_count` off *that* object instead of a fresh one.
 
 **Deviation from the brief's wiring, also flagged.** The brief's comment says
-"`tests/fixtures/providers.py` reads `TINKERTUNE_TIMING_FIXTURES=1`" — but
+"`tests/fixtures/providers.py` reads `SONGSPINDLE_TIMING_FIXTURES=1`" — but
 `tests/fixtures/providers.py` is not in this task's Files list (Create or Modify),
 touching it would violate the "touch only the files your brief names" rule everyone
 on this branch is working under, and it does not in fact read that variable today.
 This test sets the variable anyway (documentation of intent, harmless), but does the
 actual stubbing itself, locally, by monkeypatching `load_adapter` the same way
 `tests/fixtures/providers.py`'s own `_stub_adapters` fixture does (as a MODULE
-ATTRIBUTE on `tinkertune.providers.fetch` and `tinkertune.core.sync`, never by trying
+ATTRIBUTE on `songspindle.providers.fetch` and `songspindle.core.sync`, never by trying
 to intercept a `from … import load_adapter` binding — see that module's docstring).
 """
 from __future__ import annotations
@@ -45,11 +45,11 @@ from pathlib import Path
 
 import pytest
 
-from tinkertune.backends import registry
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
-from tinkertune.providers.mixxx import MixxxAdapter
-from tinkertune.providers.snapshot import read_snapshot
+from songspindle.backends import registry
+from songspindle.backends.fake import FakeBackend
+from songspindle.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
+from songspindle.providers.mixxx import MixxxAdapter
+from songspindle.providers.snapshot import read_snapshot
 from tests.helpers import fake_project, run
 
 pytestmark = pytest.mark.timing
@@ -140,15 +140,15 @@ def _setup_timing_project(tmp_path) -> Path:
 
 
 def test_500_songs_through_the_fake_backend(tmp_path, monkeypatch, capsys):
-    import tinkertune.core.sync as cs
-    import tinkertune.providers.fetch as pf
+    import songspindle.core.sync as cs
+    import songspindle.providers.fetch as pf
 
     def _load(p, role):
         return TimingSource(p, role) if p.adapter == "spotify" else TimingLibrary(p, role)
 
     monkeypatch.setattr(pf, "load_adapter", _load)
     monkeypatch.setattr(cs, "load_adapter", _load)
-    monkeypatch.setenv("TINKERTUNE_TIMING_FIXTURES", "1")   # documentation of intent; see module docstring
+    monkeypatch.setenv("SONGSPINDLE_TIMING_FIXTURES", "1")   # documentation of intent; see module docstring
 
     # Capture the live backend instance each CLI call actually constructs, since
     # `op_count` does not survive past it (see module docstring, "A third deviation").

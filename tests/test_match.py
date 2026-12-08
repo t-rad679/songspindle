@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from tinkertune.core.bindings import BindingRule, BindingSet
-from tinkertune.core.match import collapse_source, compute_diff, group_library
+from songspindle.core.bindings import BindingRule, BindingSet
+from songspindle.core.match import collapse_source, compute_diff, group_library
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def test_manual_override_binds_despite_title_difference(source, library):
 
 def test_existing_binding_survives_tag_change(source, library):
     # TuneTracker auto-remembered a fresh match as a binding so a later library retag
-    # wouldn't un-match it. TinkerTune never persists a fresh match (plan decision 6);
+    # wouldn't un-match it. SongSpindle never persists a fresh match (plan decision 6);
     # the owner's own binding note, keyed on ISRC rather than norm_key, plays that role
     # and survives the same title drift.
     b = BindingSet([BindingRule("match", "isrc:FRKOTO1800001", ("601",))])

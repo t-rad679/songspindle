@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tinkertune.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
-from tinkertune.providers.snapshot import read_snapshot
+from songspindle.providers.interface import Adapter, AdapterCapabilities, CanonicalRecord, ContainerInfo, Snapshot
+from songspindle.providers.snapshot import read_snapshot
 
 FIX = Path(__file__).resolve().parent
 
@@ -48,7 +48,7 @@ class FakeLibrary(Adapter):
         return self.CAPS
 
     def _mixxx(self, exists=lambda p: False):
-        from tinkertune.providers.mixxx import MixxxAdapter
+        from songspindle.providers.mixxx import MixxxAdapter
         import os, subprocess
         a = MixxxAdapter.__new__(MixxxAdapter)
         a.provider, a.role, a.request_count, a._exists, a._info = self.provider, "library", 0, exists, None
@@ -73,7 +73,7 @@ class FakeLibrary(Adapter):
     def source_mtime(self):
         from datetime import datetime, timezone
         import os
-        if os.environ.get("TINKERTUNE_TEST_STALE") == "1":
+        if os.environ.get("SONGSPINDLE_TEST_STALE") == "1":
             return None
         return datetime(2000, 1, 1, tzinfo=timezone.utc)      # always older than any snapshot a test just fetched
 
@@ -110,7 +110,7 @@ def _stub_adapters(monkeypatch):
     module in its own `pytest_plugins`, instead of duplicating the fixture.
 
     Patches `load_adapter` as a MODULE ATTRIBUTE on every module that actually calls it —
-    `tinkertune.providers.fetch` (the fetch pipeline) and `tinkertune.core.sync` (sync's own
+    `songspindle.providers.fetch` (the fetch pipeline) and `songspindle.core.sync` (sync's own
     `describe()`-only adapter construction, for scoring capabilities) — never by trying to
     intercept the `from ... import load_adapter` statement itself: both modules bound their
     own local name at import time, so only patching the attribute on the *importing* module
@@ -118,8 +118,8 @@ def _stub_adapters(monkeypatch):
 
     Uses `FakeLibraryMounted`, not plain `FakeLibrary` — see its docstring above.
     """
-    import tinkertune.core.sync as cs
-    import tinkertune.providers.fetch as pf
+    import songspindle.core.sync as cs
+    import songspindle.providers.fetch as pf
 
     def _load(p, role):
         return FakeSource(p, role) if p.adapter == "spotify" else FakeLibraryMounted(p, role)

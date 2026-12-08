@@ -17,13 +17,13 @@ import json
 import socket
 import subprocess
 
-from tinkertune.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
-from tinkertune.core.features import Capability
-from tinkertune.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, RestoreLink, SetMemberships, SetStatus,
+from songspindle.backends.interface import REQUIRED_ROLES, SYSTEM_CHILD_TITLES, LibrarySpec, StorageBackend
+from songspindle.core.features import Capability
+from songspindle.core.plan import (AmendLink, AppendLink, Create, Delete, ReIdentify, RejectLink, RestoreLink, SetMemberships, SetStatus,
                                   SetSystemAttributes, SetSystemNote, SetView, SystemChild)
-from tinkertune.core.records import LIBRARY_REF, Memberships, Ref
-from tinkertune.core.values import CONTENT_TYPES
-from tinkertune.errors import LockedError, RefusedError
+from songspindle.core.records import LIBRARY_REF, Memberships, Ref
+from songspindle.core.values import CONTENT_TYPES
+from songspindle.errors import LockedError, RefusedError
 
 SPEC = LibrarySpec(title="Conformance Library", parent_id=None)
 ALBUM = Ref("album", "spotify:alb1")
@@ -256,7 +256,7 @@ def check_sources_view_resolves_by_role(b: StorageBackend):
     """Design 2026-10-20 §6.2 point 2: the Sources view is a grandchild of the library
     note, so a library-level `SetSystemNote` must find it through its role, never create
     a stray direct child with the same title."""
-    from tinkertune.core import sources as SRC
+    from songspindle.core import sources as SRC
     lib = b.open()
     view_id = lib.roles[SRC.SOURCES_VIEW_ROLE]
     rep = b.apply([SetSystemNote(LIBRARY_REF, "Sources view", "<p>probe</p>")], {}, None)
@@ -649,7 +649,7 @@ def _drop_owned_relation(b: StorageBackend, note_id: str, name: str) -> None:
 
 
 def check_list_includes_note_that_lost_template_relation(b: StorageBackend):
-    """Defect 1 (Task 26): `template_attributes()` puts `#tinkertuneType` on the
+    """Defect 1 (Task 26): `template_attributes()` puts `#songspindleType` on the
     TEMPLATE note only — every instance carries it ONLY by inheritance through its
     `~template` relation. An owner who hand-deletes that relation must not make the
     note vanish from `list()` (and so from every `validate` check and `sync`'s

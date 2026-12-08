@@ -1,6 +1,6 @@
 import pytest
 
-from tinkertune.core.state_machine import IllegalTransition, is_owner_edge, sync_advance_to_playable, transition
+from songspindle.core.state_machine import IllegalTransition, is_owner_edge, sync_advance_to_playable, transition
 
 
 def fm(status, **k):

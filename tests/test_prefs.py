@@ -3,11 +3,11 @@ import re
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.core.prefs import RESEARCH_SECTIONS, RESEARCH_TITLE, research_doc, research_template
-from tinkertune.core.records import LIBRARY_REF
-from tinkertune.errors import RefusedError
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.core.prefs import RESEARCH_SECTIONS, RESEARCH_TITLE, research_doc, research_template
+from songspindle.core.records import LIBRARY_REF
+from songspindle.errors import RefusedError
 
 HEADINGS = ["Wave", "Sources per track", "Store spread", "Where to search", "Source ranking", "Page access", "Free gates",
             "Bundles vs singles", "Format preference", "Queue", "After the wave", "Direct files", "Report", "Tone", "Spending"]

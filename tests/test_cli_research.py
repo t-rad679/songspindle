@@ -1,6 +1,6 @@
 import json
 import pytest
-from tinkertune.backends.fake import FakeBackend
+from songspindle.backends.fake import FakeBackend
 from tests.helpers import bandcamp_page, fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -42,7 +42,7 @@ QUEUE_ORDER = [
 
 
 def test_queue_selects_orders_and_leases(synced):
-    code, out, err = run(["queue", "--limit", "3", "--json"], synced, env={"TINKERTUNE_HOLDER": "me"})
+    code, out, err = run(["queue", "--limit", "3", "--json"], synced, env={"SONGSPINDLE_HOLDER": "me"})
     assert code == 0, err
     d = json.loads(out)
     assert len(d["batch"]) == 3 and all(s["status"] == "missing" and "links" in s for s in d["batch"])
@@ -52,7 +52,7 @@ def test_queue_selects_orders_and_leases(synced):
     # not tier → score → ISRC) would now produce a visibly different, wrong order.
     assert [(s["identity"], s["tier"], s["score"]) for s in d["batch"]] == QUEUE_ORDER[:3]
     assert d["holder"] == "me"
-    code, out, _ = run(["queue", "--limit", "3", "--json"], synced, env={"TINKERTUNE_HOLDER": "other"})
+    code, out, _ = run(["queue", "--limit", "3", "--json"], synced, env={"SONGSPINDLE_HOLDER": "other"})
     other = json.loads(out)["batch"]
     assert {s["identity"] for s in other}.isdisjoint({s["identity"] for s in d["batch"]}), "leased songs go to nobody else"
     # "other" gets exactly the two leftover songs, in the same real order.
@@ -65,7 +65,7 @@ def test_queue_selects_orders_and_leases(synced):
     # 3, for a true total of 5. Reported in task-23-report.md as a brief/fixture
     # contradiction; asserting the real, achievable count here rather than the brief's.
     assert "5 active lease" in out
-    code, out, _ = run(["queue", "--release"], synced, env={"TINKERTUNE_HOLDER": "me"})
+    code, out, _ = run(["queue", "--release"], synced, env={"SONGSPINDLE_HOLDER": "me"})
     assert "released 3" in out
 
 
@@ -78,18 +78,18 @@ def test_queue_tier_filters_to_exactly_that_tier(synced):
     song, isrc:CA5KR1841691, is already `playable`) — asserting it returns nothing
     still kills the `if False:` mutation, which would return every tier's songs
     regardless of what was asked for."""
-    code, out, err = run(["queue", "--tier", "C", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-c"})
+    code, out, err = run(["queue", "--tier", "C", "--json", "--limit", "20"], synced, env={"SONGSPINDLE_HOLDER": "tier-c"})
     assert code == 0, err
     batch = json.loads(out)["batch"]
     assert [(s["identity"], s["tier"]) for s in batch] == [("isrc:USLZJ2586638", "C"), ("isrc:QZZEB2531151", "C")]
 
-    code, out, err = run(["queue", "--tier", "D", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-d"})
+    code, out, err = run(["queue", "--tier", "D", "--json", "--limit", "20"], synced, env={"SONGSPINDLE_HOLDER": "tier-d"})
     assert code == 0, err
     batch = json.loads(out)["batch"]
     assert {s["identity"] for s in batch} == {"isrc:USA2P2130496", "key:noisrcartist::untaggedtune", "isrc:QZZ8A2432980"}
     assert all(s["tier"] == "D" for s in batch)
 
-    code, out, err = run(["queue", "--tier", "A", "--json", "--limit", "20"], synced, env={"TINKERTUNE_HOLDER": "tier-a"})
+    code, out, err = run(["queue", "--tier", "A", "--json", "--limit", "20"], synced, env={"SONGSPINDLE_HOLDER": "tier-a"})
     assert code == 0, err
     assert json.loads(out)["batch"] == []
 
@@ -251,11 +251,11 @@ def test_link_reject_does_not_block_on_unrelated_link_status(synced):
 def test_queue_release_is_idempotent(synced):
     """Fix round 1, Finding 7: a documented-but-untested lease mechanic — a
     second `--release` with nothing left to release must succeed, not error."""
-    code, out, _ = run(["queue", "--limit", "2"], synced, env={"TINKERTUNE_HOLDER": "idem"})
+    code, out, _ = run(["queue", "--limit", "2"], synced, env={"SONGSPINDLE_HOLDER": "idem"})
     assert code == 0
-    code, out, _ = run(["queue", "--release"], synced, env={"TINKERTUNE_HOLDER": "idem"})
+    code, out, _ = run(["queue", "--release"], synced, env={"SONGSPINDLE_HOLDER": "idem"})
     assert code == 0 and "released 2" in out
-    code, out, _ = run(["queue", "--release"], synced, env={"TINKERTUNE_HOLDER": "idem"})
+    code, out, _ = run(["queue", "--release"], synced, env={"SONGSPINDLE_HOLDER": "idem"})
     assert code == 0 and "released 0" in out
 
 
@@ -564,7 +564,7 @@ def test_an_unverified_page_cannot_claim_coverage(synced, store_pages):
 def test_link_add_fetches_the_page_before_it_takes_the_lock(synced, store_pages, monkeypatch):
     """The lock does not queue: a second writer exits 5 at once. A page request held under
     it (up to 20 s) made a wave's parallel `link add` calls knock each other out."""
-    from tinkertune.state import lock as L
+    from songspindle.state import lock as L
     events = []
     real_enter = L.ProcessLock.__enter__
 
@@ -574,13 +574,13 @@ def test_link_add_fetches_the_page_before_it_takes_the_lock(synced, store_pages,
 
     monkeypatch.setattr(L.ProcessLock, "__enter__", enter)
     store_pages.serve(OVERTURE_URL, OVERTURE)
-    real_get = __import__("tinkertune.pagefetch", fromlist=["get"]).get
+    real_get = __import__("songspindle.pagefetch", fromlist=["get"]).get
 
     def get(url, **kw):
         events.append("GET")
         return real_get(url, **kw)
 
-    monkeypatch.setattr("tinkertune.pagefetch.get", get)
+    monkeypatch.setattr("songspindle.pagefetch.get", get)
     code, out, err = run(["link", "add", APERTURE, "--url", OVERTURE_URL, *_PAGE], synced)
     assert code == 0, err
     assert events == ["GET", "lock"], events

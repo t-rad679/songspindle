@@ -1,11 +1,11 @@
 import json
 from pathlib import Path
 import pytest
-from tinkertune.core.bindings import BindingSet
-from tinkertune.core import diff as D
-from tinkertune.providers.interface import AdapterCapabilities
-from tinkertune.providers.snapshot import read_snapshot
-from tinkertune.state.paths import StatePaths
+from songspindle.core.bindings import BindingSet
+from songspindle.core import diff as D
+from songspindle.providers.interface import AdapterCapabilities
+from songspindle.providers.snapshot import read_snapshot
+from songspindle.state.paths import StatePaths
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 
@@ -23,8 +23,8 @@ def _snap(path, identity, role, is_pair_source=True, tags=()):
 @pytest.fixture
 def mixxx_snapshot(tmp_path):
     """The 16-track crate through the real Mixxx adapter over the fake executable."""
-    from tinkertune.config.records import ProviderConfig
-    from tinkertune.providers.mixxx import create
+    from songspindle.config.records import ProviderConfig
+    from songspindle.providers.mixxx import create
     import os
     os.environ["MIXXLIB_FAKE_DIR"] = str(FIX / "mixxxlib")
     os.environ["MIXXXLIB_FAKE_DIR"] = str(FIX / "mixxxlib")
@@ -125,10 +125,10 @@ def test_exclusions_and_freeze(mixxx_snapshot):
 
 def test_load_container_and_write_read(tmp_path):
     paths = StatePaths(tmp_path)
-    from tinkertune.config.records import ContainerRef, ProviderConfig
+    from songspindle.config.records import ContainerRef, ProviderConfig
     ref = ContainerRef(ProviderConfig("n", "spotify", "spotify", ("source",), ("playlist",)), "playlist", "3QxQjPKOLDbjtJRUEe7VLi")
-    from tinkertune.errors import UsageError
-    with pytest.raises(UsageError, match="tinkertune fetch"):
+    from songspindle.errors import UsageError
+    with pytest.raises(UsageError, match="songspindle fetch"):
         D.load_container(paths, ref, "source")
     import shutil
     dst = paths.snapshot_path("spotify", "playlist", ref.container_id)
@@ -144,7 +144,7 @@ def test_load_container_and_write_read(tmp_path):
 def test_loaded_container_identity_carries_the_noun(tmp_path):
     # R29 reaches the live write path: the identity a snapshot carries is what
     # `sync` writes onto the container note.
-    from tinkertune.config.records import ContainerRef, ProviderConfig
+    from songspindle.config.records import ContainerRef, ProviderConfig
     paths = StatePaths(tmp_path)
     ref = ContainerRef(ProviderConfig("n", "mixxx", "mixxx", ("library",), ("crate", "library")), "crate", "1")
     p = paths.snapshot_path("mixxx", "crate", "1")
@@ -159,9 +159,9 @@ def test_library_only_identity_is_the_norm_key_and_container_independent(diff_in
     """Cycle 2 §7.5: `key:<norm_key>` is a property of the recording, not of a row or of
     which container happens to hold it, so two pairs holding different subsets of a
     duplicate group agree on one identity."""
-    from tinkertune.core.diff import compute_pair_diff
-    from tinkertune.core.match import identity_of, record_norm
-    import tinkertune.core.diff as D
+    from songspindle.core.diff import compute_pair_diff
+    from songspindle.core.match import identity_of, record_norm
+    import songspindle.core.diff as D
     assert not hasattr(D, "_identity_item_id") and not hasattr(D, "_FORMAT_RANK")
     kw = diff_inputs()
     rows = kw["library"].records
@@ -178,7 +178,7 @@ def test_library_only_identity_is_the_norm_key_and_container_independent(diff_in
 def test_discovered_containers_extend_playable_in(diff_inputs):
     """Cycle 2 §6.1: a discovered crate holding one of a song's library rows is listed in
     that song's playable_in alongside the pair's library container."""
-    from tinkertune.core.diff import ContainerSnap, compute_pair_diff
+    from songspindle.core.diff import ContainerSnap, compute_pair_diff
     kw = diff_inputs()                                   # the module's standard kwargs for compute_pair_diff (fixture pair)
     rows = kw["library"].records
     crate = ContainerSnap("mixxx:9", "library", "mixxx", "crate", "9", "Discovered", {}, rows[:1], "sha256:c", kw["library"].fetched_at)

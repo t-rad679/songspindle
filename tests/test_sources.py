@@ -1,7 +1,7 @@
 """The Sources dashboard model (design 2026-10-20 §4–§5): pure, deterministic, and the
 place every rule with arithmetic or grouping in it is pinned."""
-from tinkertune.core.records import Memberships, Record, Ref
-from tinkertune.core.sources import (BUNDLE_SCOPES, ROW_STATUSES, SOURCES_NOTE_SHAPES, SOURCES_ROLES, SOURCES_TITLES,
+from songspindle.core.records import Memberships, Record, Ref
+from songspindle.core.sources import (BUNDLE_SCOPES, ROW_STATUSES, SOURCES_NOTE_SHAPES, SOURCES_ROLES, SOURCES_TITLES,
                                      parse_price, seller_domain, sources_model)
 
 PL = Ref("source_container", "spotify:playlist:pl1")
@@ -93,7 +93,7 @@ def test_price_firmness_separates_a_cost_from_an_estimate():
     """A number is not automatically a price. Every string here is one the owner's real
     library uses; the widget marks a figure derived from a soft one as approximate rather
     than presenting a suggested total as the cost of the release."""
-    from tinkertune.core.sources import _price_firm
+    from songspindle.core.sources import _price_firm
     assert _price_firm("$13") and _price_firm("$7.00") and _price_firm("0.86 album / .49 track")
     assert not _price_firm("free / name your price (suggested $6)"), "a suggestion is not a cost"
     assert not _price_firm("$1.50 USD or more (name-your-price)"), "a floor is not a cost"
@@ -176,7 +176,7 @@ def test_malformed_link_entries_and_tiers_do_not_crash():
 # ── currency (§5.1 "never blend"): a price we cannot convert is not a known cost ──
 
 def test_parse_currency_reads_a_symbol_or_an_explicit_code():
-    from tinkertune.core.sources import parse_currency
+    from songspindle.core.sources import parse_currency
     assert parse_currency("$13") == "USD"
     assert parse_currency("13") == "", "no marker at all: the library's own currency is assumed"
     assert parse_currency("") == "" and parse_currency(None) == ""

@@ -1,12 +1,12 @@
 import json
 from pathlib import Path
 import pytest
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.core import plan as P
-from tinkertune.core.records import Ref
-from tinkertune.core.values import CONTENT_TYPES
-from tinkertune.state.index import Index
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.core import plan as P
+from songspindle.core.records import Ref
+from songspindle.core.values import CONTENT_TYPES
+from songspindle.state.index import Index
 from tests.helpers import fake_project
 from tests.test_diff import FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
 
@@ -14,7 +14,7 @@ pytest_plugins = ["tests.test_diff"]
 
 
 def _inputs(tmp_path, backend, diffs, flagged=frozenset(), links=None):
-    from tinkertune.config.records import load_config
+    from songspindle.config.records import load_config
     cfg = load_config(backend)
     current = {t: backend.list(t) for t in CONTENT_TYPES}
     idx = Index.load(tmp_path / "index.json")
@@ -24,8 +24,8 @@ def _inputs(tmp_path, backend, diffs, flagged=frozenset(), links=None):
 
 @pytest.fixture
 def world(tmp_path, mixxx_snapshot):
-    from tinkertune.core import diff as D
-    from tinkertune.core.bindings import BindingSet
+    from songspindle.core import diff as D
+    from songspindle.core.bindings import BindingSet
     root = fake_project(tmp_path)
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
     src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source", tags=())
@@ -49,7 +49,7 @@ def plan_inputs(world, tmp_path):
 
 
 def _apply(b, idx, ops, desired):
-    from tinkertune.core.plan import IndexObserver
+    from songspindle.core.plan import IndexObserver
     return b.apply(ops, idx.known_ids(), IndexObserver(idx, desired))
 
 
@@ -167,7 +167,7 @@ def test_validate_flag_tags_invalid(world, tmp_path):
     inputs, idx = _inputs(tmp_path, b, [doc], flagged={victim})
     ops, _, _ = P.build_plan(inputs)
     op = next(op for op in ops if op.ref.identity == victim)
-    assert "tinkertune/invalid" in op.attributes["tag"]
+    assert "songspindle/invalid" in op.attributes["tag"]
 
 
 def test_album_name_adoption_onto_id_based_note(world, tmp_path):
@@ -334,8 +334,8 @@ def test_notmatch_binding_is_not_reversed_by_the_norm_key_merge(tmp_path, mixxx_
     very library row the owner explicitly rejected, with no `mixxxTrackId` at
     all (internally inconsistent) — and the library row gets no note of its own.
     Confirmed failing before the fix."""
-    from tinkertune.core import diff as D
-    from tinkertune.core.bindings import BindingRule, BindingSet
+    from songspindle.core import diff as D
+    from songspindle.core.bindings import BindingRule, BindingSet
 
     def build(bindings):
         src = _snap(FIX / "spotify" / "playlist.json", "spotify:3QxQjPKOLDbjtJRUEe7VLi", "source", tags=())
@@ -396,8 +396,8 @@ def test_two_pairs_sharing_one_library_claim_collapse_to_one_note(tmp_path, mixx
     notes per recording, both claiming the same Mixxx rows, invisible to `validate`
     and stable at 0 ops on re-sync (final-fix-review.md HIGH A). Confirmed failing
     before the fix (two Create ops per recording, not one)."""
-    from tinkertune.core import diff as D
-    from tinkertune.core.bindings import BindingSet
+    from songspindle.core import diff as D
+    from songspindle.core.bindings import BindingSet
     from tests.test_diff import FIX, LIB_CAPS, SRC_CAPS, _signals, _snap
 
     root = fake_project(tmp_path)
@@ -433,8 +433,8 @@ def test_discovered_container_keeps_empty_pair_across_pairs_sharing_a_provider(t
     `build_plan` iteration found `prev` (this container, already desired by the first pair
     with `pair=[]`) and merged its own `pair_id` into it, leaking a pair scope onto a
     container `core/queue.py` filters on and must treat as unscoped."""
-    from tinkertune.core import diff as D
-    from tinkertune.core.bindings import BindingSet
+    from songspindle.core import diff as D
+    from songspindle.core.bindings import BindingSet
 
     root = fake_project(tmp_path)
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
@@ -464,8 +464,8 @@ def test_two_pairs_with_different_library_crates_keep_their_own_pair_scope_in_bo
     where `compute_diffs` itself is exercised; `compute_diffs` is awkward to unit-test
     directly, so this one instead checks `build_plan`'s own order-independence over the
     diffs the fixed `compute_diffs` actually produces for this shape.)"""
-    from tinkertune.core import diff as D
-    from tinkertune.core.bindings import BindingSet
+    from songspindle.core import diff as D
+    from songspindle.core.bindings import BindingSet
 
     root = fake_project(tmp_path)
     b = FakeBackend(path=root / "state" / "fake.json"); b.open()
@@ -487,8 +487,8 @@ def test_two_pairs_with_different_library_crates_keep_their_own_pair_scope_in_bo
 def test_build_plan_keeps_apply_owned_container_metadata(plan_inputs):
     """Plan decision D3: `crates apply` writes segments/depth/members/missing and
     ~generatedBy on a library container; `sync` cannot compute them and must not strip them."""
-    from tinkertune.core.plan import SetMemberships, SetSystemAttributes, build_plan
-    from tinkertune.core.records import Memberships, Record, Ref
+    from songspindle.core.plan import SetMemberships, SetSystemAttributes, build_plan
+    from songspindle.core.records import Memberships, Record, Ref
     inp = plan_inputs()                                   # the module's standard inputs: one pair, Mixxx crate 1 as library
     lib_ref = Ref("library_container", "mixxx:1")
     rule = Ref("crate_rule", "World Bass")
@@ -589,7 +589,7 @@ def _whole_library_pair(doc):
 
 
 def test_a_whole_library_pair_matches_but_never_manages_an_unclaimed_row(world, tmp_path):
-    """Only songs a pair explicitly names are TinkerTune's: wanted by a source
+    """Only songs a pair explicitly names are SongSpindle's: wanted by a source
     container, or in a paired crate. A whole-library pair (`libraryNoun=library`) is
     there to MATCH — a wanted track already somewhere in Mixxx is playable, not a gap —
     not to turn every Mixxx row into a song note. Confirmed failing before the fix: the

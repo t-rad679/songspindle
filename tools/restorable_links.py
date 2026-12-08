@@ -7,7 +7,7 @@ rule (`hard_rule_rejection`) still rejects, it asks which of two things happened
                  clause: a non-empty `formats` list with nothing CDJ-playable in it; R30
                  retired the direct-file-URL clause). These
                  were rejected by a rule that no longer exists, so they are recoverable. A
-                 ready-to-run `tinkertune link restore` is printed for each.
+                 ready-to-run `songspindle link restore` is printed for each.
   judgement      no rule, live or retired, fires. The owner or a page audit rejected it
                  (wrong release, wrong track...). Listed one line each with NO command:
                  restore only if that judgement was itself wrong.
@@ -34,16 +34,16 @@ from typing import Any
 
 import requests
 
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.backends.trilium.etapi import EtapiClient, EtapiError, read_token
-from tinkertune.core.crates import PLAYABLE
-from tinkertune.errors import TinkerTuneError
-from tinkertune.core.links import hard_rule_rejection, is_direct_file_url
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.backends.trilium.etapi import EtapiClient, EtapiError, read_token
+from songspindle.core.crates import PLAYABLE
+from songspindle.errors import SongSpindleError
+from songspindle.core.links import hard_rule_rejection, is_direct_file_url
 
 # Module-local, exactly as `tools/link_audit.py:52-53` defines them — the etapi module
 # exports neither.
 DEFAULT_URL = "http://localhost:37840/etapi"
-DEFAULT_TOKEN = Path.home() / ".config" / "tinkertune" / "etapi-token"
+DEFAULT_TOKEN = Path.home() / ".config" / "songspindle" / "etapi-token"
 
 
 def _backend(args: argparse.Namespace) -> TriliumBackend:
@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         rows = restorable(_backend(args))
-    except (requests.RequestException, OSError, TinkerTuneError, EtapiError) as exc:
+    except (requests.RequestException, OSError, SongSpindleError, EtapiError) as exc:
         print(f"could not reach the library: {exc}", file=sys.stderr)
         return 2
     if args.json:
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(retired)} rejected by a retired rule, on {len({r['identity'] for r in retired})} song(s):\n")
         for r in retired:
             print(f"# {r['title']} ({r['song_status']}) — was: {r['was_rejected_for']}")
-            print(f"tinkertune link restore {shlex.quote(r['identity'])} --url {shlex.quote(r['url'])} --reason '<why this was rejected in error>'\n")
+            print(f"songspindle link restore {shlex.quote(r['identity'])} --url {shlex.quote(r['url'])} --reason '<why this was rejected in error>'\n")
     if judged:
         by_reason: dict[str, int] = {}
         for r in judged:

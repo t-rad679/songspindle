@@ -1,6 +1,6 @@
 import pytest
 
-from tinkertune.core import criteria as C
+from songspindle.core import criteria as C
 
 
 def test_precedence_not_over_and_over_or():
@@ -71,8 +71,8 @@ def test_in_references_and_walk():
     assert sum(1 for _ in C.walk(n)) == 6
 
 
-from tinkertune.core.containers import ContainerResolver
-from tinkertune.core.records import Memberships, Record, Ref
+from songspindle.core.containers import ContainerResolver
+from songspindle.core.records import Memberships, Record, Ref
 
 WB, WARM, PL = Ref("library_container", "mixxx:1"), Ref("library_container", "mixxx:2"), Ref("source_container", "spotify:pl1")
 
@@ -151,8 +151,8 @@ def test_status_and_count_unknown():
 def test_in_matches_a_song_through_a_superseded_alias():
     # R29: `in:` asks whether a song is in that CONTAINER, and the container is the
     # triple — so a membership written under either notation answers yes.
-    from tinkertune.core.containers import ContainerResolver, Named
-    from tinkertune.core.records import Memberships, Record, Ref
+    from songspindle.core.containers import ContainerResolver, Named
+    from songspindle.core.records import Memberships, Record, Ref
     survivor = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True, ("mixxx:1",))
     ctx = C.IndexContext.build(ContainerResolver([survivor]), [C.parse('in:"World Bass"')])
     assert ctx.in_targets[("World Bass", True)] == frozenset({"mixxx:crate:1", "mixxx:1"})
@@ -164,7 +164,7 @@ def test_in_matches_a_song_through_a_superseded_alias():
 def test_the_ambiguity_refusal_names_each_selector_once():
     # M6 taught `criteria-reference` to deduplicate; the prune path printed the identical
     # sentence once per generated crate (31 times against the live library).
-    from tinkertune.core.containers import ContainerResolver, Named
+    from songspindle.core.containers import ContainerResolver, Named
     crate = Named("mixxx:crate:1", "crate", ("World Bass",), None, "mixxx", "1", True)
     playlist = Named("spotify:playlist:p1", "playlist", ("World Bass",), None, "spotify", "p1", True)
     nodes = [C.parse('in:"World Bass"') for _ in range(5)]

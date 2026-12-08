@@ -1,6 +1,6 @@
 # Providers — the adapter contract and how to write the next one
 
-Everything provider-specific lives in `src/tinkertune/providers/`. Nothing below the
+Everything provider-specific lives in `src/songspindle/providers/`. Nothing below the
 fetch/compute boundary — `core/diff.py`, `core/match.py`, `core/score.py`, `core/plan.py`,
 `core/validate.py` — knows which provider produced a record, or even that providers exist
 (`tests/test_independence.py` proves it against the whole package, not just `core/`).
@@ -89,8 +89,8 @@ attributes (`core/values.py`'s `SCHEMA["provider"]`), all owner-zone, written on
 | `rateLimitPerMinute` | Spotify only — `None` means "the adapter decides" (its own default, never unlimited) |
 | `mixxxlibPath` | Mixxx only — path to the `mixxxlib` executable (default `mixxxlib` on `PATH`) |
 | `settingsPath` | Mixxx only — `--settings-path` to pass through, if the owner's Mixxx profile is not the default |
-| `libraryRoot` | Mixxx only — where the owner's audio files live, for `tinkertune:import` |
-| `beetsConfig` | Mixxx only — the owner's beets config, for `tinkertune:import` |
+| `libraryRoot` | Mixxx only — where the owner's audio files live, for `songspindle:import` |
+| `beetsConfig` | Mixxx only — the owner's beets config, for `songspindle:import` |
 
 `ProviderConfig` (`config/records.py`) is the typed read of this note; `config/load_config`
 never raises on a malformed one — a bad optional field (e.g. a non-numeric
@@ -112,7 +112,7 @@ not a paced network request).
 
 ## The `mixxxlib` subprocess — the whole of the Mixxx adapter's I/O
 
-TinkerTune never opens `mixxxdb.sqlite`. Every read of the Mixxx library goes through the
+SongSpindle never opens `mixxxdb.sqlite`. Every read of the Mixxx library goes through the
 `mixxxlib` executable named by the provider note's `mixxxlibPath`:
 
 - **Commands used:** `mixxxlib info --json`, `mixxxlib crate list --json`,
@@ -157,8 +157,8 @@ TinkerTune never opens `mixxxdb.sqlite`. Every read of the Mixxx library goes th
    the provider's own database might carry.
 6. Write `tests/test_<name>.py` from a fixture; the deterministic core is never tested
    against a live API (§14) — `tests/conformance/test_trilium_live.py` is the one test file
-   that is the exception, and only when `TINKERTUNE_TEST_ETAPI_URL` is set.
-7. Run `tinkertune fetch --role <role>` twice: the second run must print `unchanged`.
+   that is the exception, and only when `SONGSPINDLE_TEST_ETAPI_URL` is set.
+7. Run `songspindle fetch --role <role>` twice: the second run must print `unchanged`.
 
 The container noun is whatever the provider calls it (`playlist`, `crate`, `library`, …).
 Two providers sharing a noun collide nowhere: containers are always keyed by `providerRole`

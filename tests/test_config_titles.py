@@ -4,11 +4,11 @@ the next `setup --add-*` create a duplicate. Identity is now the type's natural 
 the title is canonical, tool-owned and converged by setup, refresh and validate."""
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.backends.trilium.backend import TriliumBackend
-from tinkertune.config.titles import canonical_config_titles, config_title
-from tinkertune.core import values as V
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.backends.trilium.backend import TriliumBackend
+from songspindle.config.titles import canonical_config_titles, config_title
+from songspindle.core import values as V
 from tests.fake_etapi import FakeEtapi
 from tests.helpers import fake_project, run
 

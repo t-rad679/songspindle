@@ -24,9 +24,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from tinkertune.backends.interface import holder_is_dead
-from tinkertune.backends.trilium.etapi import EtapiClient, read_token
-from tinkertune.config.marker import read_marker
+from songspindle.backends.interface import holder_is_dead
+from songspindle.backends.trilium.etapi import EtapiClient, read_token
+from songspindle.config.marker import read_marker
 
 OLD, NEW = "tinkertune", "songspindle"
 _SUFFIXES = ("Type", "Library", "System", "Role", "Lock", "Spike", "Preview")

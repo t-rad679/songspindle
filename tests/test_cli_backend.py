@@ -1,5 +1,5 @@
 import json
-from tinkertune.core.features import Capability
+from songspindle.core.features import Capability
 from tests.helpers import dead_local_holder, fake_project, foreign_holder, run
 
 
@@ -11,12 +11,12 @@ def test_backend_reports_selection_and_capabilities(tmp_path):
     assert d["backend"] == "fake" and d["step"] == 2 and d["library"]["title"] == "Test Library"
     assert set(d["capabilities"]) == {"multi_parent", "collection_views"} and d["lock"] is None
     code, out, _ = run(["backend"], root)
-    assert "backend: fake" in out and "step 2 (TINKERTUNE.md)" in out
+    assert "backend: fake" in out and "step 2 (SONGSPINDLE.md)" in out
 
 
 def test_backend_reports_a_held_lock(tmp_path):
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     holder = foreign_holder()
     FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, _ = run(["backend", "--json"], root)
@@ -26,7 +26,7 @@ def test_backend_reports_a_held_lock(tmp_path):
 
 def test_unlock_force_clears_a_foreign_lock(tmp_path):
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     holder = foreign_holder()
     FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, err = run(["unlock"], root)
@@ -37,12 +37,12 @@ def test_unlock_force_clears_a_foreign_lock(tmp_path):
 
 
 def test_backend_reports_that_a_dead_holder_will_be_reclaimed(tmp_path):
-    """The orphaned-lock question the owner actually asks ("why is tinkertune
+    """The orphaned-lock question the owner actually asks ("why is songspindle
     locked?") has two very different answers, and a bare holder string answers
     neither. A holder that is gone is reclaimed by the next command, so `backend`
     says so rather than leaving `unlock --force` as the only visible way out."""
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     holder = dead_local_holder()
     FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, _ = run(["backend", "--json"], root)
@@ -56,7 +56,7 @@ def test_unlock_clears_a_dead_foreign_holder_without_force(tmp_path):
     same lock here without --force would contradict the very next command — and push
     the owner to --force, which also clears a live holder."""
     root = fake_project(tmp_path)
-    from tinkertune.backends.fake import FakeBackend
+    from songspindle.backends.fake import FakeBackend
     holder = dead_local_holder()
     FakeBackend(path=root / "state" / "fake.json").lock(holder, 3600)
     code, out, err = run(["unlock"], root)
@@ -66,9 +66,9 @@ def test_unlock_clears_a_dead_foreign_holder_without_force(tmp_path):
 
 
 def test_no_marker_and_no_default_trilium_exits_3(tmp_path, monkeypatch):
-    import tinkertune.backends.registry as reg
+    import songspindle.backends.registry as reg
     monkeypatch.setattr(reg, "probe_default", lambda url, token: [])
-    code, out, err = run(["backend"], tmp_path, env={"TINKERTUNE_ETAPI_TOKEN": "t"})
+    code, out, err = run(["backend"], tmp_path, env={"SONGSPINDLE_ETAPI_TOKEN": "t"})
     assert code == 3 and "set up Trilium" in err
 
 
@@ -138,22 +138,22 @@ def test_read_token_message_names_marker_not_env_var(tmp_path):
     marker path (step 3 already has a token before calling it), so its message
     must point at etapi_token_file, not the env var scoped to the probe path."""
     import pytest
-    from tinkertune.backends.trilium.etapi import read_token
-    from tinkertune.errors import UsageError
+    from songspindle.backends.trilium.etapi import read_token
+    from songspindle.errors import UsageError
     with pytest.raises(UsageError) as e:
         read_token(None)
-    assert "etapi_token_file" in str(e.value) and "TINKERTUNE_ETAPI_TOKEN" not in str(e.value)
+    assert "etapi_token_file" in str(e.value) and "SONGSPINDLE_ETAPI_TOKEN" not in str(e.value)
 
 
 def test_feature_gate_exits_7_naming_feature(tmp_path):
     root = fake_project(tmp_path, caps=frozenset(Capability) - {Capability.COLLECTION_VIEWS})
-    from tinkertune.cli._context import open_session
+    from songspindle.cli._context import open_session
     import typer
-    ctx = typer.Context(typer.main.get_command(__import__("tinkertune.cli").cli.app))
-    from tinkertune.cli import Globals
+    ctx = typer.Context(typer.main.get_command(__import__("songspindle.cli").cli.app))
+    from songspindle.cli import Globals
     ctx.obj = Globals(cwd=root)
     import pytest
-    from tinkertune.errors import CapabilityUnsupported
+    from songspindle.errors import CapabilityUnsupported
     with pytest.raises(CapabilityUnsupported) as e:
         open_session(ctx, writing=False, features=("views.collections",))
     assert e.value.feature == "views.collections"

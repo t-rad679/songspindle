@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
+from songspindle.backends.fake import FakeBackend
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -38,7 +38,7 @@ def test_fetch_dry_run_names_discovery_without_calling(project):
 
 def test_sync_creates_discovered_containers_and_populates_playable_in(project, tmp_path):
     from tests.fixtures.providers import FakeLibrary
-    from tinkertune.config.records import ProviderConfig
+    from songspindle.config.records import ProviderConfig
     lib = FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library")
     info, _ = lib.create_container("crate", "Hand Made")            # a crate the owner built in Mixxx
     lib.set_members("crate", info.container_id, ["551", "783"])

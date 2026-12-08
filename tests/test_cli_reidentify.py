@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.plan import Create
-from tinkertune.core.records import Memberships, Ref
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.plan import Create
+from songspindle.core.records import Memberships, Ref
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -99,9 +99,9 @@ def test_apply_rewrites_identities_and_rebuilds_the_index(project):
 def test_apply_reports_a_failed_index_rebuild_without_swallowing_it(project, monkeypatch):
     """Fix 5: by the time `rebuild_index` runs, `backend.apply` has already committed the
     rewritten labels — a failure here must say so (identities rewritten, index stale,
-    `tinkertune index rebuild` is the remedy) rather than look like the apply itself
+    `songspindle index rebuild` is the remedy) rather than look like the apply itself
     failed, and must not be swallowed."""
-    import tinkertune.cli.reidentify as RI_CLI
+    import songspindle.cli.reidentify as RI_CLI
 
     def _boom(session):
         raise RuntimeError("disk full")
@@ -112,7 +112,7 @@ def test_apply_reports_a_failed_index_rebuild_without_swallowing_it(project, mon
     assert code != 0
     msg = out + err
     assert "disk full" in msg
-    assert "tinkertune index rebuild" in msg
+    assert "songspindle index rebuild" in msg
     assert "rewritten" in msg
     # The labels really were rewritten before the index rebuild blew up — that is the
     # whole reason the message exists, and it must not be lying about it.

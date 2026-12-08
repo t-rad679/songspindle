@@ -3,11 +3,11 @@ import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 import pytest
-from tinkertune.core.records import Ref
-from tinkertune.errors import LockedError, TinkerTuneError
-from tinkertune.state.index import Index
-from tinkertune.state.leases import Leases
-from tinkertune.state.lock import ProcessLock
+from songspindle.core.records import Ref
+from songspindle.errors import LockedError, SongSpindleError
+from songspindle.state.index import Index
+from songspindle.state.leases import Leases
+from songspindle.state.lock import ProcessLock
 
 
 def test_index_round_trip(tmp_path):
@@ -28,7 +28,7 @@ def test_index_load_corrupt_raises(tmp_path):
     p = tmp_path / "state" / "index.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("{not valid json")
-    with pytest.raises(TinkerTuneError) as exc_info:
+    with pytest.raises(SongSpindleError) as exc_info:
         Index.load(p)
     msg = str(exc_info.value)
     assert "index rebuild" in msg
@@ -119,7 +119,7 @@ def test_process_lock_releases_on_exception_in_body(tmp_path):
 
 
 def test_atomic_write_survives_interrupted_write(tmp_path):
-    from tinkertune.state.atomic import atomic_write_text
+    from songspindle.state.atomic import atomic_write_text
 
     p = tmp_path / "state" / "index.json"
     atomic_write_text(p, '{"schema": 1, "entries": {}}')
@@ -146,7 +146,7 @@ def test_holder_is_dead_only_claims_a_provably_dead_local_pid():
     that would permit two writers. Every branch that cannot prove death must answer
     False and leave the TTL in charge."""
     import socket
-    from tinkertune.backends.interface import holder_is_dead
+    from songspindle.backends.interface import holder_is_dead
 
     host = socket.gethostname()
     proc = subprocess.Popen(["true"])
@@ -154,7 +154,7 @@ def test_holder_is_dead_only_claims_a_provably_dead_local_pid():
     assert holder_is_dead(f"{host}:{proc.pid}") is True       # this host, provably gone
     assert holder_is_dead(f"{host}:{os.getpid()}") is False    # this host, alive
     assert holder_is_dead(f"not-{host}:{proc.pid}") is False   # other host: pid is another kernel's
-    assert holder_is_dead("research-wave") is False            # TINKERTUNE_HOLDER, no pid
+    assert holder_is_dead("research-wave") is False            # SONGSPINDLE_HOLDER, no pid
     assert holder_is_dead(f"{host}:not-a-pid") is False        # unparseable pid
     assert holder_is_dead(f"{host}:") is False                 # empty pid
     assert holder_is_dead("") is False

@@ -1,9 +1,9 @@
 import pytest
 
-from tinkertune.core import crates as K
-from tinkertune.core.criteria import CriteriaReferenceError
-from tinkertune.core.diff import ContainerSnap
-from tinkertune.core.records import Memberships, Record, Ref
+from songspindle.core import crates as K
+from songspindle.core.criteria import CriteriaReferenceError
+from songspindle.core.diff import ContainerSnap
+from songspindle.core.records import Memberships, Record, Ref
 
 RULE = Ref("crate_rule", "White Bass")
 LIB, WB, HAND, OLD = (Ref("library_container", f"mixxx:{i}") for i in ("*", "1", "7", "40"))
@@ -150,9 +150,9 @@ def test_blocking_problems_stop_the_plan_and_report_lists_them():
 
 
 def test_load_library_snapshots_reads_pair_whole_and_manifest(tmp_path):
-    from tinkertune.providers.snapshot import write_snapshot
-    from tinkertune.state.paths import StatePaths
-    from tinkertune.config.records import ContainerRef, PairConfig, ProviderConfig
+    from songspindle.providers.snapshot import write_snapshot
+    from songspindle.state.paths import StatePaths
+    from songspindle.config.records import ContainerRef, PairConfig, ProviderConfig
     paths = StatePaths(tmp_path)
     mx = ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library"))
     sp = ProviderConfig("spotify", "spotify", "spotify", ("source",), ("playlist",))
@@ -254,9 +254,9 @@ def test_load_library_snapshots_unions_every_pairs_library_container(tmp_path):
     """Two enabled pairs on one library provider are a single pass over the UNION of their
     library containers — taking only the first pair's would hide the second's from
     planning, and `crates` would then plan over a library it cannot see all of."""
-    from tinkertune.providers.snapshot import write_snapshot
-    from tinkertune.state.paths import StatePaths
-    from tinkertune.config.records import ContainerRef, PairConfig, ProviderConfig
+    from songspindle.providers.snapshot import write_snapshot
+    from songspindle.state.paths import StatePaths
+    from songspindle.config.records import ContainerRef, PairConfig, ProviderConfig
     paths = StatePaths(tmp_path)
     mx = ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library"))
     sp = ProviderConfig("spotify", "spotify", "spotify", ("source",), ("playlist",))
@@ -272,8 +272,8 @@ def test_load_library_snapshots_unions_every_pairs_library_container(tmp_path):
 def test_merge_rollups_unions_distinct_songs_across_passes():
     """A song a rule places in two providers' crates is one song. Summing the passes'
     counts would report it twice on the rule note."""
-    from tinkertune.core import criteria as C
-    from tinkertune.core import family as F
+    from songspindle.core import criteria as C
+    from songspindle.core import family as F
 
     def plan_with(identities):
         crate = F.GeneratedCrate("White Bass", ("White Bass",), "White Bass", C.parse("tag:color/white"), (), 1)

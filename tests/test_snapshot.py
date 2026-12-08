@@ -1,7 +1,7 @@
 import json
 import pytest
-from tinkertune.errors import ProviderError
-from tinkertune.providers.snapshot import content_hash, read_snapshot, write_snapshot
+from songspindle.errors import ProviderError
+from songspindle.providers.snapshot import content_hash, read_snapshot, write_snapshot
 
 
 def test_hash_excludes_timestamp_and_round_trips(tmp_path):

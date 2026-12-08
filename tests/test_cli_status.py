@@ -6,8 +6,8 @@ from tests.helpers import fake_project, run
 # `tests/fixtures/providers.py` itself (it previously held only stub Adapter
 # *classes*, no fixture — my fix round 1 had worked around that gap with a
 # local fixture using plain `FakeLibrary`). That shared fixture now exists and
-# must be used instead: it stubs both `tinkertune.providers.fetch.load_adapter`
-# and `tinkertune.core.sync.load_adapter`, and deliberately uses
+# must be used instead: it stubs both `songspindle.providers.fetch.load_adapter`
+# and `songspindle.core.sync.load_adapter`, and deliberately uses
 # `FakeLibraryMounted` rather than plain `FakeLibrary`, because `sync` refuses
 # to compute a diff from a snapshot carrying `library_root_unavailable` (every
 # track path "missing" is indistinguishable from the owner's library being

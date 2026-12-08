@@ -1,4 +1,4 @@
-from tinkertune.core.links import (KEY_ORDER, REFUSAL, amend_link, apply_restore, classify, is_direct_file_url,
+from songspindle.core.links import (KEY_ORDER, REFUSAL, amend_link, apply_restore, classify, is_direct_file_url,
                                    merge_links, normalize_url, restore_link, validate_link)
 
 
@@ -68,7 +68,7 @@ def test_merge_is_append_only_and_preserves_rejections():
 # ── amend (§9.6): correcting a recorded fact without rejecting a correct page ──
 
 def test_amendable_and_identity_fields_are_disjoint_and_cover_the_entry():
-    from tinkertune.core.links import AMENDABLE, IDENTITY_FIELDS, KEY_ORDER
+    from songspindle.core.links import AMENDABLE, IDENTITY_FIELDS, KEY_ORDER
     assert not set(AMENDABLE) & set(IDENTITY_FIELDS)
     assert set(AMENDABLE) | set(IDENTITY_FIELDS) == set(KEY_ORDER), "every field is one or the other, deliberately"
 
@@ -195,7 +195,7 @@ def test_apply_restore_over_a_links_list():
 
 
 def test_the_r32_keys_are_identity_fields_and_never_amended():
-    from tinkertune.core.links import IDENTITY_FIELDS
+    from songspindle.core.links import IDENTITY_FIELDS
     assert KEY_ORDER[-2:] == ("verification", "unverified_reason")
     assert {"verification", "unverified_reason"} <= set(IDENTITY_FIELDS)
     _, _, errs = amend_link(good(), {"verification": {"verdict": "ok"}}, actor="owner", reason="r", today="2026-12-04")
@@ -203,8 +203,8 @@ def test_the_r32_keys_are_identity_fields_and_never_amended():
 
 
 def test_the_r32_keys_have_a_checked_shape_and_legacy_links_are_fine():
-    from tinkertune.core.links import VERIFICATION_VERDICTS
-    from tinkertune.core import storepage as SP
+    from songspindle.core.links import VERIFICATION_VERDICTS
+    from songspindle.core import storepage as SP
     assert set(VERIFICATION_VERDICTS) == {SP.OK, SP.WRONG_RELEASE, SP.SUSPECT, SP.DEAD, SP.BLOCKED, SP.UNREADABLE,
                                           SP.UNCHECKABLE, SP.REACHABLE}, "one vocabulary, two homes kept in step"
     assert validate_link(good()) == [], "a link without the keys is legacy, not malformed"

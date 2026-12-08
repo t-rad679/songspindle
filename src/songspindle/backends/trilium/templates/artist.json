@@ -1,0 +1,83 @@
+{
+ "type": "artist",
+ "title": "Artist",
+ "note_type": "text",
+ "content": "",
+ "attributes": [
+  [
+   "label",
+   "template",
+   ""
+  ],
+  [
+   "label",
+   "songspindleType",
+   "artist"
+  ],
+  [
+   "label",
+   "label:identity",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:artistName",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:libraryCount",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:affinityPoints",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:isTopArtist",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:queuedCount",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "label:ownerTag",
+   "promoted,multi,text"
+  ],
+  [
+   "label",
+   "label:statusNote",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:exclude",
+   "promoted,single,boolean"
+  ],
+  [
+   "label",
+   "label:excludeReason",
+   "promoted,single,text"
+  ],
+  [
+   "label",
+   "label:recheckAfter",
+   "promoted,single,date"
+  ],
+  [
+   "label",
+   "label:ownerRating",
+   "promoted,single,number"
+  ],
+  [
+   "label",
+   "viewType",
+   "table"
+  ]
+ ]
+}

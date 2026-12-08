@@ -1,4 +1,4 @@
-from tinkertune.core import values as V
+from songspindle.core import values as V
 
 EXPECTED = ("ownerTag", "statusNote", "exclude", "excludeReason", "recheckAfter", "ownerRating")
 

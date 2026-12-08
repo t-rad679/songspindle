@@ -1,6 +1,6 @@
 """tools/link_audit.py (R32 D6): blocked is not dead, and a price verdict never hides the
 release verdict. The script is loaded from its path because tools/ is not a package; its
-page requests go through tinkertune.pagefetch, which tests/conftest.py stubs."""
+page requests go through songspindle.pagefetch, which tests/conftest.py stubs."""
 import importlib.util
 from pathlib import Path
 
@@ -38,7 +38,7 @@ def test_a_page_the_store_will_not_show_is_blocked_and_prints_no_command():
 def test_dead_is_404_and_410_only_and_prints_a_reject(store_pages):
     store_pages.serve(URL, status=404)
     results, code, text = _run([_row()])
-    assert results[0]["release"] == "dead" and code == 1 and "tinkertune link reject" in text
+    assert results[0]["release"] == "dead" and code == 1 and "songspindle link reject" in text
     store_pages.serve(URL, status=403)
     assert _run([_row()])[0][0]["release"] == "blocked"
 
@@ -55,14 +55,14 @@ def test_both_columns_are_reported_and_a_price_finding_prints_an_amend(store_pag
     store_pages.serve(URL, bandcamp_page("Skysia", "Overture (Remixes)", OVERTURE))
     results, code, text = _run([_row(recorded="$4.99")])
     assert (results[0]["release"], results[0]["price"]) == ("ok", "mismatch")
-    assert code == 1 and "tinkertune link amend" in text
+    assert code == 1 and "songspindle link amend" in text
 
 
 def test_a_wrong_release_is_not_priced(store_pages):
     store_pages.serve(URL, bandcamp_page("Dj Nastypants", "Bass Mode Pop Punk", [("Akira", 200.0)]))
     results, code, text = _run([_row(recorded="$4.99")])
     assert results[0]["release"] == "wrong-release" and results[0]["price"] == LA.SKIPPED
-    assert "tinkertune link reject" in text and "link amend" not in text
+    assert "songspindle link reject" in text and "link amend" not in text
 
 
 def test_duration_reaches_the_audit(store_pages):

@@ -71,7 +71,7 @@ def _dispatch_prompt(text):
 
 
 def test_research_skill_has_every_default_preference_and_its_audience():
-    from tinkertune.core.prefs import RESEARCH_SECTIONS
+    from songspindle.core.prefs import RESEARCH_SECTIONS
     text = _skill("research")
     defaults = _section(text, "Default preferences")
     assert re.findall(r"^### (.+)$", defaults, re.M) == [s.heading for s in RESEARCH_SECTIONS], "every heading, in the spec's order"
@@ -85,7 +85,7 @@ def test_research_skill_has_every_default_preference_and_its_audience():
 
 
 def test_research_dispatch_prompt_carries_a_preferences_block_with_exactly_the_subagent_sections():
-    from tinkertune.core.prefs import RESEARCH_SECTIONS
+    from songspindle.core.prefs import RESEARCH_SECTIONS
     text = _skill("research")
     prompt = _dispatch_prompt(text)
     assert "\nTRACK\n" in prompt and "\nPREFERENCES (" in prompt
@@ -99,7 +99,7 @@ def test_research_dispatch_prompt_carries_a_preferences_block_with_exactly_the_s
 def test_research_procedure_starts_with_prefs_research():
     text = _skill("research")
     proc = _section(text, "Procedure")
-    assert re.search(r"^0\. .*`tinkertune prefs research --json`", proc, re.M)
+    assert re.search(r"^0\. .*`songspindle prefs research --json`", proc, re.M)
     assert proc.index("prefs research") < proc.index("status --bundles")
     flat = _flat(proc)
     for needle in ("found: false", "exit 8", "Never pick one", "keeps the default", "ignored and reported",
@@ -113,7 +113,7 @@ def test_research_skill_bounds_a_standing_yes_and_reports_it_first():
     for needle in ('`link_kind` "file"', "free", "no purchase", "no checkout", "trust 4 or higher", "HEAD", "200",
                    "audio", "zip", "own scope", "name-your-price", "never a direct file", "goes back to asking",
                    "new, empty directory", "durationMs", "no transition", "acquired --actor owner", "--status-note",
-                   "standing yes", "tinkertune:import", "its own confirmation"):
+                   "standing yes", "songspindle:import", "its own confirmation"):
         assert needle in standing, needle
     assert standing.index("durationMs") < standing.index("acquired --actor owner"), "duration check before the transition"
     defaults = _section(text, "Default preferences")

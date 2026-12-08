@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.core.plan import Create, SetSystemAttributes
-from tinkertune.core.records import Memberships, Ref
+from songspindle.backends.fake import FakeBackend
+from songspindle.core.plan import Create, SetSystemAttributes
+from songspindle.core.records import Memberships, Ref
 from tests.helpers import fake_project, run
 
 pytest_plugins = ["tests.fixtures.providers"]
@@ -148,12 +148,12 @@ def test_explicit_ids_and_file_mode_reverify_immunity(project):
 
 def test_unsynced_backend_and_blocking_rules_refuse(project):
     from tests.fixtures.providers import FakeLibrary
-    from tinkertune.config.records import ProviderConfig
+    from songspindle.config.records import ProviderConfig
     lib = FakeLibrary(ProviderConfig("mixxx", "mixxx", "mixxx", ("library",), ("crate", "library")), "library")
     lib.set_members("crate", "1", ["551"])
     assert run(["fetch"], project)[0] == 0                     # snapshots moved, backend did not
     code, out, err = run(["prune", "plan"], project)
-    assert code == 2 and "tinkertune sync" in err
+    assert code == 2 and "songspindle sync" in err
     assert run(["sync"], project)[0] == 0
     b = _backend(project)
     b.create_config("crate_rule", {"crateName": "A", "criteria": "tag:x", "enabled": True}, {})
@@ -163,9 +163,9 @@ def test_unsynced_backend_and_blocking_rules_refuse(project):
 
 
 def test_stale_snapshot_guard_applies_to_prune(project):
-    code, out, err = run(["prune", "plan"], project, env={"TINKERTUNE_TEST_STALE": "1"})
+    code, out, err = run(["prune", "plan"], project, env={"SONGSPINDLE_TEST_STALE": "1"})
     assert code == 9
-    assert run(["prune", "plan", "--allow-stale-snapshot"], project, env={"TINKERTUNE_TEST_STALE": "1"})[0] == 0
+    assert run(["prune", "plan", "--allow-stale-snapshot"], project, env={"SONGSPINDLE_TEST_STALE": "1"})[0] == 0
 
 
 def test_apply_holds_the_library_lock_for_its_whole_run(project, monkeypatch):
@@ -181,7 +181,7 @@ def test_apply_holds_the_library_lock_for_its_whole_run(project, monkeypatch):
     `predelete_dump`/`FakeBackend.apply`, which were already lock-protected pre-fix and so
     would pass against either): run against the pre-fix `apply` (the commit before this fix)
     and this assertion fails with `locked() is False`; against the fixed code it passes."""
-    import tinkertune.core.prune as core_prune
+    import songspindle.core.prune as core_prune
 
     assert run(["prune", "plan"], project)[0] == 0
     plan = sorted((project / "reports").glob("*-prune-plan.json"))[-1]
@@ -218,7 +218,7 @@ def test_report_with_the_dump_is_written_before_the_deletions(project, monkeypat
     """Final review I2: §7.1 / the prune skill promise the pre-delete dump is on disk
     before anything is soft-deleted. A backend that dies mid-batch must still leave the
     dump (and the pending Deleted/Refused marker) behind for the notes already gone."""
-    from tinkertune.errors import BackendUnreachable
+    from songspindle.errors import BackendUnreachable
 
     assert run(["prune", "plan"], project)[0] == 0
     plan = sorted((project / "reports").glob("*-prune-plan.json"))[-1]
@@ -246,7 +246,7 @@ def drifted(tmp_path, monkeypatch):
     a whole-library pair whose unclaimed row (9999) an older sync turned into song and
     artist notes; a `match` binding that attaches a crate's library-only row (701) to a
     source track — the Babylon shape; and an album no song points at any more."""
-    import tinkertune.core.plan as core_plan
+    import songspindle.core.plan as core_plan
     root = fake_project(tmp_path)
     monkeypatch.setenv("MIXXXLIB_FAKE_STATE", str(tmp_path / "mixxxlib-state.json"))
     b = _backend(root)

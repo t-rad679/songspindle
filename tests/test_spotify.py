@@ -12,10 +12,10 @@ import json
 
 import pytest
 
-from tinkertune.config.records import ProviderConfig
-from tinkertune.errors import ProviderError
-from tinkertune.providers.ratelimit import TokenBucket
-from tinkertune.providers.spotify import SpotifyAdapter, SpotifyAPIError, _retry_after_seconds
+from songspindle.config.records import ProviderConfig
+from songspindle.errors import ProviderError
+from songspindle.providers.ratelimit import TokenBucket
+from songspindle.providers.spotify import SpotifyAdapter, SpotifyAPIError, _retry_after_seconds
 
 
 def _cred(tmp_path):

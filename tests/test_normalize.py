@@ -1,5 +1,5 @@
 """The four traps from DESIGN.md §6 plus filename canonicalization (§4)."""
-from tinkertune.core.normalize import (
+from songspindle.core.normalize import (
     display_title,
     norm_key,
     normalize_artists,

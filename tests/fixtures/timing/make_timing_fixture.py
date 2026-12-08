@@ -18,7 +18,7 @@ import json
 import random
 from pathlib import Path
 
-from tinkertune.providers.snapshot import write_snapshot
+from songspindle.providers.snapshot import write_snapshot
 
 HERE = Path(__file__).resolve().parent
 rng = random.Random(5)

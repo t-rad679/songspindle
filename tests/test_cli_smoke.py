@@ -1,6 +1,6 @@
 from typer.testing import CliRunner
-from tinkertune import __version__
-from tinkertune.cli import app, main
+from songspindle import __version__
+from songspindle.cli import app, main
 
 runner = CliRunner()
 
@@ -11,8 +11,8 @@ def test_version_flag():
 
 
 def test_main_maps_errors(monkeypatch, capsys):
-    from tinkertune import errors
-    import tinkertune.cli as cli
+    from songspindle import errors
+    import songspindle.cli as cli
 
     def boom():
         raise errors.LockedError("locked by x until y")
@@ -22,7 +22,7 @@ def test_main_maps_errors(monkeypatch, capsys):
 
 
 def test_main_maps_unexpected_to_1(monkeypatch, capsys):
-    import tinkertune.cli as cli
+    import songspindle.cli as cli
     monkeypatch.setattr(cli, "_run", lambda argv: 1 / 0)
     assert main(["sync"]) == 1
     assert "internal error" in capsys.readouterr().err

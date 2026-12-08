@@ -1,15 +1,15 @@
 """The ReIdentify op against the fake backend (R30)."""
 import pytest
 
-from tinkertune.core.plan import ReIdentify, zone
-from tinkertune.core.records import Ref
+from songspindle.core.plan import ReIdentify, zone
+from songspindle.core.records import Ref
 
 
 @pytest.fixture
 def fake_library():
-    from tinkertune.backends.fake import FakeBackend
-    from tinkertune.core.plan import Create
-    from tinkertune.core.records import Memberships
+    from songspindle.backends.fake import FakeBackend
+    from songspindle.core.plan import Create
+    from songspindle.core.records import Memberships
     from tests.conformance import suite
     b = FakeBackend()
     b.setup(suite.SPEC)

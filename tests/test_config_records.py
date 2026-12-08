@@ -1,10 +1,10 @@
 import pytest
-from tinkertune.backends.fake import FakeBackend
-from tinkertune.backends.interface import LibrarySpec
-from tinkertune.config.records import load_config, resolve_pair, wanted_containers
-from tinkertune.core.plan import Create
-from tinkertune.core.records import Memberships, Ref
-from tinkertune.errors import BackendUnreachable, LockedError, UsageError
+from songspindle.backends.fake import FakeBackend
+from songspindle.backends.interface import LibrarySpec
+from songspindle.config.records import load_config, resolve_pair, wanted_containers
+from songspindle.core.plan import Create
+from songspindle.core.records import Memberships, Ref
+from songspindle.errors import BackendUnreachable, LockedError, UsageError
 from tests.helpers import fake_project, run
 
 CONFIG_TYPES = ("provider", "pair", "tag_mapping", "crate_rule", "binding")
@@ -57,7 +57,7 @@ def test_two_enabled_pairs_need_an_explicit_id(backend):
         resolve_pair(cfg, None)
     # Ported from the main branch's 3f685d6. The old message read
     # `pass --pair second|world-bass`, which is an unquoted shell pipe: pasting it runs
-    # `tinkertune --pair second` piped into `world-bass`.
+    # `songspindle --pair second` piped into `world-bass`.
     assert "pass --pair <id>" in str(exc.value)
     assert "enabled: second, world-bass" in str(exc.value), "named, sorted, and not pipe-separated"
 
@@ -111,7 +111,7 @@ def test_unreadable_tag_mapping_enabled_is_not_dropped_from_wanted_containers(ba
     assert any(w.ref.container_id == "white" and w.tag_values == ("color/white",) for w in wc), (
         "the mapping's container must still be wanted — an unreadable `enabled` must not strip the mapped tag"
     )
-    assert any("enabled" in p and "white" in p for p in cfg.problems), "still reported, via tinkertune validate"
+    assert any("enabled" in p and "white" in p for p in cfg.problems), "still reported, via songspindle validate"
 
 
 # ── Defect C, pair branch (task-33 / final-fix-review.md MEDIUM C): the Defect A
@@ -133,7 +133,7 @@ def test_unreadable_pair_enabled_is_dropped_from_enabled_pairs(backend):
     # its pairId identity — `_pair_enabled` reports `r.title`, and the title is
     # "World-bass: Spotify playlist → Mixxx crate" (only the first letter capped).
     assert any("enabled" in p and "World-bass" in p for p in cfg.problems), (
-        "still reported, via tinkertune validate, naming the pair and the unreadable flag"
+        "still reported, via songspindle validate, naming the pair and the unreadable flag"
     )
 
 
@@ -188,7 +188,7 @@ def test_non_positive_rate_limit_is_recorded_but_provider_and_pair_survive(backe
 def test_resolve_pair_points_at_validate_when_problems_recorded():
     # Fix round 2, Fix 2: when resolve_pair fails while cfg.problems is
     # non-empty, the failure is very often *caused* by those problems — the
-    # message must say so and point at `tinkertune validate` rather than
+    # message must say so and point at `songspindle validate` rather than
     # sending the owner to create a pair they already have.
     b = FakeBackend()
     b.setup(LibrarySpec("L", None))
@@ -199,7 +199,7 @@ def test_resolve_pair_points_at_validate_when_problems_recorded():
     assert cfg.problems and cfg.pairs == {}
     with pytest.raises(UsageError) as exc_info:
         resolve_pair(cfg, None)
-    assert "tinkertune validate" in str(exc_info.value)
+    assert "songspindle validate" in str(exc_info.value)
 
 
 def test_bindings(backend):
