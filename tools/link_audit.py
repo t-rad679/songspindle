@@ -185,9 +185,9 @@ def audit(args: argparse.Namespace) -> int:
     # the progress lines and the report go to stderr.
     out = (lambda *a: print(*a, file=sys.stderr)) if args.json else print
     out(f"{len(rows)} link(s) across {len(pages)} distinct page(s) ({c.calls} ETAPI calls, all reads)\n")
-    with requests.Session() as session:
-        results = audit_rows(rows, delay=args.delay, timeout=args.timeout, prices_only=args.prices_only,
-                             session=session, out=out)
+    # No session: pagefetch goes through the system curl, which Bandcamp still serves
+    # (it answers python-requests with a challenge page).
+    results = audit_rows(rows, delay=args.delay, timeout=args.timeout, prices_only=args.prices_only, out=out)
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
     return report(results, out=out)

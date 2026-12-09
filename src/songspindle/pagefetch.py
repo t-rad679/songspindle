@@ -12,11 +12,21 @@ is `core.storepage.response_verdict`, and what the page sells is `page_release`.
 module sends a browser User-Agent and nothing more: no cookies, no retries, no challenge
 solving. SongSpindle does not try to get round a store's bot blocking; a page that refuses a
 script is `blocked`, and stays unverified until the owner looks.
+
+The request goes through the system `curl`, not `requests`. Since 2026-12 Bandcamp answers
+python-requests' TLS handshake with a JS "Client Challenge" page (whatever the headers),
+while a plain curl with the same User-Agent gets the page. curl is an ordinary client, not
+an impersonation: one request, no cookie jar, no challenge solving. A `session` (anything
+with `requests.Session.request`'s signature) is still honoured when passed, which is how
+the tests drive `_request` without the network.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+
+import shutil
+import subprocess
 
 import requests
 
@@ -35,21 +45,44 @@ class Fetched:
     content_type: str = ""
 
 
-def _request(method: str, url: str, *, timeout: float, session: Any) -> Fetched:
-    own = session is None
-    s = requests.Session() if own else session
+# Written by curl after the body, so status and content type can be split off its tail.
+_TRAILER = "\n--songspindle-pagefetch--\n"
+
+
+def _curl(method: str, url: str, *, timeout: float) -> Fetched:
+    exe = shutil.which("curl")
+    if exe is None:
+        return Fetched(url, None, "", "CurlMissing: the system curl is not on PATH")
+    cmd = [exe, "-sS", "-L", "--max-redirs", "10", "--compressed", "--max-time", str(timeout),
+           "-A", UA, "-w", _TRAILER + "%{http_code}\n%{content_type}"]
+    cmd += ["-I", "-o", "/dev/null"] if method == "HEAD" else ["-o", "-"]
+    cmd += ["--", url]
     try:
-        r = s.request(method, url, headers={"User-Agent": UA}, timeout=timeout, allow_redirects=True)
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        return Fetched(url, None, "", f"Timeout: no answer within {timeout:g}s")
+    out = p.stdout.decode("utf-8", errors="replace")
+    body, sep, tail = out.rpartition(_TRAILER)
+    code, _, ctype = tail.partition("\n")
+    status = int(code) if sep and code.strip().isdigit() and int(code) else None
+    if status is None:
+        err = p.stderr.decode("utf-8", errors="replace").strip() or f"curl exit {p.returncode}"
+        return Fetched(url, None, "", f"CurlError: {err}")
+    return Fetched(url, status, body if method == "GET" else "", "", ctype.strip())
+
+
+def _request(method: str, url: str, *, timeout: float, session: Any) -> Fetched:
+    if session is None:
+        return _curl(method, url, timeout=timeout)
+    try:
+        r = session.request(method, url, headers={"User-Agent": UA}, timeout=timeout, allow_redirects=True)
         return Fetched(url, r.status_code, r.text if method == "GET" else "", "", r.headers.get("Content-Type", "") or "")
     except requests.RequestException as exc:
         return Fetched(url, None, "", f"{type(exc).__name__}: {exc}")
-    finally:
-        if own:
-            s.close()
 
 
 def get(url: str, *, timeout: float = TIMEOUT, session: Any = None) -> Fetched:
-    """One GET, redirects followed. Pass a `requests.Session` to reuse connections."""
+    """One GET, redirects followed, through the system curl unless a `session` is passed."""
     return _request("GET", url, timeout=timeout, session=session)
 
 

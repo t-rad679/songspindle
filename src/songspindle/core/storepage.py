@@ -67,7 +67,9 @@ BLOCKED_STATUSES = (401, 403, 429, 503)
 # Strict markers only. `/cdn-cgi/challenge-platform/` is NOT one: Cloudflare injects that
 # script into ordinary pages it serves, and matching it would call a good page blocked.
 _CHALLENGE = re.compile(r"<title>\s*Just a moment\.\.\.\s*</title>|_cf_chl_opt|Attention Required! \| Cloudflare"
-                        r"|captcha-delivery\.com|px-captcha", re.I)
+                        r"|captcha-delivery\.com|px-captcha"
+                        # Bandcamp's own JS challenge (2026-12), served as a 200 with /_fs-ch- assets.
+                        r"|<title>\s*Client Challenge\s*</title>", re.I)
 # D3. A title match further off than this is probably another version of the track; a title
 # miss this close, and alone on the page, is the same recording spelled differently.
 SAME_LENGTH_MS = 3000
