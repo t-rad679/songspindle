@@ -438,3 +438,20 @@ def test_duration_alone_never_rescues_a_different_title():
                                   [{"title": "The Jungle", "duration": 222.4}, {"title": "Leaves in The Wind", "duration": 300.0}]))
     v, m = audit_release(page, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)
     assert v == SUSPECT, m
+
+
+def test_a_mid_title_ft_credit_does_not_swallow_the_remix_qualifier():
+    """2026-12-08: Maddy O'Neal's Vital Signs Remixed prints "I Wanna Know ft. Xenotype
+    (Skysia Remix)". The bare-feat rule erased to the end, the remix read as the original,
+    and every ft. remix on the album came back wrong-release."""
+    page = {"title": "Vital Signs Remixed", "artists": ["Maddy O'Neal"], "tracks": [
+        {"title": "Make You Feel (Able Grey Remix)", "duration_ms": 196843},
+        {"title": "I Wanna Know ft. Xenotype (Skysia Remix)", "duration_ms": 224571},
+        {"title": "I Wanna Know ft. Xenotype - (Steller Remix)", "duration_ms": 210207},
+        {"title": "Run It Back ft. DJ Paul & Jason Leech (Motifv Remix)", "duration_ms": 212571}]}
+    artists = ["Maddy O'Neal", "Xenotype", "Skysia"]
+    assert audit_release(page, track_title="I Wanna Know (Skysia Remix)", artists=artists, duration_ms=224571)[0] == OK
+    assert audit_release(page, track_title="I Wanna Know (Steller Remix)", artists=artists, duration_ms=210206)[0] == OK
+    assert audit_release(page, track_title="Run It Back (Motifv Remix)", artists=["Maddy O'Neal"], duration_ms=212571)[0] == OK
+    # Still a different version: no remix of the original is on the page.
+    assert audit_release(page, track_title="I Wanna Know (Bogus Remix)", artists=artists)[0] != OK

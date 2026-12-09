@@ -259,6 +259,19 @@ _PAREN_VERSION = re.compile(r"\s*[(\[][^)\]]*\b(?:" + "|".join(VERSION_WORDS) + 
 _DASH_VERSION = re.compile(r"\s+-\s+[^()\[\]]*\b(?:" + "|".join(VERSION_WORDS) + r")\b\s*$", re.I)
 
 
+# A bare "ft. X" in the MIDDLE of a title, before its version qualifier: "I Wanna Know ft.
+# Xenotype (Skysia Remix)". `normalize_title`'s bare-feat rule erases to the end of the
+# string, which takes the "(Skysia Remix)" with it, so the page's remix read as the original
+# and every one came back wrong-release (2026-12-08, Vital Signs Remixed). Only the credit
+# is removed here, up to the qualifier; `normalize_title` itself is left alone because it
+# also builds sync's identity keys.
+_MID_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s[^()\[\]]*?(?=\s*[(\[]|\s+-\s)", re.I)
+
+
+def _title_key(title: Any, names: Any = ()) -> str:
+    return normalize_title(_MID_FEAT.sub("", str(title or "")), names)
+
+
 def base_title(title: Any) -> str:
     """`title` with a trailing version qualifier removed: `"Majesty (CloZee Remix)"` →
     `"Majesty"`. `"The Deep (Original Mix)"` loses its qualifier too, but harmlessly —
@@ -445,9 +458,9 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
 
     by = ", ".join(str(a) for a in (page.get("artists") or [])[:2])
     page_names = normalize_artists(", ".join(str(a) for a in (page.get("artists") or []) if a))
-    want_full = normalize_title(track_title, names)
-    want_base = normalize_title(base_title(track_title), names)
-    matched = [t for t in tracks if normalize_title(t.get("title"), names) == want_full]
+    want_full = _title_key(track_title, names)
+    want_base = _title_key(base_title(_MID_FEAT.sub("", str(track_title))), names)
+    matched = [t for t in tracks if _title_key(t.get("title"), names) == want_full]
     if matched:
         verdict, why = min((_judge_match(t, page, track_title=track_title, artists=artists, names=names,
                                          page_names=page_names, by=by, duration_ms=duration_ms) for t in matched),
@@ -464,7 +477,7 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
     if names and page_names and not (names & page_names):
         return WRONG_RELEASE, (f"different artist: this page sells {page.get('title')!r} by {by}, "
                                f"not {track_title!r} ({len(tracks)} track(s): {listed})")
-    if want_base and want_base != want_full and want_base in {normalize_title(base_title(t.get("title")), names) for t in tracks}:
+    if want_base and want_base != want_full and want_base in {_title_key(base_title(_MID_FEAT.sub("", str(t.get("title") or ""))), names) for t in tracks}:
         return WRONG_RELEASE, (f"the page sells this track in another version, not {track_title!r} "
                                f"({page.get('title')!r}: {listed})")
     if duration_ms and names & page_names:
@@ -472,7 +485,7 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
         # A length match alone is not enough: on a 12-track album some OTHER track lands
         # within 1 s of the song about one time in ten. The titles must be near-spellings
         # of each other too ("Spirit of the Wild" / "Spirits of The Wild").
-        if len(near) == 1 and _close_titles(normalize_title(near[0].get("title"), names), want_full):
+        if len(near) == 1 and _close_titles(_title_key(near[0].get("title"), names), want_full):
             perf, _ = _performer(near[0], track_title)
             if not perf or perf & names:
                 return OK, (f"title differs, duration matches: the page lists {near[0].get('title')!r} at "
