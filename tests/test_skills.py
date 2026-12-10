@@ -155,3 +155,16 @@ def test_research_skill_bounds_a_standing_yes_and_reports_it_first():
     assert proc.index("Downloaded on your standing yes") < proc.index("the **Report** preference says"), "the section leads the report"
     hard = _flat(re.search(r"^## Hard rules.*?\n(.*?)(?=^## |\Z)", text, re.S | re.M).group(1))
     assert hard.count("standing yes") >= 2, "rules 4 and 5 name the standing yes as their exception"
+
+
+def test_track_researcher_runs_only_link_add_and_link_list():
+    """#11: a researcher once ran a bare `songspindle queue`. Leasing is the controller's: an
+    agent that queued would lease tracks under its own holder, outside the wave. The agent's
+    hard rules allow exactly two songspindle commands and name the ones it must never run."""
+    _, agent = _agent("track-researcher")
+    rules = _flat(agent.split("HARD RULES", 1)[1].split("HOW TO SEARCH", 1)[0])
+    assert "only `songspindle link add` and `songspindle link list`" in rules
+    for cmd in ("queue", "sync", "fetch", "transition", "link amend", "link reject", "link restore", "unlock"):
+        assert f"`{cmd}`" in rules, cmd
+    fanout = _flat(_skill("research"))
+    assert "never `queue`" in fanout, "the controller's side says leasing is its own"
