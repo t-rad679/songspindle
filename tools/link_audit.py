@@ -103,7 +103,8 @@ def _rows(b: TriliumBackend, seller: str | None) -> list[dict[str, Any]]:
             out.append({"identity": s.identity, "label": s.title, "url": url, "seller": dom,
                         "recorded": str(l.get("price") or ""), "scope": str(l.get("release_scope") or ""),
                         "title": ev["track_title"], "isrc": ev["isrc"], "artists": ev["artists"],
-                        "duration_ms": ev["duration_ms"], "release_title": str(l.get("release_title") or "")})
+                        "duration_ms": ev["duration_ms"], "album_name": ev["album_name"],
+                        "release_title": str(l.get("release_title") or "")})
     return out
 
 
@@ -136,7 +137,8 @@ def audit_rows(rows: list[dict[str, Any]], *, delay: float = 1.0, timeout: float
                 rv, rm = SKIPPED, "release check skipped (--prices-only)"
             else:
                 rv, rm = audit_release(release, track_title=r["title"], artists=r["artists"], isrc=r["isrc"],
-                                       release_title=r["release_title"], duration_ms=r.get("duration_ms"))
+                                       release_title=r["release_title"], duration_ms=r.get("duration_ms"),
+                                       album_name=r.get("album_name") or "")
             if rv == WRONG_RELEASE:
                 pv, pm = SKIPPED, "not priced: the page sells something else"
             else:

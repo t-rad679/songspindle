@@ -79,8 +79,10 @@ def test_a_different_artist_is_refused_through_the_fallback():
     stem = "sagradose-yarnana-track"
     full = page_release(_page(f"{stem}.html"))
     fallback = page_release(_page(f"{stem}-no-tralbum.html"), details=_page(f"{stem}-tralbum-details.json"))
+    # No ISRC here: since #1 the page's own ISRC is read, and a matching ISRC settles the
+    # verdict whatever the artist says.
     for artists in (["Other Guy"], ["Totally Unrelated Band"]):
-        ev = dict(track_title="Yarnana (SAGRADOSE Remix)", artists=artists, isrc="QZWDE2680639", duration_ms=213000)
+        ev = dict(track_title="Yarnana (SAGRADOSE Remix)", artists=artists, isrc=None, duration_ms=213000)
         assert audit_release(fallback, **ev)[0] == audit_release(full, **ev)[0] == "wrong-release", artists
     # One of the three credited performers is the same artist: the fallback's clean track
     # title matches outright (the data-tralbum title carries an "Artist - " prefix, so that

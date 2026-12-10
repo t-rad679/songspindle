@@ -99,7 +99,32 @@ _TRALBUM = re.compile(r'data-tralbum=(?:"([^"]*)"|\'([^\']*)\')')
 # track — on a recorded price of "0.86 album / .49 track" against a page that says $8.99
 # and $1.49.
 _NEXT = re.compile(r'id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_LD_JSON = re.compile(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S | re.I)
 _CURRENCY = re.compile(rf"{_Q}priceCurrency{_Q}\s*:\s*{_Q}([A-Z]{{3}}){_Q}")
+
+
+def _ld_isrcs(text: str) -> tuple[str | None, dict[Any, str]]:
+    """The ISRCs Bandcamp's schema.org blocks publish (#1): `(the recording's own
+    isrcCode, {tracklist position: isrcCode})`. A track page is one `MusicRecording`; an
+    album page lists its tracks under `track.itemListElement[].item`."""
+    own: str | None = None
+    by_position: dict[Any, str] = {}
+    for m in _LD_JSON.finditer(text):
+        try:
+            blob = json.loads(m.group(1))
+        except ValueError:
+            continue
+        for node in (blob if isinstance(blob, list) else [blob]):
+            if not isinstance(node, dict):
+                continue
+            if own is None and node.get("isrcCode"):
+                own = str(node["isrcCode"])
+            listing = node.get("track") if isinstance(node.get("track"), dict) else {}
+            for entry in (listing.get("itemListElement") or []):
+                item = entry.get("item") if isinstance(entry, dict) and isinstance(entry.get("item"), dict) else {}
+                if item.get("isrcCode") and entry.get("position") is not None:
+                    by_position.setdefault(entry["position"], str(item["isrcCode"]))
+    return own, by_position
 
 
 def _nums(html: str, field: str) -> list[float]:
@@ -331,6 +356,31 @@ def _title_key(title: Any, names: Any = ()) -> str:
     return normalize_title(_MID_FEAT.sub("", str(title or "")), names)
 
 
+# #2: the same remix spelled two ways. "Dreamdancer - Blooming Temple Mix" is the page's
+# "Dreamdancer (Blooming Temple Remix)", and "Lily Moon (Isaac Chambers ft. Jarrod Brereton
+# Remix)" is the queue's "Lily Moon - Isaac Chambers Remix": the ft. inside the brackets is a
+# credit. `_qualifier_key` folds the qualifier's Mix/Remix/Rework/Edit to one word and drops
+# a credit inside it, so the two compare equal. It only ever softens the "another version"
+# verdict, and a length within RESCUE_MS is still needed for `OK`, because an Edit by the
+# same remixer can be a shorter cut of the same remix.
+_QUALIFIER = re.compile(r"^(?P<base>.*?\S)(?:\s*[(\[](?P<paren>[^()\[\]]*)[)\]]|\s+-\s+(?P<dash>[^()\[\]]*))\s*$")
+_EQUIVALENT_WORD = re.compile(r"\b(?:re)?mix\s*$|\brework\s*$|\bedit\s*$", re.I)
+_INNER_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s.*$", re.I)
+
+
+def _qualifier_key(title: Any, names: Any = ()) -> str | None:
+    """`title`'s key with an equivalent qualifier spelled one way, or None when its
+    qualifier is not a Mix/Remix/Rework/Edit (or it has none)."""
+    m = _QUALIFIER.match(_MID_FEAT.sub("", str(title or "")).strip())
+    if not m:
+        return None
+    q = (m.group("paren") if m.group("paren") is not None else m.group("dash")).strip()
+    if not _EQUIVALENT_WORD.search(q) or re.fullmatch(r"original\s+mix", q, re.I):
+        return None
+    who = _INNER_FEAT.sub("", _EQUIVALENT_WORD.sub("", q)).strip()
+    return _title_key(f"{m.group('base')} ({who} remix)", names) if who else None
+
+
 def base_title(title: Any) -> str:
     """`title` with a trailing version qualifier removed: `"Majesty (CloZee Remix)"` →
     `"Majesty"`. `"The Deep (Original Mix)"` loses its qualifier too, but harmlessly —
@@ -362,6 +412,36 @@ def _names(rows: Any) -> list[str]:
     return [str(a.get("name")) for a in (rows or []) if isinstance(a, dict) and a.get("name")]
 
 
+def _bandcamp_tracks(trackinfo: Any, isrcs: Mapping[Any, str] | None = None) -> list[dict[str, Any]]:
+    """Bandcamp's `trackinfo` as tracks, one per `(track_num, title)`.
+
+    Some pages list every track twice under two track ids (#4, High Vibe's Dreamdancer
+    (Remixes): 38 entries for 19 tracks), a playable copy and a stale one with `duration:
+    0.0` and no file. The first copy carrying a duration wins. An entry with no `track_num`
+    is never merged, because nothing else says two same-titled entries are one track.
+
+    `isrcs` maps a `track_num` to the ISRC the page's JSON-LD tracklist gives that
+    position (#1); an entry's own `isrc`, where Bandcamp sets one, wins."""
+    tracks: list[dict[str, Any]] = []
+    seen: dict[tuple[Any, Any], int] = {}
+    for t in (trackinfo or []):
+        if not isinstance(t, dict) or not t.get("title"):
+            continue
+        row = {"title": t.get("title"), "isrc": t.get("isrc") or (isrcs or {}).get(t.get("track_num")),
+               "duration_ms": _ms(t.get("duration"), 1000),
+               "artists": [str(t["artist"])] if t.get("artist") else []}
+        key = (t.get("track_num"), t.get("title"))
+        if key[0] is not None and key in seen:
+            kept = tracks[seen[key]]
+            if kept["duration_ms"] is None and row["duration_ms"] is not None:
+                tracks[seen[key]] = row
+            continue
+        if key[0] is not None:
+            seen[key] = len(tracks)
+        tracks.append(row)
+    return tracks
+
+
 def page_release(html: str, details: Any = None) -> dict[str, Any] | None:
     """Who the page says it is selling: `{title, artists, kind, tracks}`, where each track
     is `{title, isrc, duration_ms, artists}`. `None` when the page publishes nothing this
@@ -383,9 +463,12 @@ def page_release(html: str, details: Any = None) -> dict[str, Any] | None:
     data = _tralbum(text)
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
-        tracks = [{"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
-                   "artists": [str(t["artist"])] if t.get("artist") else []}
-                  for t in (data.get("trackinfo") or []) if isinstance(t, dict) and t.get("title")]
+        own_isrc, isrcs = _ld_isrcs(text)
+        tracks = _bandcamp_tracks(data.get("trackinfo"), isrcs)
+        # A track page names its one recording's ISRC in `current.isrc` and the JSON-LD
+        # `isrcCode` (#1). Without it the ISRC shortcut never fired on Bandcamp.
+        if data.get("item_type") == "track" and len(tracks) == 1 and not tracks[0]["isrc"]:
+            tracks[0]["isrc"] = current.get("isrc") or own_isrc
         title = current.get("title") or data.get("album_title")
         if not title and not tracks:
             return None
@@ -465,6 +548,18 @@ def _performer(track: dict[str, Any], song_title: Any) -> tuple[frozenset[str], 
     return normalize_artists(prefix), prefix
 
 
+def _without_album_suffix(title: Any, album_name: Any) -> str:
+    """`title` without a trailing " - <album name>" when that suffix IS the song's album
+    (#3): Spotify titles a compilation track "One Giant Consciousness - Fantastic Fungi:
+    Reimagine", and the compilation itself lists "Desert Dwellers - One Giant
+    Consciousness". Any other trailing " - ..." is left alone: it may be a version."""
+    s, album = str(title or ""), normalize_title(str(album_name or ""))
+    if not album or " - " not in s:
+        return s
+    head, tail = s.rsplit(" - ", 1)
+    return head.strip() if head.strip() and normalize_title(tail) == album else s
+
+
 _PREFERENCE = (OK, SUSPECT, WRONG_RELEASE)
 # D3's rescue: how alike two normalised titles must be to count as one title spelled two
 # ways. "spirit of the wild" / "spirits of the wild" is 0.97; unrelated titles sit far below.
@@ -494,7 +589,8 @@ def _judge_match(t: dict[str, Any], page: dict[str, Any], *, track_title: Any, a
 
 
 def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any = (),
-                  isrc: Any = None, release_title: Any = "", duration_ms: int | None = None) -> tuple[str, str]:
+                  isrc: Any = None, release_title: Any = "", duration_ms: int | None = None,
+                  album_name: Any = "") -> tuple[str, str]:
     """Does this page sell the recording the link was recorded for? `(verdict, message)`.
 
     Order of authority, strongest first:
@@ -521,6 +617,10 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
        1 s of the song's length, whose title is a near-spelling of the song's, is `OK`: the
        same recording spelled differently. Length alone never rescues a title.
 
+    #3: a title ending in " - <album_name>" is also looked for without that suffix, and
+    the later checks use the title without it. Step 3 does not condemn a page (Various
+    Artists, a label) one of whose entries names the song's artist as its performer.
+
     Anything else — a title this page does not list, by an artist it shares — is `SUSPECT`
     rather than condemned. That is the "Spirits of The Wild" case: one letter apart in the
     owner's own metadata, and a perfectly good link.
@@ -539,9 +639,11 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
 
     by = ", ".join(str(a) for a in (page.get("artists") or [])[:2])
     page_names = normalize_artists(", ".join(str(a) for a in (page.get("artists") or []) if a))
+    as_recorded = _title_key(track_title, names)
+    track_title = _without_album_suffix(track_title, album_name)
     want_full = _title_key(track_title, names)
     want_base = _title_key(base_title(_MID_FEAT.sub("", str(track_title))), names)
-    matched = [t for t in tracks if _title_key(t.get("title"), names) == want_full]
+    matched = [t for t in tracks if _title_key(t.get("title"), names) in (want_full, as_recorded)]
     if matched:
         verdict, why = min((_judge_match(t, page, track_title=track_title, artists=artists, names=names,
                                          page_names=page_names, by=by, duration_ms=duration_ms) for t in matched),
@@ -555,9 +657,23 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
 
     shown = 8 if len(tracks) > 4 else 4
     listed = ", ".join(repr(t.get("title")) for t in tracks[:shown]) + (f" … +{len(tracks) - shown}" if len(tracks) > shown else "")
-    if names and page_names and not (names & page_names):
+    # D5, #3: on a compilation the page artist says nothing about who performs each track,
+    # so an entry naming the song's artist as its performer keeps the page from condemnation.
+    if names and page_names and not (names & page_names) \
+            and not any(_performer(t, track_title)[0] & names for t in tracks):
         return WRONG_RELEASE, (f"different artist: this page sells {page.get('title')!r} by {by}, "
                                f"not {track_title!r} ({len(tracks)} track(s): {listed})")
+    want_q = _qualifier_key(track_title, names) if want_base and want_base != want_full else None
+    same_q = [t for t in tracks if want_q and _qualifier_key(t.get("title"), names) == want_q]
+    if same_q:
+        near = [t for t in same_q if duration_ms and t.get("duration_ms") is not None
+                and abs(t["duration_ms"] - duration_ms) <= RESCUE_MS]
+        perf, _ = _performer(near[0], track_title) if len(near) == 1 else (None, None)
+        if len(near) == 1 and (not perf or perf & names):
+            return OK, (f"the same version spelled differently: the page lists {near[0].get('title')!r} at "
+                        f"{_mmss(near[0]['duration_ms'])}, and {track_title!r} runs {_mmss(duration_ms)}")
+        return SUSPECT, (f"the page lists {same_q[0].get('title')!r}, the same remixer's version of "
+                         f"{track_title!r} spelled differently, but its length does not confirm it — look at it")
     if want_base and want_base != want_full and want_base in {_title_key(base_title(_MID_FEAT.sub("", str(t.get("title") or ""))), names) for t in tracks}:
         return WRONG_RELEASE, (f"the page sells this track in another version, not {track_title!r} "
                                f"({page.get('title')!r}: {listed})")
@@ -602,7 +718,7 @@ def head_verdict(status: int | None, content_type: str = "", error: str = "") ->
 
 def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
     """The song-note attributes `audit_release` judges a page against, keyed as its
-    keyword arguments: `title`, `artistNames`, `isrc` and `durationMs`."""
+    keyword arguments: `title`, `artistNames`, `isrc`, `durationMs` and `albumName`."""
     raw = attributes.get("durationMs")
     try:
         duration = int(round(float(raw))) if raw not in (None, "") and not isinstance(raw, bool) else None
@@ -610,7 +726,8 @@ def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
         duration = None
     return {"track_title": attributes.get("title") or "",
             "artists": [str(a) for a in (attributes.get("artistNames") or []) if a],
-            "isrc": attributes.get("isrc") or None, "duration_ms": duration if duration and duration > 0 else None}
+            "isrc": attributes.get("isrc") or None, "duration_ms": duration if duration and duration > 0 else None,
+            "album_name": attributes.get("albumName") or ""}
 
 
 def verify_fetched(status: int | None, text: str, error: str, evidence: Mapping[str, Any],

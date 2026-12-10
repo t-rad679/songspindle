@@ -416,7 +416,8 @@ def test_a_head_answer_is_reachable_dead_or_blocked():
 
 def test_evidence_of_reads_the_song_attributes():
     assert evidence_of({"title": "Heya", "artistNames": ["CloZee"], "isrc": "X", "durationMs": 180857.0}) == {
-        "track_title": "Heya", "artists": ["CloZee"], "isrc": "X", "duration_ms": 180857}
+        "track_title": "Heya", "artists": ["CloZee"], "isrc": "X", "duration_ms": 180857, "album_name": ""}
+    assert evidence_of({"albumName": "Neon Jungle"})["album_name"] == "Neon Jungle"
     assert evidence_of({})["duration_ms"] is None and evidence_of({"durationMs": "n/a"})["duration_ms"] is None
 
 
@@ -455,3 +456,138 @@ def test_a_mid_title_ft_credit_does_not_swallow_the_remix_qualifier():
     assert audit_release(page, track_title="Run It Back (Motifv Remix)", artists=["Maddy O'Neal"], duration_ms=212571)[0] == OK
     # Still a different version: no remix of the original is on the page.
     assert audit_release(page, track_title="I Wanna Know (Bogus Remix)", artists=artists)[0] != OK
+
+
+def test_a_bandcamp_page_that_lists_every_track_twice_is_read_once():
+    """#4: Bandcamp's own `trackinfo` on High Vibe's Dreamdancer (Remixes) carries each of
+    its 19 tracks twice, under two track ids and one `track_num`: a playable copy with a
+    duration and a stale one with `duration: 0.0`, no file. Read as 38 tracks, every
+    message listed each title twice, and a duplicate that kept its length would have
+    blocked D3's duration rescue, which needs exactly one track within 1 s."""
+    from pathlib import Path
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "highvibe-dreamdancer-album.html").read_text()
+    page = page_release(html)
+    titles = [t["title"] for t in page["tracks"]]
+    assert len(titles) == 19 and len(set(titles)) == 19, titles
+    assert all(t["duration_ms"] for t in page["tracks"]), "the copy with a duration is the one kept"
+    assert titles[0] == "Dreamdancer (Ancestral Elephants Remix)" and page["tracks"][0]["duration_ms"] == 225059
+    v, m = audit_release(page, track_title="Immortals", artists=["DEVA RUNA"], duration_ms=229714)
+    assert v == OK and "title differs, duration matches" in m and "IMMORTAL" in m, m
+    v, m = audit_release(page, track_title="Not On This Page", artists=["DEVA RUNA"])
+    assert m.count("'IMMORTAL'") == 1, m
+
+    # The same duplication with the length kept on both copies: one recording, so the
+    # rescue must still find exactly one near track.
+    twice = page_release(_bc_album("Josh Teed", "R", [
+        {"title": "Spirits of The Wild", "duration": 222.4, "track_num": 1, "track_id": 11},
+        {"title": "Spirits of The Wild", "duration": 222.4, "track_num": 1, "track_id": 12},
+        {"title": "The Jungle", "duration": 300.0, "track_num": 2, "track_id": 13}]))
+    assert len(twice["tracks"]) == 2
+    assert audit_release(twice, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)[0] == OK
+
+    # Two tracks that share a title at different positions are two tracks.
+    reprise = page_release(_bc_album("A", "R", [{"title": "Intro", "track_num": 1}, {"title": "Intro", "track_num": 2}]))
+    assert len(reprise["tracks"]) == 2
+
+
+def test_a_bandcamp_page_s_own_isrc_settles_it():
+    """#1: every Bandcamp track was read with `isrc: None`, so the ISRC shortcut only ever
+    fired on Beatport. SAGRADOSE's Yarnana remix page publishes the queue's own ISRC in
+    `data-tralbum` → `current.isrc` and in the JSON-LD `isrcCode`, at the exact length, and
+    was still refused as wrong-release (2026-12-08); it needed an owner override."""
+    from pathlib import Path
+    import json as J
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "sagradose-yarnana-track.html").read_text()
+    page = page_release(html)
+    assert [t["isrc"] for t in page["tracks"]] == ["QZWDE2680639"]
+    v, m = audit_release(page, track_title="Yarnana - Remix", isrc="QZWDE2680639", duration_ms=213000)
+    assert (v, m) == (OK, "ISRC QZWDE2680639 is on the page")
+    # A different ISRC settles nothing; the title checks still run.
+    assert audit_release(page, track_title="Yarnana - Remix", isrc="XX0000000000")[0] != OK
+
+    # A track page whose `current` carries no ISRC: the JSON-LD `isrcCode` is read instead.
+    ld = '<script type="application/ld+json">%s</script>' % J.dumps(
+        {"@type": "MusicRecording", "name": "Heya", "isrcCode": "USAAA2600001", "offers": {"priceCurrency": "USD"}})
+    track = page_release(ld + _tralbum(J.dumps({"artist": "CloZee", "item_type": "track", "current": {"title": "Heya"},
+                                               "trackinfo": [{"title": "Heya", "duration": 180.857}]})))
+    assert track["tracks"][0]["isrc"] == "USAAA2600001"
+
+    # An album page: per-track `isrcCode` in the JSON-LD tracklist, matched by position.
+    ld = '<script type="application/ld+json">%s</script>' % J.dumps({"@type": "MusicAlbum", "track": {"itemListElement": [
+        {"position": 1, "item": {"@type": "MusicRecording", "name": "One", "isrcCode": "USAAA2600011"}},
+        {"position": 2, "item": {"@type": "MusicRecording", "name": "Two"}}]}})
+    album = page_release(ld + _tralbum(J.dumps({"artist": "A", "item_type": "album", "current": {"title": "R"},
+                                               "trackinfo": [{"title": "One", "track_num": 1}, {"title": "Two", "track_num": 2}]})))
+    assert [t["isrc"] for t in album["tracks"]] == ["USAAA2600011", None]
+    assert audit_release(album, track_title="Something Else", artists=["A"], isrc="USAAA2600011")[0] == OK
+
+
+def test_a_mix_remix_or_ft_spelling_of_the_same_version_is_not_another_version():
+    """#2: two same-recording links refused as wrong-release on 2026-12-08, each needing an
+    owner override. "Blooming Temple Mix" and "(Blooming Temple Remix)" name one remix, and
+    "ft. Jarrod Brereton" inside the brackets is a credit, not a version. The album pages
+    sell the same tracks, and the Dreamdancer album was `ok` when recorded on another song,
+    so the verdict depended on which song it was recorded on."""
+    from pathlib import Path
+    pages = Path(__file__).parent / "fixtures" / "storepages"
+    cases = [("highvibe-dreamdancer-track.html", "Dreamdancer - Blooming Temple Mix", 300583),
+             ("highvibe-dreamdancer-album.html", "Dreamdancer - Blooming Temple Mix", 300583),
+             ("jumpsuit-lily-moon-track.html", "Lily Moon - Isaac Chambers Remix", 398173),
+             ("jumpsuit-tide-remixes-album.html", "Lily Moon - Isaac Chambers Remix", 398173)]
+    for name, title, ms in cases:
+        page = page_release((pages / name).read_text())
+        # No ISRC: the Lily Moon track page publishes one, and that would settle it on its own.
+        v, m = audit_release(page, track_title=title, artists=page["artists"], duration_ms=ms)
+        assert v == OK, (name, v, m)
+
+    # Without a length to confirm it, a respelt qualifier is a look, not a condemnation.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Bee Remix)"}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"])[0] == SUSPECT
+    # A respelt qualifier at another length is not rescued.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Bee Remix)", "duration_ms": 300000}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"], duration_ms=240000)[0] != OK
+    # A different remixer is still another version, however it is spelt.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Cee Remix)", "duration_ms": 300000}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"], duration_ms=300000)[0] == WRONG_RELEASE
+
+
+def test_a_compilation_page_sells_a_song_whose_title_carries_its_album_name():
+    """#3: Spotify titles this recording "One Giant Consciousness - Fantastic Fungi:
+    Reimagine", the trailing " - <album>" being the album it was released on. The Various
+    Artists compilation lists it as "Desert Dwellers - One Giant Consciousness", track 1, at
+    279.482 s against the song's 280000 ms. The title never matched, so the audit reached the
+    page-level artist check and condemned the page as a different artist's; the link needed
+    an owner override (2026-12-09)."""
+    from pathlib import Path
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "fantasticfungi-reimagine-vol-ii-album.html").read_text()
+    page = page_release(html)
+    assert page["artists"] == ["Various Artists"]
+    title = "One Giant Consciousness - Fantastic Fungi: Reimagine"
+    ev = evidence_of({"title": title, "artistNames": ["Desert Dwellers"], "durationMs": 280000,
+                      "albumName": "Fantastic Fungi: Reimagine"})
+    # No ISRC: the page publishes none, so the title and the length have to carry it.
+    v, m = audit_release(page, **ev)
+    assert v == OK, m
+    assert "duration matches" in m, m
+    # The suffix is only dropped when it IS the song's album name.
+    other = {**ev, "album_name": "Some Other Album"}
+    assert audit_release(page, **other)[0] != OK
+    # A different artist still condemns the page.
+    v, m = audit_release(page, **{**ev, "artists": ["CloZee"]})
+    assert v == WRONG_RELEASE, m
+
+
+def test_a_compilation_that_lists_the_songs_artist_is_not_a_different_artists_page():
+    """#3, D5: on a Various Artists or label page the page artist says nothing about who
+    performs each track. When one of its entries is by the song's artist, a title miss is a
+    look, not a condemnation."""
+    page = page_release(_bc_album("Various Artists", "Bass Comp",
+                                  [{"title": "Heya Edit", "artist": "CloZee"}, {"title": "Other", "artist": "Someone"}]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"])
+    assert v == SUSPECT, m
+    dashed = page_release(_bc_album("Various Artists", "Bass Comp", ["CloZee - Something", "Someone - Other"]))
+    assert audit_release(dashed, track_title="Heya", artists=["CloZee"])[0] == SUSPECT
+    # No entry by the song's artist: still a different artist's page.
+    nobody = page_release(_bc_album("Various Artists", "Bass Comp", [{"title": "Other", "artist": "Someone"}]))
+    v, m = audit_release(nobody, track_title="Heya", artists=["CloZee"])
+    assert v == WRONG_RELEASE and "different artist" in m
