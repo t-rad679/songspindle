@@ -416,7 +416,8 @@ def test_a_head_answer_is_reachable_dead_or_blocked():
 
 def test_evidence_of_reads_the_song_attributes():
     assert evidence_of({"title": "Heya", "artistNames": ["CloZee"], "isrc": "X", "durationMs": 180857.0}) == {
-        "track_title": "Heya", "artists": ["CloZee"], "isrc": "X", "duration_ms": 180857}
+        "track_title": "Heya", "artists": ["CloZee"], "isrc": "X", "duration_ms": 180857, "album_name": ""}
+    assert evidence_of({"albumName": "Neon Jungle"})["album_name"] == "Neon Jungle"
     assert evidence_of({})["duration_ms"] is None and evidence_of({"durationMs": "n/a"})["duration_ms"] is None
 
 
@@ -548,3 +549,45 @@ def test_a_mix_remix_or_ft_spelling_of_the_same_version_is_not_another_version()
     # A different remixer is still another version, however it is spelt.
     page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Cee Remix)", "duration_ms": 300000}]}
     assert audit_release(page, track_title="Song - Bee Mix", artists=["A"], duration_ms=300000)[0] == WRONG_RELEASE
+
+
+def test_a_compilation_page_sells_a_song_whose_title_carries_its_album_name():
+    """#3: Spotify titles this recording "One Giant Consciousness - Fantastic Fungi:
+    Reimagine", the trailing " - <album>" being the album it was released on. The Various
+    Artists compilation lists it as "Desert Dwellers - One Giant Consciousness", track 1, at
+    279.482 s against the song's 280000 ms. The title never matched, so the audit reached the
+    page-level artist check and condemned the page as a different artist's; the link needed
+    an owner override (2026-12-09)."""
+    from pathlib import Path
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "fantasticfungi-reimagine-vol-ii-album.html").read_text()
+    page = page_release(html)
+    assert page["artists"] == ["Various Artists"]
+    title = "One Giant Consciousness - Fantastic Fungi: Reimagine"
+    ev = evidence_of({"title": title, "artistNames": ["Desert Dwellers"], "durationMs": 280000,
+                      "albumName": "Fantastic Fungi: Reimagine"})
+    # No ISRC: the page publishes none, so the title and the length have to carry it.
+    v, m = audit_release(page, **ev)
+    assert v == OK, m
+    assert "duration matches" in m, m
+    # The suffix is only dropped when it IS the song's album name.
+    other = {**ev, "album_name": "Some Other Album"}
+    assert audit_release(page, **other)[0] != OK
+    # A different artist still condemns the page.
+    v, m = audit_release(page, **{**ev, "artists": ["CloZee"]})
+    assert v == WRONG_RELEASE, m
+
+
+def test_a_compilation_that_lists_the_songs_artist_is_not_a_different_artists_page():
+    """#3, D5: on a Various Artists or label page the page artist says nothing about who
+    performs each track. When one of its entries is by the song's artist, a title miss is a
+    look, not a condemnation."""
+    page = page_release(_bc_album("Various Artists", "Bass Comp",
+                                  [{"title": "Heya Edit", "artist": "CloZee"}, {"title": "Other", "artist": "Someone"}]))
+    v, m = audit_release(page, track_title="Heya", artists=["CloZee"])
+    assert v == SUSPECT, m
+    dashed = page_release(_bc_album("Various Artists", "Bass Comp", ["CloZee - Something", "Someone - Other"]))
+    assert audit_release(dashed, track_title="Heya", artists=["CloZee"])[0] == SUSPECT
+    # No entry by the song's artist: still a different artist's page.
+    nobody = page_release(_bc_album("Various Artists", "Bass Comp", [{"title": "Other", "artist": "Someone"}]))
+    v, m = audit_release(nobody, track_title="Heya", artists=["CloZee"])
+    assert v == WRONG_RELEASE and "different artist" in m
