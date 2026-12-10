@@ -396,10 +396,18 @@ def page_release(html: str, details: Any = None) -> dict[str, Any] | None:
     if api is not None:
         # #10: `details` is the `tralbum_details` answer for a page without `data-tralbum`.
         # A track's `band_name` is its own performer only where it differs from the
-        # selling band's name, which is how compilations credit each entry.
+        # selling band's name, which is how compilations credit each entry. Where it is
+        # just the band, the performer is `tralbum_artist`: always on a track page (a
+        # remixer or label selling someone else's single, as `data-tralbum` credits it in
+        # `trackinfo[].artist`), and on an album credited to someone other than the band,
+        # unless that credit is only "Various Artists". Without it the entry names no
+        # performer and D5 never refuses a wrong-artist link.
         band = (api.get("band") or {}).get("name") if isinstance(api.get("band"), dict) else None
+        credit = str(api.get("tralbum_artist") or "").strip()
+        own = credit if credit and (api["type"] == "t" or (credit != band and credit.casefold() != "various artists")) else ""
         tracks = [{"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
-                   "artists": [str(t["band_name"])] if t.get("band_name") and t.get("band_name") != band else []}
+                   "artists": [str(t["band_name"])] if t.get("band_name") and t.get("band_name") != band
+                   else ([own] if own else [])}
                   for t in api["tracks"] if isinstance(t, dict) and t.get("title")]
         if not api.get("title") and not tracks:
             return None

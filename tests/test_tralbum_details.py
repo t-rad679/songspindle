@@ -66,7 +66,38 @@ def test_the_fallback_agrees_with_the_data_tralbum_read():
         assert fallback is not None
         assert (fallback["title"], fallback["kind"]) == (full["title"], full["kind"])
         assert [t["duration_ms"] for t in fallback["tracks"]] == [t["duration_ms"] for t in full["tracks"]]
+        assert fallback["artists"] == full["artists"]
+        assert [t["artists"] for t in fallback["tracks"]] == [t["artists"] for t in full["tracks"]]
         assert audit_release(fallback, **ev)[0] == audit_release(full, **ev)[0] == "ok"
+
+
+def test_a_different_artist_is_refused_through_the_fallback():
+    """A single track sold from a remixer's or label's account names the band itself in
+    `tracks[].band_name`; its performer is `tralbum_artist`. Without it the entry names no
+    performer and D5 never runs, so a wrong-artist link would pass as ok."""
+    from songspindle.core.storepage import audit_release, page_release
+    stem = "sagradose-yarnana-track"
+    full = page_release(_page(f"{stem}.html"))
+    fallback = page_release(_page(f"{stem}-no-tralbum.html"), details=_page(f"{stem}-tralbum-details.json"))
+    for artists in (["Other Guy"], ["Totally Unrelated Band"]):
+        ev = dict(track_title="Yarnana (SAGRADOSE Remix)", artists=artists, isrc="QZWDE2680639", duration_ms=213000)
+        assert audit_release(fallback, **ev)[0] == audit_release(full, **ev)[0] == "wrong-release", artists
+    # One of the three credited performers is the same artist: the fallback's clean track
+    # title matches outright (the data-tralbum title carries an "Artist - " prefix, so that
+    # read only gets as far as suspect-release on the title, not on the artist).
+    ev = dict(track_title="Yarnana (SAGRADOSE Remix)", artists=["Savej"], isrc="QZWDE2680639", duration_ms=213000)
+    assert audit_release(fallback, **ev)[0] == "ok"
+
+
+def test_link_audit_waits_before_the_tralbum_details_request(store_pages, monkeypatch):
+    store_pages.serve(FUNGI_URL, _page("fantasticfungi-reimagine-vol-ii-album-no-tralbum.html"))
+    store_pages.serve(FUNGI_DETAILS, _page("fantasticfungi-reimagine-vol-ii-album-tralbum-details.json"), content_type="application/json")
+    events = []
+    monkeypatch.setattr(LA.time, "sleep", lambda s: events.append(("sleep", s)))
+    real_get = LA.pagefetch.get
+    monkeypatch.setattr(LA.pagefetch, "get", lambda url, **kw: (events.append(("GET", url)), real_get(url, **kw))[1])
+    LA.audit_rows([_fungi_row()], delay=1.5, out=lambda _l: None)
+    assert events == [("GET", FUNGI_URL), ("sleep", 1.5), ("GET", FUNGI_DETAILS)]
 
 
 def test_a_page_with_data_tralbum_makes_no_second_request(store_pages):
