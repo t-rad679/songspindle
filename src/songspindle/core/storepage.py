@@ -467,6 +467,18 @@ def _performer(track: dict[str, Any], song_title: Any) -> tuple[frozenset[str], 
     return normalize_artists(prefix), prefix
 
 
+def _without_album_suffix(title: Any, album_name: Any) -> str:
+    """`title` without a trailing " - <album name>" when that suffix IS the song's album
+    (#3): Spotify titles a compilation track "One Giant Consciousness - Fantastic Fungi:
+    Reimagine", and the compilation itself lists "Desert Dwellers - One Giant
+    Consciousness". Any other trailing " - ..." is left alone: it may be a version."""
+    s, album = str(title or ""), normalize_title(str(album_name or ""))
+    if not album or " - " not in s:
+        return s
+    head, tail = s.rsplit(" - ", 1)
+    return head.strip() if head.strip() and normalize_title(tail) == album else s
+
+
 _PREFERENCE = (OK, SUSPECT, WRONG_RELEASE)
 # D3's rescue: how alike two normalised titles must be to count as one title spelled two
 # ways. "spirit of the wild" / "spirits of the wild" is 0.97; unrelated titles sit far below.
@@ -496,7 +508,8 @@ def _judge_match(t: dict[str, Any], page: dict[str, Any], *, track_title: Any, a
 
 
 def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any = (),
-                  isrc: Any = None, release_title: Any = "", duration_ms: int | None = None) -> tuple[str, str]:
+                  isrc: Any = None, release_title: Any = "", duration_ms: int | None = None,
+                  album_name: Any = "") -> tuple[str, str]:
     """Does this page sell the recording the link was recorded for? `(verdict, message)`.
 
     Order of authority, strongest first:
@@ -523,6 +536,10 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
        1 s of the song's length, whose title is a near-spelling of the song's, is `OK`: the
        same recording spelled differently. Length alone never rescues a title.
 
+    #3: a title ending in " - <album_name>" is also looked for without that suffix, and
+    the later checks use the title without it. Step 3 does not condemn a page (Various
+    Artists, a label) one of whose entries names the song's artist as its performer.
+
     Anything else — a title this page does not list, by an artist it shares — is `SUSPECT`
     rather than condemned. That is the "Spirits of The Wild" case: one letter apart in the
     owner's own metadata, and a perfectly good link.
@@ -541,9 +558,11 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
 
     by = ", ".join(str(a) for a in (page.get("artists") or [])[:2])
     page_names = normalize_artists(", ".join(str(a) for a in (page.get("artists") or []) if a))
+    as_recorded = _title_key(track_title, names)
+    track_title = _without_album_suffix(track_title, album_name)
     want_full = _title_key(track_title, names)
     want_base = _title_key(base_title(_MID_FEAT.sub("", str(track_title))), names)
-    matched = [t for t in tracks if _title_key(t.get("title"), names) == want_full]
+    matched = [t for t in tracks if _title_key(t.get("title"), names) in (want_full, as_recorded)]
     if matched:
         verdict, why = min((_judge_match(t, page, track_title=track_title, artists=artists, names=names,
                                          page_names=page_names, by=by, duration_ms=duration_ms) for t in matched),
@@ -557,7 +576,10 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
 
     shown = 8 if len(tracks) > 4 else 4
     listed = ", ".join(repr(t.get("title")) for t in tracks[:shown]) + (f" … +{len(tracks) - shown}" if len(tracks) > shown else "")
-    if names and page_names and not (names & page_names):
+    # D5, #3: on a compilation the page artist says nothing about who performs each track,
+    # so an entry naming the song's artist as its performer keeps the page from condemnation.
+    if names and page_names and not (names & page_names) \
+            and not any(_performer(t, track_title)[0] & names for t in tracks):
         return WRONG_RELEASE, (f"different artist: this page sells {page.get('title')!r} by {by}, "
                                f"not {track_title!r} ({len(tracks)} track(s): {listed})")
     want_q = _qualifier_key(track_title, names) if want_base and want_base != want_full else None
@@ -615,7 +637,7 @@ def head_verdict(status: int | None, content_type: str = "", error: str = "") ->
 
 def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
     """The song-note attributes `audit_release` judges a page against, keyed as its
-    keyword arguments: `title`, `artistNames`, `isrc` and `durationMs`."""
+    keyword arguments: `title`, `artistNames`, `isrc`, `durationMs` and `albumName`."""
     raw = attributes.get("durationMs")
     try:
         duration = int(round(float(raw))) if raw not in (None, "") and not isinstance(raw, bool) else None
@@ -623,7 +645,8 @@ def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
         duration = None
     return {"track_title": attributes.get("title") or "",
             "artists": [str(a) for a in (attributes.get("artistNames") or []) if a],
-            "isrc": attributes.get("isrc") or None, "duration_ms": duration if duration and duration > 0 else None}
+            "isrc": attributes.get("isrc") or None, "duration_ms": duration if duration and duration > 0 else None,
+            "album_name": attributes.get("albumName") or ""}
 
 
 def verify_fetched(status: int | None, text: str, error: str, evidence: Mapping[str, Any],
