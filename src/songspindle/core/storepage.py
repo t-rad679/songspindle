@@ -99,7 +99,32 @@ _TRALBUM = re.compile(r'data-tralbum=(?:"([^"]*)"|\'([^\']*)\')')
 # track — on a recorded price of "0.86 album / .49 track" against a page that says $8.99
 # and $1.49.
 _NEXT = re.compile(r'id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_LD_JSON = re.compile(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S | re.I)
 _CURRENCY = re.compile(rf"{_Q}priceCurrency{_Q}\s*:\s*{_Q}([A-Z]{{3}}){_Q}")
+
+
+def _ld_isrcs(text: str) -> tuple[str | None, dict[Any, str]]:
+    """The ISRCs Bandcamp's schema.org blocks publish (#1): `(the recording's own
+    isrcCode, {tracklist position: isrcCode})`. A track page is one `MusicRecording`; an
+    album page lists its tracks under `track.itemListElement[].item`."""
+    own: str | None = None
+    by_position: dict[Any, str] = {}
+    for m in _LD_JSON.finditer(text):
+        try:
+            blob = json.loads(m.group(1))
+        except ValueError:
+            continue
+        for node in (blob if isinstance(blob, list) else [blob]):
+            if not isinstance(node, dict):
+                continue
+            if own is None and node.get("isrcCode"):
+                own = str(node["isrcCode"])
+            listing = node.get("track") if isinstance(node.get("track"), dict) else {}
+            for entry in (listing.get("itemListElement") or []):
+                item = entry.get("item") if isinstance(entry, dict) and isinstance(entry.get("item"), dict) else {}
+                if item.get("isrcCode") and entry.get("position") is not None:
+                    by_position.setdefault(entry["position"], str(item["isrcCode"]))
+    return own, by_position
 
 
 def _nums(html: str, field: str) -> list[float]:
@@ -303,19 +328,23 @@ def _names(rows: Any) -> list[str]:
     return [str(a.get("name")) for a in (rows or []) if isinstance(a, dict) and a.get("name")]
 
 
-def _bandcamp_tracks(trackinfo: Any) -> list[dict[str, Any]]:
+def _bandcamp_tracks(trackinfo: Any, isrcs: Mapping[Any, str] | None = None) -> list[dict[str, Any]]:
     """Bandcamp's `trackinfo` as tracks, one per `(track_num, title)`.
 
     Some pages list every track twice under two track ids (#4, High Vibe's Dreamdancer
     (Remixes): 38 entries for 19 tracks), a playable copy and a stale one with `duration:
     0.0` and no file. The first copy carrying a duration wins. An entry with no `track_num`
-    is never merged, because nothing else says two same-titled entries are one track."""
+    is never merged, because nothing else says two same-titled entries are one track.
+
+    `isrcs` maps a `track_num` to the ISRC the page's JSON-LD tracklist gives that
+    position (#1); an entry's own `isrc`, where Bandcamp sets one, wins."""
     tracks: list[dict[str, Any]] = []
     seen: dict[tuple[Any, Any], int] = {}
     for t in (trackinfo or []):
         if not isinstance(t, dict) or not t.get("title"):
             continue
-        row = {"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
+        row = {"title": t.get("title"), "isrc": t.get("isrc") or (isrcs or {}).get(t.get("track_num")),
+               "duration_ms": _ms(t.get("duration"), 1000),
                "artists": [str(t["artist"])] if t.get("artist") else []}
         key = (t.get("track_num"), t.get("title"))
         if key[0] is not None and key in seen:
@@ -350,7 +379,12 @@ def page_release(html: str) -> dict[str, Any] | None:
     data = _tralbum(text)
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
-        tracks = _bandcamp_tracks(data.get("trackinfo"))
+        own_isrc, isrcs = _ld_isrcs(text)
+        tracks = _bandcamp_tracks(data.get("trackinfo"), isrcs)
+        # A track page names its one recording's ISRC in `current.isrc` and the JSON-LD
+        # `isrcCode` (#1). Without it the ISRC shortcut never fired on Bandcamp.
+        if data.get("item_type") == "track" and len(tracks) == 1 and not tracks[0]["isrc"]:
+            tracks[0]["isrc"] = current.get("isrc") or own_isrc
         title = current.get("title") or data.get("album_title")
         if not title and not tracks:
             return None
