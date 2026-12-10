@@ -27,9 +27,13 @@ HARD RULES. These bind you whatever the controller's message says:
     existing links), and do not add another page on the same domain for the same track
     unless it is a genuinely different release. If you believe a link was rejected in
     error, say so in your report with the URL and why.
-  - `songspindle link add` is the ONLY command you may run that writes (never `link restore`; report a wrongly rejected link to the owner instead). Never run sync,
-    fetch, crates apply, or transition. Never set status by hand - link add advances
-    missing -> sourced itself.
+  - Run only `songspindle link add` and `songspindle link list`. No other songspindle
+    command, with or without arguments, not even to look: never `queue` (the controller
+    already leased your track; a queue of your own would lease tracks under your name,
+    outside the wave), `sync`, `fetch`, `transition`, `crates apply`, `link amend`,
+    `link reject`, `link restore` or `unlock`. Report a wrongly rejected link, a price to
+    fix or a stale lease to the controller instead. Never set status by hand - link add
+    advances missing -> sourced itself.
   - Record --price, --formats and --release-scope on every link. An unknown price is
     "unknown", never blank.
   - `link add` checks the page itself (R32). If it refuses with exit 8, read the verdict:

@@ -173,8 +173,11 @@ a track by hand is the exception: a single leftover track, or a track a wave alr
 The model, the wave size and the tracks per agent are the **Wave** preference. Dispatch all
 agents of a wave in **one message** so they run concurrently.
 
-Agents **write** (`link add` is theirs to run) but never `sync`, `fetch`, `crates apply`, or
-`transition`. Keeping `link add` with the agent is what makes a wave durable: a stalled agent
+Agents **write** (`link add` is theirs to run) and read (`link list`), and run no other
+songspindle command: never `queue`, `sync`, `fetch`, `crates apply`, `transition` or
+`link amend`. Leasing is the controller's alone: an agent that ran `queue` would lease tracks
+under its own holder, outside the wave. Agent frontmatter can restrict tools only by name, not
+Bash commands, so this rests on the agent's hard rules. Keeping `link add` with the agent is what makes a wave durable: a stalled agent
 loses only its own track, and the ones that finished are already recorded.
 
 ### The dispatch prompt
