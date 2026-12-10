@@ -487,3 +487,35 @@ def test_a_bandcamp_page_that_lists_every_track_twice_is_read_once():
     # Two tracks that share a title at different positions are two tracks.
     reprise = page_release(_bc_album("A", "R", [{"title": "Intro", "track_num": 1}, {"title": "Intro", "track_num": 2}]))
     assert len(reprise["tracks"]) == 2
+
+
+def test_a_bandcamp_page_s_own_isrc_settles_it():
+    """#1: every Bandcamp track was read with `isrc: None`, so the ISRC shortcut only ever
+    fired on Beatport. SAGRADOSE's Yarnana remix page publishes the queue's own ISRC in
+    `data-tralbum` → `current.isrc` and in the JSON-LD `isrcCode`, at the exact length, and
+    was still refused as wrong-release (2026-12-08); it needed an owner override."""
+    from pathlib import Path
+    import json as J
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "sagradose-yarnana-track.html").read_text()
+    page = page_release(html)
+    assert [t["isrc"] for t in page["tracks"]] == ["QZWDE2680639"]
+    v, m = audit_release(page, track_title="Yarnana - Remix", isrc="QZWDE2680639", duration_ms=213000)
+    assert (v, m) == (OK, "ISRC QZWDE2680639 is on the page")
+    # A different ISRC settles nothing; the title checks still run.
+    assert audit_release(page, track_title="Yarnana - Remix", isrc="XX0000000000")[0] != OK
+
+    # A track page whose `current` carries no ISRC: the JSON-LD `isrcCode` is read instead.
+    ld = '<script type="application/ld+json">%s</script>' % J.dumps(
+        {"@type": "MusicRecording", "name": "Heya", "isrcCode": "USAAA2600001", "offers": {"priceCurrency": "USD"}})
+    track = page_release(ld + _tralbum(J.dumps({"artist": "CloZee", "item_type": "track", "current": {"title": "Heya"},
+                                               "trackinfo": [{"title": "Heya", "duration": 180.857}]})))
+    assert track["tracks"][0]["isrc"] == "USAAA2600001"
+
+    # An album page: per-track `isrcCode` in the JSON-LD tracklist, matched by position.
+    ld = '<script type="application/ld+json">%s</script>' % J.dumps({"@type": "MusicAlbum", "track": {"itemListElement": [
+        {"position": 1, "item": {"@type": "MusicRecording", "name": "One", "isrcCode": "USAAA2600011"}},
+        {"position": 2, "item": {"@type": "MusicRecording", "name": "Two"}}]}})
+    album = page_release(ld + _tralbum(J.dumps({"artist": "A", "item_type": "album", "current": {"title": "R"},
+                                               "trackinfo": [{"title": "One", "track_num": 1}, {"title": "Two", "track_num": 2}]})))
+    assert [t["isrc"] for t in album["tracks"]] == ["USAAA2600011", None]
+    assert audit_release(album, track_title="Something Else", artists=["A"], isrc="USAAA2600011")[0] == OK
