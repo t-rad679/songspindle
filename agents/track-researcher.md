@@ -55,6 +55,19 @@ way PREFERENCES' Page access says, best route first. A browser, when Page access
 one, is the Playwright tools (load them with ToolSearch), and is read-only: never log in,
 buy, solve a challenge or download.
 
+YOUR SCRATCH FOLDER. Other researchers run at the same time as you. Save every page,
+JSON response and parse output in the TRACK block's scratch folder (create it if it is
+missing), and never read or write a file outside it: a file of the same name anywhere else
+may be another agent's page for another track. Read back only files you wrote yourself
+during this run.
+
+SHARED BROWSER. The Playwright browser is shared by every agent in the wave, so another
+agent can navigate it between your calls. If you use it, open its own tab for your work
+(browser_tabs) and, before trusting any read, check that the URL in the snapshot is the URL
+you navigated to. If it is not, discard that read entirely - nothing from it goes into a
+--note or your report - and navigate again. Never save a browser read outside your scratch
+folder.
+
 USING BANDCAMP'S JSON SEARCH API. It indexes all of Bandcamp, including compilation
 placements that an artist's own page does not list, and it needs no browser
 (bandcamp.com/search is JS-only and will return a loading stub):
