@@ -164,3 +164,55 @@ def test_holder_is_dead_only_claims_a_provably_dead_local_pid():
     # A negative pid is also a process-group selector, and `"-1".isdigit()` is False,
     # so it falls out as unparseable rather than reaching os.kill.
     assert holder_is_dead(f"{host}:-1") is False
+
+
+def test_process_lock_not_stolen_between_exclusive_create_and_pid_write(tmp_path, monkeypatch):
+    """Issue #6: the exclusive create leaves an empty .lock for a moment before the
+    pid is written. A second acquirer that looks in that gap must see the lock as
+    held — not as unparsable-and-therefore-stale, which let it unlink and take the
+    lock while the first process went on to believe it held it too.
+
+    The interleaving is forced: the first acquirer's exclusive os.open is wrapped so
+    that, the instant it returns, the second acquirer runs to completion."""
+    import songspindle.state.lock as lock_mod
+
+    p = tmp_path / ".lock"
+    real_os = lock_mod.os
+    outcome: dict = {}
+
+    class _InterleavingOs:
+        def __getattr__(self, name):
+            return getattr(real_os, name)
+
+        def open(self, path, flags, *args, **kwargs):
+            fd = real_os.open(path, flags, *args, **kwargs)
+            if flags & real_os.O_EXCL and "second" not in outcome:
+                outcome["second"] = None
+                assert p.read_text() == ""  # we really are inside the gap
+                try:
+                    ProcessLock(p).acquire()
+                    outcome["second"] = "acquired"
+                except LockedError:
+                    outcome["second"] = "locked"
+            return fd
+
+    monkeypatch.setattr(lock_mod, "os", _InterleavingOs())
+    first = ProcessLock(p)
+    first.acquire()
+    monkeypatch.setattr(lock_mod, "os", real_os)
+
+    assert outcome["second"] == "locked"
+    assert json.loads(p.read_text())["pid"] == os.getpid()
+    first.release()
+    assert not p.exists()
+
+
+def test_process_lock_old_empty_lock_is_reclaimed(tmp_path):
+    # An empty lock left by a process that died between create and pid write is
+    # only held for a short grace period; after that it is reclaimable as before.
+    p = tmp_path / ".lock"
+    p.write_text("")
+    old = datetime.now(timezone.utc).timestamp() - 3600
+    os.utime(p, (old, old))
+    with ProcessLock(p):
+        assert json.loads(p.read_text())["pid"] == os.getpid()

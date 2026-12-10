@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from songspindle.errors import LockedError
-from songspindle.state.atomic import atomic_write_text
 
 STALE_SECONDS = 3600
+# An empty or unparsable lock this young is most likely one another process has
+# just created with O_EXCL and not yet written its pid into (issue #6): held.
+UNWRITTEN_GRACE_SECONDS = 10
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -28,9 +31,15 @@ class ProcessLock:
     def _is_stale(self) -> bool:
         data = self._read()
         if data is None:
-            # Missing or unparsable: nothing usable is recorded, so treat it
-            # as a lock no one can be waiting on and let it be reclaimed.
-            return True
+            # Missing: reclaimable. Unparsable: possibly a lock another process
+            # created a moment ago and has not written its pid into yet, so it
+            # is held for a short grace period; after that nothing usable is
+            # recorded and it can be reclaimed.
+            try:
+                age = time.time() - self.path.stat().st_mtime
+            except FileNotFoundError:
+                return True
+            return age > UNWRITTEN_GRACE_SECONDS
         try:
             pid = int(data["pid"])
             acquired = datetime.strptime(data["acquired_at"], FMT).replace(tzinfo=timezone.utc)
@@ -56,7 +65,6 @@ class ProcessLock:
         for _ in range(2):
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.close(fd)
             except FileExistsError:
                 if self._is_stale():
                     self.path.unlink(missing_ok=True)
@@ -68,8 +76,19 @@ class ProcessLock:
                     "it expires after an hour"
                 )
             else:
+                # Write into the descriptor the exclusive create returned: going
+                # through a shared temp path and os.replace let two acquirers
+                # collide on it (issue #6).
                 now = datetime.now(timezone.utc).strftime(FMT)
-                atomic_write_text(self.path, json.dumps({"pid": os.getpid(), "acquired_at": now}))
+                payload = json.dumps({"pid": os.getpid(), "acquired_at": now}).encode("utf-8")
+                try:
+                    os.write(fd, payload)
+                    os.fsync(fd)
+                except BaseException:
+                    os.close(fd)
+                    self.path.unlink(missing_ok=True)
+                    raise
+                os.close(fd)
                 self._held = True
                 return
         raise LockedError(f"could not acquire {self.path}")
