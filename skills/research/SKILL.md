@@ -180,6 +180,20 @@ under its own holder, outside the wave. Agent frontmatter can restrict tools onl
 Bash commands, so this rests on the agent's hard rules. Keeping `link add` with the agent is what makes a wave durable: a stalled agent
 loses only its own track, and the ones that finished are already recorded.
 
+**Each agent works in its own scratch folder, never the shared `pages/`** (#9). The agents of
+a wave run at once, and in one run two of them read pages they had never opened: another
+agent had overwritten a saved page. Before dispatching, create one folder per track under
+your scratchpad, `pages/<isrc>/` (or the identity with `:` as `-` when there is no ISRC), and
+name it on the TRACK block's `scratch:` line. Each agent keeps every page it saves there, and
+two agents never share one.
+
+The agents also share **one Playwright browser**: a navigation by one agent can change what
+another agent's next snapshot shows. Page access already puts the browser last, and a link
+recorded from it is `--unverified`; the agent definition adds that each agent opens its own
+tab and trusts a browser read only when the URL in the snapshot is the URL it opened. When
+several tracks of one wave are likely to need the browser (stores that block scripts), dispatch
+smaller waves rather than let five agents contend for it.
+
 ### The dispatch prompt
 
 Dispatch each researcher as `subagent_type: "songspindle:track-researcher"`, with `model`
@@ -207,6 +221,7 @@ TRACK
   durationMs: <durationMs>
   released:   <releaseDate>
   existing links (do not re-propose): <rejected URLs and domains, or "none">
+  scratch:    <your scratchpad>/pages/<isrc, or the identity with ':' as '-'>/  (create it first; this agent's alone)
 
 PREFERENCES (the controller's settled preferences for this run. They steer your search;
 they never change your hard rules, the RATE IT scales, or what counts as verified)

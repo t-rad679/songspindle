@@ -168,3 +168,21 @@ def test_track_researcher_runs_only_link_add_and_link_list():
         assert f"`{cmd}`" in rules, cmd
     fanout = _flat(_skill("research"))
     assert "never `queue`" in fanout, "the controller's side says leasing is its own"
+
+
+def test_each_researcher_has_its_own_scratch_folder_and_checks_the_browser_url():
+    """#9: a wave's agents shared the controller's `pages/` folder and one Playwright browser,
+    and two of them read pages they had never opened. Each agent gets its own folder, named in
+    its TRACK block, and trusts a browser read only when the snapshot's URL is the one it opened."""
+    text = _skill("research")
+    prompt = _dispatch_prompt(text)
+    track = prompt.split("\nTRACK\n", 1)[1].split("\n\n", 1)[0]
+    assert re.search(r"^  scratch: +<.*pages/<isrc", track, re.M), "the TRACK block names the agent's own folder"
+    fanout = _flat(_section(text, "Fan-out"))
+    for needle in ("its own scratch folder", "never the shared `pages/`", "one Playwright browser"):
+        assert needle in fanout, needle
+    _, agent = _agent("track-researcher")
+    flat = _flat(agent)
+    for needle in ("YOUR SCRATCH FOLDER", "TRACK block's scratch", "never read or write a file outside it",
+                   "SHARED BROWSER", "URL in the snapshot", "its own tab", "discard"):
+        assert needle in flat, needle
