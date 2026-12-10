@@ -455,3 +455,42 @@ def test_a_mid_title_ft_credit_does_not_swallow_the_remix_qualifier():
     assert audit_release(page, track_title="Run It Back (Motifv Remix)", artists=["Maddy O'Neal"], duration_ms=212571)[0] == OK
     # Still a different version: no remix of the original is on the page.
     assert audit_release(page, track_title="I Wanna Know (Bogus Remix)", artists=artists)[0] != OK
+
+
+# ── #5: real Bandcamp pages the 2026-12-08 audit misread ──
+
+_PAGES = __import__("pathlib").Path(__file__).parent / "fixtures" / "storepages"
+
+
+def _saved(name):
+    return page_prices((_PAGES / name).read_text())
+
+
+def test_a_fixed_price_page_says_is_set_price_as_the_integer_one():
+    """Bandcamp writes `"is_set_price":1`, not `true`. Checking `is True` read every
+    fixed-price page as name-your-price and quoted its floor: $2 tracks as $1.50, a $9
+    album as $6."""
+    so_high = _saved("hyperlight-so-high-track.html")
+    assert so_high["album"] == 2.0 and audit_price("$2", so_high)[0] == OK
+    assert audit_price("$2", _saved("liquidbloom-resonant-migration-atyya-track.html"))[0] == OK
+    album = _saved("liquidbloom-regen-atyya-remixes-album.html")
+    assert album["album"] == 9.0 and audit_price("$9", album)[0] == OK
+    assert audit_price("$6", album)[0] == MISMATCH, "the floor is not what a fixed-price album costs"
+
+
+def test_a_free_download_page_is_free_whatever_its_minimum_says():
+    """A free-download track (`download_pref` equal to the page's own `FREE` constant)
+    still carries `minimum_price: 1.5`, which is not what the page charges. One of the two
+    asks for an email address first; it is free all the same."""
+    for name in ("davidstarfire-do-u-track.html", "davidstarfire-ultraterrestrial-bass-temple-remix-track.html"):
+        page = _saved(name)
+        assert page["floor"] == 0 and 0 in page["figures"], name
+        assert audit_price("free", page)[0] == OK, name
+        assert audit_price("free download (name your price)", page)[0] in (OK, SOFT), name
+        assert audit_price("$1.50", page)[0] == MISMATCH, name
+
+
+def test_is_set_price_as_an_integer_in_the_scraped_fallback_too():
+    page = page_prices('<script>var TralbumData = {"current":{"minimum_price":1.5,"set_price":2.0,'
+                       '"is_set_price":1}};</script>')
+    assert page["album"] == 2.0 and audit_price("$2", page)[0] == OK

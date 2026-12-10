@@ -107,8 +107,9 @@ def _nums(html: str, field: str) -> list[float]:
 
 
 def _flag(html: str, field: str) -> bool | None:
-    m = re.search(rf"{_Q}{field}{_Q}\s*:\s*(true|false)", html)
-    return None if m is None else m.group(1) == "true"
+    # Bandcamp writes its flags as 1/null as often as true/false (#5).
+    m = re.search(rf"{_Q}{field}{_Q}\s*:\s*(true|false|\d+)", html)
+    return None if m is None else m.group(1) not in ("false", "0")
 
 
 def _tralbum(text: str) -> dict[str, Any] | None:
@@ -184,8 +185,13 @@ def page_prices(html: str) -> dict[str, Any]:
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
         minimum, fixed = current.get("minimum_price"), current.get("set_price")
-        album = fixed if current.get("is_set_price") is True else minimum
+        # `is_set_price` is 1 on a real page, not `true` (#5): truthiness, not identity.
+        album = fixed if current.get("is_set_price") else minimum
         tracks = [t.get("price") for t in (data.get("trackinfo") or []) if isinstance(t, dict)]
+        # A free download (`download_pref` equal to the page's own FREE constant) still
+        # carries a `minimum_price`, often 1.5, which the page never charges (#5).
+        if current.get("download_pref") is not None and current.get("download_pref") == data.get("FREE", 1):
+            album = minimum = 0.0
         return {"currency": cur.group(1) if cur else None, "album": album, "floor": minimum,
                 "set": fixed, "figures": _figures(album, tracks)}
     # No `data-tralbum` at all: fall back to scraping the same field names, which a
