@@ -32,6 +32,7 @@ import typer
 
 from songspindle import pagefetch
 from songspindle.cli._context import open_session
+from songspindle.backends.interface import LinksDoc
 from songspindle.cli._notes import resolve_song
 from songspindle.core.links import AMENDABLE, REFUSAL, amend_link, classify, normalize_url, restore_link, validate_link
 from songspindle.core.plan import AmendLink, AppendLink, RejectLink, RestoreLink, SetStatus, describe_line
@@ -57,6 +58,15 @@ class _StatusIndexObserver:
         if self.index is not None and isinstance(result.op, SetStatus) and result.action != "refused":
             self.index.set_field(result.op.ref, "status", result.op.status)
             self.index.save()
+
+
+def _links_for_add(s, record) -> LinksDoc:
+    """The song's Links, read for `link add`. A song with no Links note at all (issue #8)
+    reads as an empty one: the note is tool-owned and `AppendLink` creates it. An
+    unparseable note is still not ok, and still refused (Ruling 49)."""
+    if record.system_children.get("Links") is None:
+        return LinksDoc(True, [])
+    return s.backend.read_links(record)
 
 
 def _csv(value: str | None) -> list[str] | None:
@@ -194,7 +204,7 @@ def add(
     checked = None              # (note id, evidence, verification, unverified_reason)
     if link["status"] == "candidate":
         pre = resolve_song(s, note)
-        pre_doc = s.backend.read_links(pre)
+        pre_doc = _links_for_add(s, pre)
         if pre_doc.ok and not any(normalize_url(str(l.get("url", ""))) == key for l in pre_doc.links):
             checked = (pre.ref, evidence_of(pre.attributes),
                        *_check_page(s, url, link, pre, unverified=unverified, override=override, dry_run=dry_run))
@@ -208,7 +218,7 @@ def add(
         # Trust boundary (Ruling 49): an unparseable Links note is refused, never
         # overwritten — checked up front so a parse failure can never leave a
         # SetStatus applied without its AppendLink.
-        doc = s.backend.read_links(record)
+        doc = _links_for_add(s, record)
         if not doc.ok:
             raise RefusedError(doc.error or "Links note does not parse")
 

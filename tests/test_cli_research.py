@@ -146,6 +146,29 @@ def test_unparseable_links_note_is_refused_never_overwritten(synced):
     assert _b(synced).notes[song.system_children["Links"]].content == "{nope"
 
 
+def test_link_add_creates_a_missing_links_note(synced):
+    # Issue #8: a song note with no Links child could not take a link at all.
+    b = _b(synced)
+    song = next(s for s in b.list("song") if s.attributes["status"] == "missing")
+    cid = song.system_children["Links"]
+    del b.notes[cid]
+    for kids in b._children.values():
+        kids.discard(cid)
+    b._save()
+    assert _b(synced).find("song", song.identity).system_children.get("Links") is None
+    args = ["link", "add", song.identity, "--url", "https://a.example/p", "--trust", "4", "--quality", "4", "--release-scope", "track",
+            "--source-type", "other", "--unverified", "test: no page is fetched in tests"]
+    code, out, err = run([*args, "--dry-run"], synced)
+    assert code == 0 and "[dry-run]" in out, out + err
+    assert _b(synced).find("song", song.identity).system_children.get("Links") is None
+    code, out, err = run(args, synced)
+    assert code == 0 and "missing → sourced" in out, out + err
+    after = _b(synced).find("song", song.identity)
+    assert after.attributes["status"] == "sourced"
+    assert [l["url"] for l in _b(synced).read_links(after).links] == ["https://a.example/p"]
+    assert run(["validate"], synced)[0] == 0
+
+
 def test_every_transition_and_refusal(synced, tmp_path):
     b = _b(synced)
     song = next(s for s in b.list("song") if s.attributes["status"] == "missing")

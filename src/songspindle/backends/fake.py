@@ -747,6 +747,15 @@ class FakeBackend(StorageBackend):
     def _append_link(self, op: AppendLink, known: dict[Ref, str]) -> OpResult:
         from songspindle.core.links import normalize_url
         c, data, err = self._links_note(op.ref, known)
+        owner = self._resolve(op.ref, known)
+        if c is None and owner is not None:
+            # Issue #8: the Links note is tool-owned, so a song that lacks one (an older
+            # sync, a hand deletion) gets it here rather than refusing every link forever.
+            c = self._new(LINKS_TITLE, owner, "code", "application/json",
+                          json.dumps({"links": [dict(op.link)]}, indent=2, ensure_ascii=False))
+            self._set_label(c, V.SYSTEM_LABEL, "")
+            self._set_label(c, "archived", "")
+            return OpResult(op, "created", c.note_id, "")
         if data is None:
             return OpResult(op, "refused", c.note_id if c else None, err)
         key = normalize_url(op.link["url"])

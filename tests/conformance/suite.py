@@ -308,6 +308,31 @@ def check_links_append_only_and_refusal(b: StorageBackend):
     assert rep[0].action == "refused" and "parse" in rep[0].detail
 
 
+def check_append_link_creates_a_missing_links_note(b: StorageBackend):
+    """Issue #8: a song note can lack its tool-owned Links child (an older sync, a hand
+    deletion). `AppendLink` is the one op that has something to write, so it creates the
+    note rather than refusing; a dry run predicts that and writes nothing. The ops that
+    act on an existing link (reject, amend, restore) still refuse: there is nothing to act
+    on."""
+    b.open()
+    plan = _seed_plan()
+    song = plan[-1]
+    plan[-1] = Create(song.ref, song.title, song.body, song.attributes, song.memberships,
+                      children=tuple(c for c in song.children if c.title != LINKS))
+    b.apply(plan, {}, None)
+    assert b.find("song", SONG.identity).system_children.get(LINKS) is None
+    link = {"url": "https://apashe.bandcamp.com/album/majesty", "link_kind": "page", "release_scope": "album", "source_type": "bandcamp",
+            "trust": 5, "quality": 5, "formats": ["aiff"], "price": "$7", "status": "candidate", "found_at": "2026-10-09"}
+    assert b.apply([RejectLink(SONG, link["url"], "scam")], {}, None)[0].action == "refused"
+    assert b.describe([AppendLink(SONG, link)], {})[0].action == "created"
+    assert b.find("song", SONG.identity).system_children.get(LINKS) is None, "a dry run writes nothing"
+    assert b.apply([AppendLink(SONG, link)], {}, None)[0].action == "created"
+    doc = b.read_links(b.find("song", SONG.identity))
+    assert doc.ok and doc.links == [link]
+    assert b.apply([AppendLink(SONG, link)], {}, None)[0].action == "unchanged"
+    assert b.apply([RejectLink(SONG, link["url"], "scam")], {}, None)[0].action == "updated"
+
+
 def check_link_amend_corrects_a_fact_without_moving_anything(b: StorageBackend):
     """`AmendLink` is the one op that rewrites an existing link entry (§9.6). Its bounds are
     what make that safe, so each one is asserted against the real backend: identity fields
@@ -980,7 +1005,8 @@ ALL_CHECKS = [check_capabilities_declared, check_create_find_and_list, check_obs
               check_describe_never_writes, check_describe_never_writes_any_op_type,
               check_system_attributes_and_hand_edit_overwrite, check_memberships_add_before_remove,
               check_memberships_refuses_unresolvable_target, check_system_note,
-              check_sources_view_resolves_by_role, check_library_notes_are_owner_notes, check_links_append_only_and_refusal, check_link_amend_corrects_a_fact_without_moving_anything,
+              check_sources_view_resolves_by_role, check_library_notes_are_owner_notes, check_links_append_only_and_refusal, check_append_link_creates_a_missing_links_note,
+              check_link_amend_corrects_a_fact_without_moving_anything,
               check_status_transition_zone, check_status_transition_only_writes_owner_zone,
               check_transition_does_not_touch_other_owner_attributes, check_last_tool_owned_branch_refuses_cleanly,
               check_lock, check_views_and_refresh, check_config_create_and_list,
