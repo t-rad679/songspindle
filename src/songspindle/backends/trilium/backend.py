@@ -1038,6 +1038,18 @@ class TriliumBackend(StorageBackend):
         # already returns `None` for it, no special-casing needed here.
         owner = self._resolve(op.ref, known, frozenset(created_in_dry))
         cid = self._system_child_id(owner, "Links")
+        if cid is None and owner is not None and isinstance(op, AppendLink):
+            # Issue #8: the Links note is tool-owned, so a song that lacks one (an older
+            # sync, a hand deletion) gets it here rather than refusing every link forever.
+            if not dry:
+                n, _ = self.c.create_note(owner, "Links", "code", json.dumps({"links": [dict(op.link)]}, indent=2, ensure_ascii=False),
+                                          mime="application/json")
+                self.c.create_attribute(n["noteId"], "label", S.SYSTEM_LABEL, "")
+                self.c.create_attribute(n["noteId"], "label", "archived", "")
+                # Same overlay as `_create` (fix round 2, finding 3).
+                self._pending_children.setdefault(owner, {})["Links"] = n["noteId"]
+                cid = n["noteId"]
+            return OpResult(op, "created", cid, "")
         if cid is None:
             return OpResult(op, "refused", None, f"no Links note for {op.ref.type} {op.ref.identity}")
         try:
