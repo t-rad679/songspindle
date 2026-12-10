@@ -56,7 +56,7 @@ from songspindle.backends.trilium.etapi import EtapiClient, read_token
 from songspindle.core import sources as SRC
 from songspindle.core.storepage import (BLOCKED, CURRENCY, DEAD, MISMATCH, OK, SOFT, SUSPECT, UNCHECKABLE, UNREADABLE,
                                        WRONG_RELEASE, audit_price, audit_release, evidence_of, page_prices, page_release,
-                                       response_verdict)
+                                       response_verdict, tralbum_details_url)
 
 DEFAULT_URL = "http://localhost:37840/etapi"
 DEFAULT_TOKEN = Path.home() / ".config" / "songspindle" / "etapi-token"
@@ -123,7 +123,12 @@ def audit_rows(rows: list[dict[str, Any]], *, delay: float = 1.0, timeout: float
                 time.sleep(delay)
             f = pagefetch.get(url, timeout=timeout, session=session)
             gate = response_verdict(f.status, f.text, f.error)
-            fetched[url] = (gate, None, {}) if gate else (None, page_release(f.text), page_prices(f.text))
+            details = None
+            if not gate and tralbum_details_url(f.text) is not None:
+                if delay:   # #10: the API answer is a second Bandcamp request; keep the pace
+                    time.sleep(delay)
+                details = pagefetch.tralbum_details(f.text, timeout=timeout, session=session)
+            fetched[url] = (gate, None, {}) if gate else (None, page_release(f.text, details), page_prices(f.text, details))
         gate, release, prices = fetched[url]
         if gate is not None:
             rv, rm, pv, pm = gate[0], gate[1], SKIPPED, ""

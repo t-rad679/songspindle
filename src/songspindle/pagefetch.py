@@ -89,3 +89,19 @@ def get(url: str, *, timeout: float = TIMEOUT, session: Any = None) -> Fetched:
 def head(url: str, *, timeout: float = TIMEOUT, session: Any = None) -> Fetched:
     """One HEAD, for a direct file link (R30): its status and content type, never its body."""
     return _request("HEAD", url, timeout=timeout, session=session)
+
+
+def tralbum_details(page_text: str, *, timeout: float = TIMEOUT, session: Any = None) -> str | None:
+    """#10: the second request for a Bandcamp page that no longer embeds `data-tralbum`.
+
+    The page still names its band and release, and Bandcamp's mobile `tralbum_details`
+    API answers those ids with the tracklist, durations and prices the page left out. The
+    URL comes from `core.storepage.tralbum_details_url`; this returns the answer's body, or
+    None when the page needs no second request or the API did not answer with a 2xx. Goes
+    through `get`, so the test stub serves it like any page."""
+    from songspindle.core.storepage import tralbum_details_url
+    url = tralbum_details_url(page_text)
+    if url is None:
+        return None
+    f = get(url, timeout=timeout, session=session)
+    return f.text if f.status is not None and 200 <= f.status < 300 and not f.error else None

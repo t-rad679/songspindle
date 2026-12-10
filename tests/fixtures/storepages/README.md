@@ -16,3 +16,16 @@ sells the queued recording; `audit_release` should not refuse any of them.
 Titles, ISRCs and durations are from the queue as recorded in the research run and the
 issues. Artists other than Desert Dwellers were not written down; read them from the page
 or from `songspindle link list <identity>`.
+
+## Pages without `data-tralbum` (#10)
+
+Some Bandcamp pages (newer layout, 2026-12) no longer embed `data-tralbum`. No such page was
+at hand when these were saved, so two are constructed: the saved page above with its
+`data-tralbum` attribute removed and nothing else changed. Each comes with the real
+`tralbum_details` answer for the same ids, saved on 2026-12-09 from
+`https://bandcamp.com/api/mobile/25/tralbum_details?band_id=…&tralbum_id=…&tralbum_type=a|t`.
+
+| File | From | API ids |
+|---|---|---|
+| `sagradose-yarnana-track-no-tralbum.html` + `sagradose-yarnana-track-tralbum-details.json` | `sagradose-yarnana-track.html` | band 3503735445, track 1348488348 |
+| `fantasticfungi-reimagine-vol-ii-album-no-tralbum.html` + `fantasticfungi-reimagine-vol-ii-album-tralbum-details.json` | `fantasticfungi-reimagine-vol-ii-album.html` | band 1854804, album 2727392738 |
