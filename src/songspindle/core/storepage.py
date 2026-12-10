@@ -303,6 +303,32 @@ def _names(rows: Any) -> list[str]:
     return [str(a.get("name")) for a in (rows or []) if isinstance(a, dict) and a.get("name")]
 
 
+def _bandcamp_tracks(trackinfo: Any) -> list[dict[str, Any]]:
+    """Bandcamp's `trackinfo` as tracks, one per `(track_num, title)`.
+
+    Some pages list every track twice under two track ids (#4, High Vibe's Dreamdancer
+    (Remixes): 38 entries for 19 tracks), a playable copy and a stale one with `duration:
+    0.0` and no file. The first copy carrying a duration wins. An entry with no `track_num`
+    is never merged, because nothing else says two same-titled entries are one track."""
+    tracks: list[dict[str, Any]] = []
+    seen: dict[tuple[Any, Any], int] = {}
+    for t in (trackinfo or []):
+        if not isinstance(t, dict) or not t.get("title"):
+            continue
+        row = {"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
+               "artists": [str(t["artist"])] if t.get("artist") else []}
+        key = (t.get("track_num"), t.get("title"))
+        if key[0] is not None and key in seen:
+            kept = tracks[seen[key]]
+            if kept["duration_ms"] is None and row["duration_ms"] is not None:
+                tracks[seen[key]] = row
+            continue
+        if key[0] is not None:
+            seen[key] = len(tracks)
+        tracks.append(row)
+    return tracks
+
+
 def page_release(html: str) -> dict[str, Any] | None:
     """Who the page says it is selling: `{title, artists, kind, tracks}`, where each track
     is `{title, isrc, duration_ms, artists}`. `None` when the page publishes nothing this
@@ -324,9 +350,7 @@ def page_release(html: str) -> dict[str, Any] | None:
     data = _tralbum(text)
     if data is not None:
         current = data.get("current") if isinstance(data.get("current"), dict) else {}
-        tracks = [{"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
-                   "artists": [str(t["artist"])] if t.get("artist") else []}
-                  for t in (data.get("trackinfo") or []) if isinstance(t, dict) and t.get("title")]
+        tracks = _bandcamp_tracks(data.get("trackinfo"))
         title = current.get("title") or data.get("album_title")
         if not title and not tracks:
             return None

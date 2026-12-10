@@ -455,3 +455,35 @@ def test_a_mid_title_ft_credit_does_not_swallow_the_remix_qualifier():
     assert audit_release(page, track_title="Run It Back (Motifv Remix)", artists=["Maddy O'Neal"], duration_ms=212571)[0] == OK
     # Still a different version: no remix of the original is on the page.
     assert audit_release(page, track_title="I Wanna Know (Bogus Remix)", artists=artists)[0] != OK
+
+
+def test_a_bandcamp_page_that_lists_every_track_twice_is_read_once():
+    """#4: Bandcamp's own `trackinfo` on High Vibe's Dreamdancer (Remixes) carries each of
+    its 19 tracks twice, under two track ids and one `track_num`: a playable copy with a
+    duration and a stale one with `duration: 0.0`, no file. Read as 38 tracks, every
+    message listed each title twice, and a duplicate that kept its length would have
+    blocked D3's duration rescue, which needs exactly one track within 1 s."""
+    from pathlib import Path
+    html = (Path(__file__).parent / "fixtures" / "storepages" / "highvibe-dreamdancer-album.html").read_text()
+    page = page_release(html)
+    titles = [t["title"] for t in page["tracks"]]
+    assert len(titles) == 19 and len(set(titles)) == 19, titles
+    assert all(t["duration_ms"] for t in page["tracks"]), "the copy with a duration is the one kept"
+    assert titles[0] == "Dreamdancer (Ancestral Elephants Remix)" and page["tracks"][0]["duration_ms"] == 225059
+    v, m = audit_release(page, track_title="Immortals", artists=["DEVA RUNA"], duration_ms=229714)
+    assert v == OK and "title differs, duration matches" in m and "IMMORTAL" in m, m
+    v, m = audit_release(page, track_title="Not On This Page", artists=["DEVA RUNA"])
+    assert m.count("'IMMORTAL'") == 1, m
+
+    # The same duplication with the length kept on both copies: one recording, so the
+    # rescue must still find exactly one near track.
+    twice = page_release(_bc_album("Josh Teed", "R", [
+        {"title": "Spirits of The Wild", "duration": 222.4, "track_num": 1, "track_id": 11},
+        {"title": "Spirits of The Wild", "duration": 222.4, "track_num": 1, "track_id": 12},
+        {"title": "The Jungle", "duration": 300.0, "track_num": 2, "track_id": 13}]))
+    assert len(twice["tracks"]) == 2
+    assert audit_release(twice, track_title="Spirit of the Wild", artists=["Josh Teed"], duration_ms=222000)[0] == OK
+
+    # Two tracks that share a title at different positions are two tracks.
+    reprise = page_release(_bc_album("A", "R", [{"title": "Intro", "track_num": 1}, {"title": "Intro", "track_num": 2}]))
+    assert len(reprise["tracks"]) == 2
