@@ -297,6 +297,31 @@ def _title_key(title: Any, names: Any = ()) -> str:
     return normalize_title(_MID_FEAT.sub("", str(title or "")), names)
 
 
+# #2: the same remix spelled two ways. "Dreamdancer - Blooming Temple Mix" is the page's
+# "Dreamdancer (Blooming Temple Remix)", and "Lily Moon (Isaac Chambers ft. Jarrod Brereton
+# Remix)" is the queue's "Lily Moon - Isaac Chambers Remix": the ft. inside the brackets is a
+# credit. `_qualifier_key` folds the qualifier's Mix/Remix/Rework/Edit to one word and drops
+# a credit inside it, so the two compare equal. It only ever softens the "another version"
+# verdict, and a length within RESCUE_MS is still needed for `OK`, because an Edit by the
+# same remixer can be a shorter cut of the same remix.
+_QUALIFIER = re.compile(r"^(?P<base>.*?\S)(?:\s*[(\[](?P<paren>[^()\[\]]*)[)\]]|\s+-\s+(?P<dash>[^()\[\]]*))\s*$")
+_EQUIVALENT_WORD = re.compile(r"\b(?:re)?mix\s*$|\brework\s*$|\bedit\s*$", re.I)
+_INNER_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s.*$", re.I)
+
+
+def _qualifier_key(title: Any, names: Any = ()) -> str | None:
+    """`title`'s key with an equivalent qualifier spelled one way, or None when its
+    qualifier is not a Mix/Remix/Rework/Edit (or it has none)."""
+    m = _QUALIFIER.match(_MID_FEAT.sub("", str(title or "")).strip())
+    if not m:
+        return None
+    q = (m.group("paren") if m.group("paren") is not None else m.group("dash")).strip()
+    if not _EQUIVALENT_WORD.search(q) or re.fullmatch(r"original\s+mix", q, re.I):
+        return None
+    who = _INNER_FEAT.sub("", _EQUIVALENT_WORD.sub("", q)).strip()
+    return _title_key(f"{m.group('base')} ({who} remix)", names) if who else None
+
+
 def base_title(title: Any) -> str:
     """`title` with a trailing version qualifier removed: `"Majesty (CloZee Remix)"` →
     `"Majesty"`. `"The Deep (Original Mix)"` loses its qualifier too, but harmlessly —
@@ -535,6 +560,17 @@ def audit_release(page: dict[str, Any] | None, *, track_title: Any, artists: Any
     if names and page_names and not (names & page_names):
         return WRONG_RELEASE, (f"different artist: this page sells {page.get('title')!r} by {by}, "
                                f"not {track_title!r} ({len(tracks)} track(s): {listed})")
+    want_q = _qualifier_key(track_title, names) if want_base and want_base != want_full else None
+    same_q = [t for t in tracks if want_q and _qualifier_key(t.get("title"), names) == want_q]
+    if same_q:
+        near = [t for t in same_q if duration_ms and t.get("duration_ms") is not None
+                and abs(t["duration_ms"] - duration_ms) <= RESCUE_MS]
+        perf, _ = _performer(near[0], track_title) if len(near) == 1 else (None, None)
+        if len(near) == 1 and (not perf or perf & names):
+            return OK, (f"the same version spelled differently: the page lists {near[0].get('title')!r} at "
+                        f"{_mmss(near[0]['duration_ms'])}, and {track_title!r} runs {_mmss(duration_ms)}")
+        return SUSPECT, (f"the page lists {same_q[0].get('title')!r}, the same remixer's version of "
+                         f"{track_title!r} spelled differently, but its length does not confirm it — look at it")
     if want_base and want_base != want_full and want_base in {_title_key(base_title(_MID_FEAT.sub("", str(t.get("title") or ""))), names) for t in tracks}:
         return WRONG_RELEASE, (f"the page sells this track in another version, not {track_title!r} "
                                f"({page.get('title')!r}: {listed})")

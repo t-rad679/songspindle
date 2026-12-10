@@ -519,3 +519,32 @@ def test_a_bandcamp_page_s_own_isrc_settles_it():
                                                "trackinfo": [{"title": "One", "track_num": 1}, {"title": "Two", "track_num": 2}]})))
     assert [t["isrc"] for t in album["tracks"]] == ["USAAA2600011", None]
     assert audit_release(album, track_title="Something Else", artists=["A"], isrc="USAAA2600011")[0] == OK
+
+
+def test_a_mix_remix_or_ft_spelling_of_the_same_version_is_not_another_version():
+    """#2: two same-recording links refused as wrong-release on 2026-12-08, each needing an
+    owner override. "Blooming Temple Mix" and "(Blooming Temple Remix)" name one remix, and
+    "ft. Jarrod Brereton" inside the brackets is a credit, not a version. The album pages
+    sell the same tracks, and the Dreamdancer album was `ok` when recorded on another song,
+    so the verdict depended on which song it was recorded on."""
+    from pathlib import Path
+    pages = Path(__file__).parent / "fixtures" / "storepages"
+    cases = [("highvibe-dreamdancer-track.html", "Dreamdancer - Blooming Temple Mix", 300583),
+             ("highvibe-dreamdancer-album.html", "Dreamdancer - Blooming Temple Mix", 300583),
+             ("jumpsuit-lily-moon-track.html", "Lily Moon - Isaac Chambers Remix", 398173),
+             ("jumpsuit-tide-remixes-album.html", "Lily Moon - Isaac Chambers Remix", 398173)]
+    for name, title, ms in cases:
+        page = page_release((pages / name).read_text())
+        # No ISRC: the Lily Moon track page publishes one, and that would settle it on its own.
+        v, m = audit_release(page, track_title=title, artists=page["artists"], duration_ms=ms)
+        assert v == OK, (name, v, m)
+
+    # Without a length to confirm it, a respelt qualifier is a look, not a condemnation.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Bee Remix)"}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"])[0] == SUSPECT
+    # A respelt qualifier at another length is not rescued.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Bee Remix)", "duration_ms": 300000}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"], duration_ms=240000)[0] != OK
+    # A different remixer is still another version, however it is spelt.
+    page = {"title": "R", "artists": ["A"], "tracks": [{"title": "Song (Cee Remix)", "duration_ms": 300000}]}
+    assert audit_release(page, track_title="Song - Bee Mix", artists=["A"], duration_ms=300000)[0] == WRONG_RELEASE
