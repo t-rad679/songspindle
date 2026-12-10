@@ -122,6 +122,57 @@ def _tralbum(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+# #10: since 2026-12 some Bandcamp pages no longer embed `data-tralbum`. They still name
+# the release (`bc-page-properties`, or the schema.org `item_id`/`item_type` properties) and
+# the band (`data-band-id`, `data-band`, or schema.org `band_id`), and Bandcamp's mobile
+# `tralbum_details` API answers those ids with the same tracklist, durations and prices.
+# The request is made by `songspindle.pagefetch.tralbum_details`; this module only builds
+# its URL and reads its answer.
+TRALBUM_DETAILS = "https://bandcamp.com/api/mobile/25/tralbum_details"
+_PAGE_PROPS = re.compile(r'name="bc-page-properties"\s+content="([^"]*)"')
+_LD_PROP = r'"name"\s*:\s*"{}"\s*,\s*"value"\s*:\s*"?(\w+)"?'
+_BAND_IDS = (re.compile(r'data-band-id="(\d+)"'), re.compile(rf'data-band="\{{{_Q}id{_Q}\s*:\s*(\d+)'),
+             re.compile(_LD_PROP.format("band_id")))
+
+
+def tralbum_details_url(html: str) -> str | None:
+    """The `tralbum_details` URL for a Bandcamp page that lacks `data-tralbum`, or None:
+    when the page has `data-tralbum` (read that instead) or does not name a Bandcamp
+    release and band."""
+    text = str(html or "")
+    if _TRALBUM.search(text):
+        return None
+    kind = item = None
+    m = _PAGE_PROPS.search(text)
+    if m is not None:
+        try:
+            props = json.loads(unescape(m.group(1)))
+        except ValueError:
+            props = None
+        if isinstance(props, dict):
+            kind, item = props.get("item_type"), props.get("item_id")
+    if kind is None or item is None:
+        k, i = re.search(_LD_PROP.format("item_type"), text), re.search(_LD_PROP.format("item_id"), text)
+        kind, item = (k.group(1) if k else None), (i.group(1) if i else None)
+    band = next((b.group(1) for rx in _BAND_IDS if (b := rx.search(text))), None)
+    if kind not in ("a", "t") or not str(item or "").isdigit() or band is None:
+        return None
+    return f"{TRALBUM_DETAILS}?band_id={band}&tralbum_id={item}&tralbum_type={kind}"
+
+
+def _details(details: Any) -> dict[str, Any] | None:
+    """A `tralbum_details` answer (its JSON text, or already parsed), or None when it is
+    not one: an error answer carries no `tracks`."""
+    if isinstance(details, str):
+        try:
+            details = json.loads(details)
+        except ValueError:
+            return None
+    if not isinstance(details, dict) or details.get("type") not in ("a", "t") or not isinstance(details.get("tracks"), list):
+        return None
+    return details
+
+
 def _next_data(text: str) -> dict[str, Any] | None:
     m = _NEXT.search(text)
     if m is None:
@@ -164,7 +215,7 @@ def _figures(album: float | None, extra: list[float]) -> list[float]:
     return sorted({round(v, 2) for v in [album, *extra] if isinstance(v, (int, float)) and not isinstance(v, bool)})
 
 
-def page_prices(html: str) -> dict[str, Any]:
+def page_prices(html: str, details: Any = None) -> dict[str, Any]:
     """Every price figure a store page reports for the release itself, and the currency it
     sells in. Two shapes are known: Bandcamp's `data-tralbum` and Beatport's `__NEXT_DATA__`.
 
@@ -188,6 +239,14 @@ def page_prices(html: str) -> dict[str, Any]:
         tracks = [t.get("price") for t in (data.get("trackinfo") or []) if isinstance(t, dict)]
         return {"currency": cur.group(1) if cur else None, "album": album, "floor": minimum,
                 "set": fixed, "figures": _figures(album, tracks)}
+    api = _details(details)
+    if api is not None:
+        # #10. `price` is the fixed price when `is_set_price`, the name-your-price minimum
+        # otherwise; nobody pays less than it either way, so it is also the floor.
+        album = api.get("price")
+        tracks = [t.get("price") for t in api["tracks"] if isinstance(t, dict)]
+        return {"currency": api.get("currency") or (cur.group(1) if cur else None), "album": album, "floor": album,
+                "set": album if api.get("is_set_price") is True else None, "figures": _figures(album, tracks)}
     # No `data-tralbum` at all: fall back to scraping the same field names, which a
     # `var TralbumData` script still carries. Same rules, less certainty.
     minimum, fixed = _nums(text, "minimum_price"), _nums(text, "set_price")
@@ -303,7 +362,7 @@ def _names(rows: Any) -> list[str]:
     return [str(a.get("name")) for a in (rows or []) if isinstance(a, dict) and a.get("name")]
 
 
-def page_release(html: str) -> dict[str, Any] | None:
+def page_release(html: str, details: Any = None) -> dict[str, Any] | None:
     """Who the page says it is selling: `{title, artists, kind, tracks}`, where each track
     is `{title, isrc, duration_ms, artists}`. `None` when the page publishes nothing this
     can read.
@@ -332,6 +391,20 @@ def page_release(html: str) -> dict[str, Any] | None:
             return None
         return {"title": title, "artists": [data["artist"]] if data.get("artist") else [],
                 "kind": data.get("item_type") or "", "tracks": tracks}
+
+    api = _details(details)
+    if api is not None:
+        # #10: `details` is the `tralbum_details` answer for a page without `data-tralbum`.
+        # A track's `band_name` is its own performer only where it differs from the
+        # selling band's name, which is how compilations credit each entry.
+        band = (api.get("band") or {}).get("name") if isinstance(api.get("band"), dict) else None
+        tracks = [{"title": t.get("title"), "isrc": None, "duration_ms": _ms(t.get("duration"), 1000),
+                   "artists": [str(t["band_name"])] if t.get("band_name") and t.get("band_name") != band else []}
+                  for t in api["tracks"] if isinstance(t, dict) and t.get("title")]
+        if not api.get("title") and not tracks:
+            return None
+        return {"title": api.get("title"), "artists": [api["tralbum_artist"]] if api.get("tralbum_artist") else [],
+                "kind": "album" if api["type"] == "a" else "track", "tracks": tracks}
 
     blob = _next_data(text)
     if blob is None:
@@ -533,12 +606,14 @@ def evidence_of(attributes: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def verify_fetched(status: int | None, text: str, error: str, evidence: Mapping[str, Any],
-                   release_title: str = "") -> tuple[str, str, dict[str, Any] | None]:
+                   release_title: str = "", details: Any = None) -> tuple[str, str, dict[str, Any] | None]:
     """One fetched page, judged: `(verdict, detail, parsed page or None)`. The parsed page
-    is returned so `link add` can audit `--covers-isrcs` against the same read (D4)."""
+    is returned so `link add` can audit `--covers-isrcs` against the same read (D4).
+    `details` is the `tralbum_details` answer for a Bandcamp page without `data-tralbum`
+    (#10), when one was fetched."""
     gate = response_verdict(status, text, error)
     if gate is not None:
         return gate[0], gate[1], None
-    page = page_release(text)
+    page = page_release(text, details)
     verdict, detail = audit_release(page, release_title=release_title, **evidence)
     return verdict, detail, page

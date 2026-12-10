@@ -81,8 +81,9 @@ def _verify(url: str, link: dict, record) -> tuple[dict, dict | None]:
         verdict, detail = head_verdict(f.status, f.content_type, f.error)
         return {"verdict": verdict, "detail": detail, "checked_at": _now()}, None
     f = pagefetch.get(url)
+    details = pagefetch.tralbum_details(f.text) if f.status is not None and 200 <= f.status < 300 else None
     verdict, detail, page = verify_fetched(f.status, f.text, f.error, evidence_of(record.attributes),
-                                           str(link.get("release_title") or ""))
+                                           str(link.get("release_title") or ""), details)
     return {"verdict": verdict, "detail": detail, "checked_at": _now()}, page
 
 

@@ -122,7 +122,8 @@ def audit_rows(rows: list[dict[str, Any]], *, delay: float = 1.0, timeout: float
                 time.sleep(delay)
             f = pagefetch.get(url, timeout=timeout, session=session)
             gate = response_verdict(f.status, f.text, f.error)
-            fetched[url] = (gate, None, {}) if gate else (None, page_release(f.text), page_prices(f.text))
+            details = None if gate else pagefetch.tralbum_details(f.text, timeout=timeout, session=session)
+            fetched[url] = (gate, None, {}) if gate else (None, page_release(f.text, details), page_prices(f.text, details))
         gate, release, prices = fetched[url]
         if gate is not None:
             rv, rm, pv, pm = gate[0], gate[1], SKIPPED, ""
